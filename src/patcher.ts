@@ -11027,20 +11027,27 @@ export function promptHistWebview(
 // earlier turn, with the chat's "Compacted chat" row where it happened.
 //
 // The host puts the earlier turns back, built by Claude Code's own loader, so
-// they are the frames a reopen would have shown at the time. Once the comms
-// base has read a session for the view (getSession, for any purpose but a
-// diff refresh, whose frames the view ignores), and when those frames open
-// with a compaction summary, it reads the transcript the session store
-// resolves and parses it with the loader's parse. Built from the whole file,
-// the loader's frame builder must reproduce the frames the view was given, or
-// nothing changes: the reader may have read another store, or a later build
-// may take other arguments. Then the builder runs over the entries before the
-// boundary above the leading summary, the transcript as it stood before that
-// compaction, which yields the epoch the boundary closed, ending on the leaf
-// the boundary names. That epoch's own leading summary leads to the epoch
+// they are the frames a reopen would have shown at the time. Each transcript
+// reader (an async function that awaits a parse, destructures `entries` from
+// it, and returns a builder call that takes them) hands its frames back with a
+// non-enumerable ccupStitchSrc: those entries, and rebuild(e), the same
+// builder call again with the same arguments, e in place of the entries. When
+// the session read for the view (the get_session_response, for any purpose but
+// a diff refresh, whose frames the view ignores) spreads frames that carry it
+// and open with a compaction summary, the stitch rebuilds from the entries
+// before the boundary above that summary, the transcript as it stood before
+// that compaction, which yields the epoch the boundary closed, ending on the
+// leaf the boundary names. That epoch's own leading summary leads to the epoch
 // before it, and so on back to the first. The epochs go in oldest first,
 // within a budget of CST_MAX_FRAMES frames filled newest first, so a very
 // long conversation leaves out its oldest epochs rather than its newest.
+//
+// Both host sites are found from what the stitch relies on, not from the shape
+// of the code around it: the protocol's response type and its messages key,
+// the store call the frames come from, the `entries` the parse returns, and
+// the builder call that takes them. No arity, argument order, method name or
+// store API is assumed, and the rebuild calls the loader's own builder in its
+// own scope, so nothing crosses scopes by name.
 //
 // The records a boundary preserves sit at the end of the epoch it closed and
 // again, re-parented, after its summary, so a frame whose uuid an earlier
@@ -11072,37 +11079,37 @@ export function promptHistWebview(
 // every row whose frame is not marked earlier, in order. Scans skip
 // compaction rows, so the decision comes out as a native load's.
 //
-// Four fragments, found by structure (src/derive.ts) and wrapped in
+// The fragments, found by structure (src/derive.ts) and wrapped in
 // /*ccup:cst:<site>*/.../*ccup:cstEnd*/, so stripping them restores the
 // stock bytes:
-//   read    extension.js, in the comms base (see turnRewindHostFind), ahead
-//           of getSession's get_session_response return: the frames it read
-//           go through ccupStitch
-//   method  extension.js, right after getSession: ccupStitch, which runs the
-//           compiled ccupStitchHost with the session store, the loader's
-//           parse and builder (the callees of a transcript reader, a function
-//           destructuring {entries, delivered} and, since 2.1.329, hostRows
-//           from an awaited parse and returning the builder's frames), and
-//           the budget
-//   row     webview/index.js, in the session class's loadFromServer, ahead of
-//           the statement adding a loaded frame to the rows
-//   tail    webview/index.js, in the same method, ahead of the declaration
-//           of the flag handed to launchClaude as resumeInterruptedTurn
+//   keep, keepTail  extension.js, around the builder call each transcript
+//                   reader returns: its frames carry ccupStitchSrc
+//   read, readTail  extension.js, around the frames the session read spreads
+//                   into the get_session_response's messages (those it
+//                   assigned from readSessionForHost): they go through the
+//                   compiled ccupStitchHost first
+//   row             webview/index.js, in the session class's loadFromServer,
+//                   ahead of the statement adding a loaded frame to the rows
+//   tail            webview/index.js, in the same method, ahead of the
+//                   declaration of the flag handed to launchClaude as
+//                   resumeInterruptedTurn
 // The halves are all or nothing across the two files, as for session delete.
 // The fragment pattern also takes the /*ccup:phe:<site>*/ fragments of the
-// earlier-prompts push this replaced, so one apply swaps them out.
+// earlier-prompts push this replaced, and the method fragment of the stitch's
+// first host half, so one apply swaps them out.
 //
-// Cost, measured on 2.1.318: the loader already reads the whole file when a
-// compaction preserved a segment (every compaction on disk here did), so the
-// host adds a second read and parse plus one build per epoch, 23 to 92ms for
-// 14 to 42MB transcripts. The view receives two to twelve times the frames (6
-// to 13MB), and a headless load of three such sessions took 0.2 to 0.9s. The
-// view keeps its own cap of 600 rows, which drops the oldest tool rows first,
-// so what it renders stays bounded.
+// Cost: the loader already reads the whole file when a compaction preserved a
+// segment (every compaction on disk here did), and the stitch adds one build
+// per epoch over entries already parsed. The view receives two to twelve times
+// the frames (6 to 13MB), and a headless load of three such sessions took 0.2
+// to 0.9s (2.1.318). The view keeps its own cap of 600 rows, which drops the
+// oldest tool rows first, so what it renders stays bounded.
 // ---------------------------------------------------------------------------
 const CST_END = "/*ccup:cstEnd*/";
+const CST_KEEP = "/*ccup:cst:keep*/";
+const CST_KEEP_TAIL = "/*ccup:cst:keepTail*/";
 const CST_READ = "/*ccup:cst:read*/";
-const CST_METHOD = "/*ccup:cst:method*/";
+const CST_READ_TAIL = "/*ccup:cst:readTail*/";
 const CST_ROW = "/*ccup:cst:row*/";
 const CST_TAIL = "/*ccup:cst:tail*/";
 const CST_FRAG_RE =
@@ -11117,38 +11124,26 @@ const cstStrip = (c: string): string => c.replace(CST_FRAG_RE, "");
 // How many frames a stitched session may carry: about twice the most a
 // compacted session on disk here needed (3052).
 const CST_MAX_FRAMES = 6000;
-// How far ahead of a transcript reader's `delivered:` its function starts.
+// How far ahead of a transcript reader's `entries:` its function starts.
 const CST_READER_REACH = 4000;
 
 // The frames a session read for the view, with the epochs before its
 // compactions put back ahead of them, or the frames as they were. Compiled
 // into Claude Code's extension host by toString (see compactStitchHostFind),
-// so it may use only its parameters and Node's globals. `parse` and `build`
-// are the loader's own: parse(buffer) gives {entries, delivered} (and, since
-// 2.1.329, hostRows, the rows of the tools the extension host ran), and
-// build(entries, options, delivered, hostRows) the frames of the chain whose
-// leaf the entries end on. Every build gets the file's host rows: the builder
-// puts a host row after the message that names its tool use, so the build of
-// an epoch takes that epoch's own rows and no others.
+// so it may use only its parameters and the language itself. The frames come
+// from a transcript reader, whose ccupStitchSrc (see the keep fragments) holds
+// the entries it built them from and rebuild(e), its own builder call again
+// with e in place of those entries, whatever else that call passes (the
+// options, what was delivered, the rows of the tools the extension host ran).
 async function ccupStitchHost(
   this: any,
-  sid: unknown,
   purpose: unknown,
   frames: unknown,
-  store: any,
-  parse: unknown,
-  build: unknown,
   maxFrames: number,
 ): Promise<unknown> {
-  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-  if (
-    purpose === "diff_refresh" ||
-    typeof sid !== "string" ||
-    !uuid.test(sid) ||
-    !Array.isArray(frames) ||
-    typeof parse !== "function" ||
-    typeof build !== "function"
-  )
+  if (purpose === "diff_refresh" || !Array.isArray(frames)) return frames;
+  const src: any = (frames as any).ccupStitchSrc;
+  if (!src || !Array.isArray(src.entries) || typeof src.rebuild !== "function")
     return frames;
   // A summary marks a frame list that opens on a compaction.
   const leading = (fs: any[]): any =>
@@ -11157,20 +11152,7 @@ async function ccupStitchHost(
       : undefined;
   if (!leading(frames)) return frames;
   try {
-    const sessions = await store.load(this.cwd, this.logger);
-    const found = await sessions.resolveSessionFile(sid);
-    const file = found && found.hasMessages ? found.filePath : undefined;
-    if (typeof file !== "string") return frames;
-    const parsed = await parse(await require("fs").promises.readFile(file));
-    const entries: any[] =
-      parsed && Array.isArray(parsed.entries) ? parsed.entries : [];
-    const delivered = parsed ? parsed.delivered : undefined;
-    const hostRows = parsed ? parsed.hostRows : undefined;
-    const sameAs = (a: unknown): boolean =>
-      Array.isArray(a) &&
-      a.length === frames.length &&
-      a.every((f: any, k: number) => !!f && f.uuid === frames[k].uuid);
-    if (!sameAs(await build(entries, {}, delivered, hostRows))) return frames;
+    const entries: any[] = src.entries;
     const at = new Map<string, number>();
     entries.forEach((e, i) => {
       if (e && typeof e.uuid === "string") at.set(e.uuid, i);
@@ -11192,7 +11174,7 @@ async function ccupStitchHost(
     let total = frames.length;
     while (parts[0].b >= 0) {
       const b = parts[0].b;
-      const prev = await build(entries.slice(0, b), {}, delivered, hostRows);
+      const prev = await src.rebuild(entries.slice(0, b));
       if (!Array.isArray(prev) || prev.length === 0) break;
       if (total + prev.length > maxFrames) break;
       // The epoch ends on the leaf the boundary closed, where that leaf is a
@@ -11277,12 +11259,20 @@ async function ccupStitchHost(
   }
 }
 
-// A transcript reader's parse and builder: in an async function,
-// `let{entries:E,delivered:D}=await P(...)` and then `return B(E,_,D)`, or,
-// since 2.1.329, `let{entries:E,delivered:D,hostRows:H}=await P(...)` and
-// `return B(E,_,D,H)`.
-function cstReaderPair(f: N): [string, string] | null {
-  if (!f.async || f.body?.type !== "BlockStatement") return null;
+// `void <literal>`, as in `void 0`.
+const cstIsVoid = (n: N): boolean =>
+  n.type === "UnaryExpression" &&
+  n.operator === "void" &&
+  n.argument.type === "Literal";
+
+// A transcript reader's builder calls: in an async function, an awaited call
+// whose result is destructured with an `entries` key, `{entries:E,...}`, and
+// a later `return B(...)` that passes E, once, among plain names and
+// literals, so that calling B again with the same names stays the same call
+// over other entries. Each comes with E's name.
+function cstReaderCalls(f: N): { call: N; ents: string }[] {
+  const out: { call: N; ents: string }[] = [];
+  if (!f.async || f.body?.type !== "BlockStatement") return out;
   const decls: N[] = [];
   const rets: N[] = [];
   walkOwn(f, (n) => {
@@ -11292,158 +11282,156 @@ function cstReaderPair(f: N): [string, string] | null {
   for (const d of decls) {
     if (
       d.id.type !== "ObjectPattern" ||
-      !hasKeys(d.id, ["entries", "delivered"]) ||
       d.init?.type !== "AwaitExpression" ||
       d.init.argument.type !== "CallExpression"
     )
       continue;
     const parse = idName(d.init.argument.callee);
     const ents = boundName(d.id, "entries");
-    const deliv = boundName(d.id, "delivered");
-    const rows = propOf(d.id, "hostRows")
-      ? boundName(d.id, "hostRows")
-      : undefined;
-    if (!parse || !ents || !deliv || rows === null) continue;
+    if (!parse || !ents) continue;
     for (const r of rets) {
       const a = r.argument;
+      const build = a?.type === "CallExpression" ? idName(a.callee) : null;
+      if (!build || build === parse || r.start < d.end) continue;
+      const args: N[] = a.arguments;
       if (
-        a?.type === "CallExpression" &&
-        idName(a.arguments[0]) === ents &&
-        idName(a.arguments[2]) === deliv &&
-        (a.arguments.length === 3 ||
-          (a.arguments.length === 4 &&
-            !!rows &&
-            idName(a.arguments[3]) === rows))
-      ) {
-        const build = idName(a.callee);
-        if (build && build !== parse) return [parse, build];
-      }
+        args.filter((x) => idName(x) === ents).length !== 1 ||
+        !args.every((x) => idName(x) || x.type === "Literal" || cstIsVoid(x)) ||
+        bindingSite(r, ents, f) !== bindingSite(d, ents, f)
+      )
+        continue;
+      out.push({ call: a, ents });
     }
   }
-  return null;
+  return out;
 }
 
-// The host's sites and their two insertions, or null.
-function compactStitchHostFind(
+// The session read for the view: the one return of
+// {type:"get_session_response", messages:...} in a class, the frames its
+// messages spread that the same function assigned from an awaited
+// readSessionForHost, and the parameter that function compares with
+// "diff_refresh", where it has one.
+function cstReadSite(
   c: string,
-): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
-  // The comms base, as turnRewindHostFind finds it.
-  const bases = unitsWith(
+): { cls: N; frames: N; purpose: string | null } | null {
+  const found: { cls: N; ret: N }[] = [];
+  for (const cls of unitsWith(
     c,
-    'case"rewind_code":',
+    '"get_session_response"',
     "class ",
     isClass,
     TRW_CLASS_REACH,
-  ).filter(
-    (k) =>
-      sdelMethod(k, "processRequest") &&
-      sdelMethod(k, "withChannel") &&
-      sdelMethod(k, "sendSessionStoreChanged"),
-  );
-  if (bases.length !== 1) return null;
-  const base = bases[0];
-  // Its async getSession(session, purpose), with one get_session_response
-  // return in the method's own block, whose messages are
-  // this.<stamp>([...<frames>, ...]).
-  const gs = sdelMethod(base, "getSession");
-  const fn = gs?.value;
+  ))
+    walk(cls, (n) => {
+      if (
+        n.type === "ReturnStatement" &&
+        n.argument?.type === "ObjectExpression" &&
+        isStr(propOf(n.argument, "type")?.value, "get_session_response") &&
+        propOf(n.argument, "messages")
+      )
+        found.push({ cls, ret: n });
+    });
+  if (found.length !== 1) return null;
+  const { cls, ret } = found[0];
+  let fn: N | null | undefined = ret.parent;
+  while (fn && !isFn(fn)) fn = fn.parent;
+  if (!fn || !fn.async) return null;
+  // The names the function assigns from `await <store>.readSessionForHost(...)`.
+  const read = (x: N | null | undefined): boolean =>
+    x?.type === "AwaitExpression" &&
+    x.argument.type === "CallExpression" &&
+    memberProp(x.argument.callee) === "readSessionForHost";
+  const assigned = new Map<string, N>();
+  const purposes = new Set<string>();
+  walkOwn(fn, (n) => {
+    if (n.type === "AssignmentExpression" && idName(n.left) && read(n.right))
+      assigned.set(idName(n.left)!, n);
+    if (n.type === "VariableDeclarator" && idName(n.id) && read(n.init))
+      assigned.set(idName(n.id)!, n);
+    if (
+      n.type === "BinaryExpression" &&
+      (n.operator === "===" || n.operator === "==")
+    ) {
+      const other = isStr(n.left, "diff_refresh")
+        ? n.right
+        : isStr(n.right, "diff_refresh")
+          ? n.left
+          : null;
+      const p = idName(other);
+      if (p && fn!.params.some((q: N) => idName(q) === p)) purposes.add(p);
+    }
+  });
+  const spreads: N[] = [];
+  walkOwn(propOf(ret.argument, "messages")!.value, (n) => {
+    if (n.type === "SpreadElement" && assigned.has(idName(n.argument) ?? ""))
+      spreads.push(n.argument);
+  });
+  if (spreads.length !== 1) return null;
+  const frames = spreads[0];
+  const name = frames.name as string;
   if (
-    !gs ||
-    !fn.async ||
-    fn.params.length !== 2 ||
-    fn.body.type !== "BlockStatement"
+    bindingSite(frames, name, fn) !== bindingSite(assigned.get(name)!, name, fn)
   )
     return null;
-  const sid = idName(fn.params[0]);
-  const why = idName(fn.params[1]);
-  if (!sid || !why) return null;
-  const rets: N[] = [];
-  walkOwn(fn, (n) => {
-    if (
-      n.type === "ReturnStatement" &&
-      n.argument?.type === "ObjectExpression" &&
-      isStr(propOf(n.argument, "type")?.value, "get_session_response")
-    )
-      rets.push(n);
-  });
-  if (rets.length !== 1 || rets[0].parent !== fn.body) return null;
-  const ret = rets[0];
-  const msgs = propOf(ret.argument, "messages")?.value;
-  const arr =
-    msgs?.type === "CallExpression" && msgs.arguments.length === 1
-      ? msgs.arguments[0]
-      : null;
-  const spread = arr?.type === "ArrayExpression" ? arr.elements[0] : null;
-  const frames =
-    spread?.type === "SpreadElement" ? idName(spread.argument) : null;
-  if (!frames) return null;
-  // The frames are a let (or var) of the method, assigned from the awaited
-  // readSessionForHost.
-  let declared = false;
-  let read = false;
-  walkOwn(fn, (n) => {
-    if (
-      n.type === "VariableDeclarator" &&
-      idName(n.id) === frames &&
-      n.parent?.type === "VariableDeclaration" &&
-      n.parent.kind !== "const"
-    )
-      declared = true;
-    if (
-      n.type === "AssignmentExpression" &&
-      idName(n.left) === frames &&
-      n.right.type === "AwaitExpression" &&
-      n.right.argument.type === "CallExpression" &&
-      memberProp(n.right.argument.callee) === "readSessionForHost"
-    )
-      read = true;
-  });
-  if (
-    !declared ||
-    !read ||
-    bindingSite(ret, sid, fn) !== fn ||
-    bindingSite(ret, why, fn) !== fn ||
-    bindingSite(ret, frames, fn) === null
-  )
-    return null;
-  const store = commsStore(c, base);
-  if (!store) return null;
-  // The loader's parse and builder, from a transcript reader, the one
-  // getSession names where there are several copies.
-  const named = new Set<string>();
-  walk(fn, (n) => {
-    if (n.type === "Identifier") named.add(n.name);
-  });
-  let pair: [string, string] | null = null;
+  const purpose = purposes.size === 1 ? [...purposes][0] : null;
+  if (purpose && bindingSite(frames, purpose, fn) !== fn) return null;
+  return { cls, frames, purpose };
+}
+
+// The host's sites and their insertions, or null.
+function compactStitchHostFind(
+  c: string,
+): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
+  const site = cstReadSite(c);
+  if (!site) return null;
+  const readers: { f: N; calls: { call: N; ents: string }[] }[] = [];
   for (const f of unitsWith(
     c,
-    "delivered:",
+    "entries:",
     "function",
     isFn,
     CST_READER_REACH,
   )) {
-    const p = cstReaderPair(f);
-    if (!p) continue;
-    if (!pair || (f.id && named.has(idName(f.id) ?? ""))) pair = p;
+    const calls = cstReaderCalls(f);
+    if (calls.length) readers.push({ f, calls });
   }
-  if (!pair || pair.some((name) => c.split(`function ${name}(`).length !== 2))
-    return null;
-  const [parse, build] = pair;
+  if (!readers.length) return null;
+  const edits: Edit[] = [];
+  for (const { calls } of readers)
+    for (const { call, ents } of calls) {
+      const again = call.arguments
+        .map((x: N) => (idName(x) === ents ? "ccupX" : c.slice(x.start, x.end)))
+        .join(",");
+      edits.push(
+        cstEdit(CST_KEEP, {
+          pos: call.start,
+          text:
+            `(function(r,b,e){return Promise.resolve(r).then(function(v){if(Array.isArray(v))try{` +
+            `Object.defineProperty(v,"ccupStitchSrc",{value:{entries:e,rebuild:b},configurable:!0})` +
+            `}catch(x){}return v})})(`,
+        }),
+        cstEdit(CST_KEEP_TAIL, {
+          pos: call.end,
+          text: `,function(ccupX){return ${idName(call.callee)}(${again})},${ents})`,
+        }),
+      );
+    }
+  edits.push(
+    cstEdit(CST_READ, {
+      pos: site.frames.start,
+      text: `(await (${ccupStitchHost.toString()}).call(this,${site.purpose ?? "void 0"},`,
+    }),
+    cstEdit(CST_READ_TAIL, {
+      pos: site.frames.end,
+      text: `,${CST_MAX_FRAMES}))`,
+    }),
+  );
   return {
-    units: [[base, isClass]],
-    edits: [
-      cstEdit(CST_READ, {
-        pos: ret.start,
-        text: `${frames}=await this.ccupStitch(${sid},${why},${frames});`,
-      }),
-      cstEdit(CST_METHOD, {
-        pos: gs.end,
-        text:
-          `;ccupStitch(ccupSid,ccupWhy,ccupFrames){return(${ccupStitchHost.toString()})` +
-          `.call(this,ccupSid,ccupWhy,ccupFrames,${store},` +
-          `typeof ${parse}==="function"?${parse}:null,typeof ${build}==="function"?${build}:null,${CST_MAX_FRAMES})}`,
-      }),
+    units: [
+      [site.cls, isClass],
+      ...readers.map((r): [N, (n: N) => boolean] => [r.f, isFn]),
     ],
+    edits,
   };
 }
 

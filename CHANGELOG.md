@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On Claude Code 2.1.331 and later, a conversation reopened after a compaction shows its turns from before each compaction again, rather than starting at the last compaction's summary.
+
 ## 1.7.4
 
 - The notepad button on each Bookmarks pane row is now a little larger, the size of the pane's own bookmark button.

@@ -47,7 +47,14 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const FILES = ["extension.js", "webview/index.js", "webview/index.css"];
+const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
+// The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
+// index.css; older builds have no such files.
+const OPTIONAL = ["webview/monaco.js", "webview/monaco.css"];
+const filesOf = (dir) => [
+  ...REQUIRED,
+  ...OPTIONAL.filter((rel) => existsSync(join(dir, rel))),
+];
 const VER_RE = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
 
 // Globals each toggle's injected code installs in the webview, for the runtime
@@ -248,7 +255,7 @@ function atTargetCheck(P, install) {
   const work = mkdtempSync(join(tmpdir(), "ccup-doctor-"));
   try {
     mkdirSync(join(work, "webview"));
-    for (const rel of FILES)
+    for (const rel of filesOf(install.dir))
       copyFileSync(join(install.dir, rel), join(work, rel));
     // The math toggle syncs webfont FILES too, so carry them over or the copy
     // reports a font sync that the real install does not need.
@@ -268,7 +275,7 @@ function atTargetCheck(P, install) {
 
 function mtimes(dir) {
   const out = [];
-  for (const rel of [".vsixmanifest", ...FILES]) {
+  for (const rel of [".vsixmanifest", ...filesOf(dir)]) {
     try {
       out.push({ rel, mtime: statSync(join(dir, rel)).mtime });
     } catch {
@@ -280,7 +287,7 @@ function mtimes(dir) {
 
 function markerCounts(dir) {
   const counts = new Map();
-  for (const rel of FILES) {
+  for (const rel of filesOf(dir)) {
     const found =
       readFileSync(join(dir, rel), "utf8").match(
         /\/\*(?:ccup|cc-ui-patch)[^*]*\*\//g,

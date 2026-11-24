@@ -420,8 +420,18 @@ export async function run(ctx) {
     }
   };
   // A click on the frame's header gives the frame the focus without touching
-  // the transcript; one on the page's input takes it away.
-  const focusFrame = () => click(W / 2, 12);
+  // the transcript; one on the page's input takes it away. The chat answers
+  // the window's focus on a timer by focusing its composer, which takes the
+  // document selection with it, so the click waits for that (since Claude
+  // Code 2.1.331 it lands after a selection made right away).
+  const focusFrame = async () => {
+    await click(W / 2, 12);
+    for (let t = 0; t < 2000; t += 50) {
+      if (await inner(`var e=editable();return!!e&&d.activeElement===e`))
+        return;
+      await ctx.sleep(50);
+    }
+  };
   const blurFrame = () => click(30, H - 35);
   const sample = async (probes) => {
     const shot = await ctx.cdp("Page.captureScreenshot", { format: "png" });

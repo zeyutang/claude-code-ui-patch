@@ -164,7 +164,7 @@ function makeVscode(world) {
     Selection,
     TextEditorRevealType: { InCenter: 2 },
     workspace: {
-      workspaceFolders: [{ name: "ws", uri: { fsPath: world.cwd } }],
+      workspaceFolders: [{ name: "ws", index: 0, uri: { fsPath: world.cwd } }],
       getConfiguration: (section) => ({
         get: (key) => world.settings[`${section}.${key}`],
       }),
@@ -202,12 +202,22 @@ function makeVscode(world) {
 function buildOpenFile(method, vscode, platform) {
   const as = (re) => method.match(re)?.[1];
   const names = {
-    [as(/([\w$]+)\.window\.showTextDocument\(/)]: vscode,
-    [as(/([\w$]+)\.isAbsolute\(/)]: path,
-    [as(/([\w$]+)\.existsSync\(/)]: fs,
     require: (m) => (m === "vscode" ? vscode : require(m)),
     process: { platform },
   };
+  for (const [re, value] of [
+    [/([\w$]+)\.window\.showTextDocument\(/, vscode],
+    [/([\w$]+)\.isAbsolute\(/, path],
+    [/([\w$]+)\.existsSync\(/, fs],
+    // The workspace folders through a helper of the module (2.1.331 on).
+    [
+      /([\w$]+)\(\)\.map\(\(?[\w$]+\)?=>\(\{name:/,
+      () => vscode.workspace.workspaceFolders ?? [],
+    ],
+  ]) {
+    const name = as(re);
+    if (name) names[name] = value;
+  }
   const scope = new Proxy(names, {
     has: (t, k) => k in t || (typeof k === "string" && !(k in globalThis)),
     get: (t, k) =>
@@ -292,6 +302,18 @@ const CASES = [
       { col: 2, active: 1, tabs: [["text", "b.md", 1]] },
     ],
     open: ["a.md", { startLine: 256 }],
+    want: { viewColumn: 1 },
+    bug: true,
+  },
+  {
+    // From 2.1.331 on a workspace file opened with no location goes through
+    // vscode.open rather than a show.
+    name: "no location, shown in another group: that group",
+    groups: [
+      { col: 1, tabs: [["text", "a.md", 1]] },
+      { col: 2, active: 1, tabs: [["text", "b.md", 1]] },
+    ],
+    open: ["a.md", undefined],
     want: { viewColumn: 1 },
     bug: true,
   },
@@ -489,6 +511,9 @@ const results = [];
 const check = (pass, name, ok, detail) =>
   results.push({ pass, name, ok, detail });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// No options and empty ones open alike, and natively the options are an
+// object even when they carry nothing (2.1.330 on).
+const sameOpts = (a, b) => same(a ?? {}, b ?? {});
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 try {
@@ -519,14 +544,23 @@ try {
         vscode,
         k.platform ?? process.platform,
       );
-      const self = { cwd: dir, warnCouldNotOpen() {}, output: { warn() {} } };
+      const self = {
+        cwd: dir,
+        warnCouldNotOpen() {},
+        output: { warn() {} },
+        async isInWorkspaceFolder(p) {
+          return path.resolve(p).startsWith(dir + path.sep);
+        },
+      };
       const [rel, location, options] = k.open;
       const target = k.abs ? P(rel) : rel;
       await openFile.call(self, target, location, options);
       await settle();
       await settle();
-      const call = world.calls.find(
-        (c) => c.api === (k.last ?? "showTextDocument"),
+      const call = world.calls.find((c) =>
+        k.last
+          ? c.api === k.last
+          : c.api === "showTextDocument" || c.api === "vscode.open",
       );
       const got = call?.opts;
       if (pass === "native") {
@@ -536,12 +570,12 @@ try {
         check(
           pass,
           `own options only: ${k.name}`,
-          same(got, nativeOpts),
+          sameOpts(got, nativeOpts),
           JSON.stringify(got),
         );
         if (k.bug && got?.viewColumn === undefined) reproduced++;
       } else {
-        check(pass, k.name, same(got, k.want), JSON.stringify(got));
+        check(pass, k.name, sameOpts(got, k.want), JSON.stringify(got));
         // The show's own follow-up still runs: the selection lands on the
         // line a location names.
         if (location?.startLine && !k.last) {

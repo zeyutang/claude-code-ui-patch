@@ -20,7 +20,7 @@
 // exactly what an apply writes and doubles as the drift canary. The live
 // bundle is found under ~/.vscode/extensions (newest Claude Code install) or
 // via $CCUP_BUNDLE (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -298,10 +298,20 @@ const sameColors = (a, b) =>
 export async function run(ctx) {
   const dir = liveBundleDir();
   const web = readFileSync(join(dir, "index.js"), "utf8");
-  const bundles = {
-    native: web.replace(FRAG_RE, ""),
-    patched: loadPatcher().heredocWebview(web),
+  // The shell grammar sits in index.js through Claude Code 2.1.330 and in the
+  // Monaco chunk since 2.1.331, which index.js imports by a URL of its own, so
+  // the chunk follows the mode the page last asked index.js for.
+  const inChunk =
+    !web.includes('".shell"') && existsSync(join(dir, "monaco.js"));
+  const site = inChunk ? readFileSync(join(dir, "monaco.js"), "utf8") : web;
+  const built = {
+    native: site.replace(FRAG_RE, ""),
+    patched: loadPatcher().heredocWebview(site),
   };
+  const bundles = inChunk
+    ? { native: web.replace(FRAG_RE, ""), patched: web.replace(FRAG_RE, "") }
+    : built;
+  let mode = "native";
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -312,18 +322,26 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher locates the site", bundles.patched !== null))
+  if (!check("the patcher locates the site", built.patched !== null))
     return false;
 
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/wv/index.js") {
+      mode = url.searchParams.get("mode");
       res
         .writeHead(200, {
           "content-type": TYPES[".js"],
           "cache-control": "no-store",
         })
-        .end(bundles[url.searchParams.get("mode")]);
+        .end(bundles[mode]);
+    } else if (inChunk && url.pathname === "/wv/monaco.js") {
+      res
+        .writeHead(200, {
+          "content-type": TYPES[".js"],
+          "cache-control": "no-store",
+        })
+        .end(built[mode]);
     } else if (url.pathname.startsWith("/wv/")) {
       // Read before writing the head: a bundle dir without its fonts must
       // answer 404, not throw on headers already sent.

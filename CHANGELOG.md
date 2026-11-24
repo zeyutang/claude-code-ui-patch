@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.7.5
 
 - On Claude Code 2.1.331 and later, a conversation reopened after a compaction shows its turns from before each compaction again, rather than starting at the last compaction's summary.
+- On Claude Code 2.1.331 and later, with `chatDiffCardLineNumbers` on, diff cards number their lines from the file again, instead of from 1.
+- `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.331 and later, where plain `Up`/`Down` had gone back to recalling sent messages.
+  There the recall takes its modifier alone, so adding `Shift` still selects to the start or end of the message you are typing.
+- With `chatScrollToBottomDot` on, a permission or question prompt that arrives while you are reading further up the chat leaves you there again on Claude Code 2.1.331 and later, instead of scrolling you down to it.
+- On Claude Code 2.1.331 and later, going back to a session you had scrolled up in shows what you were reading again, rather than its last lines.
+- On Claude Code 2.1.331 and later, when the window reloads or the extensions restart while Claude is working, the chat comes back on that session again.
+- On Claude Code 2.1.331 and later, a plain turn of the mouse wheel over the attachment chips scrolls them sideways again.
+- On Claude Code 2.1.331 and later, clicking a file reference goes to the tab where that file is already open again, including a reference with no line number, which Claude Code now opens in the file's default editor.
+- On Claude Code 2.1.331 and later, a here-document in a shell code block is colored as a string again.
+- On Claude Code 2.1.331 and later, switching sessions again lets go of the previous session's diff cards, which had kept their editors in memory.
+- On macOS and Claude Code 2.1.331 and later, the pointer that hides while you type again lights up nothing in a diff card until you move it.
+- With `chatFindBar` on, the Match Case, Match Whole Word, and Use Regular Expression toggles show the editor's icons again on Claude Code 2.1.331 and later, rather than `Aa`, `ab`, and `.*` in text.
 
 ## 1.7.4
 

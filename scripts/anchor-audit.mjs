@@ -49,7 +49,22 @@ import { Script } from "node:vm";
 
 const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const FILES = ["extension.js", "webview/index.js", "webview/index.css"];
+const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
+// The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
+// index.css; older builds have no such files.
+const OPTIONAL = ["webview/monaco.js", "webview/monaco.css"];
+// The chunk's markers count with the file it came out of in the version diff,
+// so an edit that followed Monaco into the chunk reads as kept, not lost.
+const ORIGIN = {
+  "webview/monaco.js": "webview/index.js",
+  "webview/monaco.css": "webview/index.css",
+};
+const filesOf = (dir) => [
+  ...REQUIRED,
+  ...OPTIONAL.filter((rel) => existsSync(join(dir, rel))),
+];
+// The patcher's own vendored acorn, for the module parse of the syntax check.
+const acorn = () => require(join(root, "out", "derive.js")).loadAcorn();
 const VER_RE = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
 
 function compareVersions(a, b) {
@@ -285,7 +300,7 @@ const ALT_MARKERS = {
 // loses some of its fragments shows up in the version-to-version diff.
 function inventory(dir) {
   const counts = new Map();
-  for (const rel of FILES) {
+  for (const rel of filesOf(dir)) {
     const found =
       readFileSync(join(dir, rel), "utf8").match(
         /\/\*(?:ccup|cc-ui-patch)[^*]*\*\//g,
@@ -324,6 +339,9 @@ function mathFontsOnDisk(dir) {
 // count fell from 232 to 230 with nothing missed. It is checked against the
 // native stylesheet of its own install instead of against the previous build.
 const HOVER_KEY = "webview/index.css /*ccup:nohover*/";
+// The same gate over each stylesheet the build ships, the Monaco one included.
+const HOVER_SHEETS = ["webview/index.css", "webview/monaco.css"];
+const hoverKey = (rel) => `${rel} /*ccup:nohover*/`;
 
 // The :hover pseudo-classes a native stylesheet holds in its selectors, counted
 // apart from the patcher's tokenizer so the two cross-check: comments, strings,
@@ -359,7 +377,8 @@ function auditInstall(P, install, expected) {
   const work = mkdtempSync(join(tmpdir(), "ccup-audit-"));
   try {
     mkdirSync(join(work, "webview"));
-    for (const rel of FILES) {
+    const files = filesOf(install.dir);
+    for (const rel of files) {
       copyFileSync(join(install.dir, rel), join(work, rel));
     }
     const ext = { dir: work, version: install.version };
@@ -371,8 +390,11 @@ function auditInstall(P, install, expected) {
     P.restorePatch(ext, {});
     const states = pointStates(P, ext);
     const unpatchable = states.filter((s) => s.status === "missing");
-    const owedHovers = gateableHovers(
-      readFileSync(join(work, "webview", "index.css"), "utf8"),
+    const owedHovers = new Map(
+      HOVER_SHEETS.filter((rel) => files.includes(rel)).map((rel) => [
+        rel,
+        gateableHovers(readFileSync(join(work, rel), "utf8")),
+      ]),
     );
 
     P.applyPatch(ext, P.readSizes(), P.readToggles(), {});
@@ -412,11 +434,18 @@ function auditInstall(P, install, expected) {
       (m) => !landed.has(m) && !exempt.has(m),
     );
     const broken = [];
-    for (const rel of FILES.filter((f) => f.endsWith(".js"))) {
+    for (const rel of files.filter((f) => f.endsWith(".js"))) {
+      const src = readFileSync(join(work, rel), "utf8");
       try {
-        new Script(readFileSync(join(work, rel), "utf8"), { filename: rel });
+        new Script(src, { filename: rel });
       } catch (e) {
-        broken.push(`${rel}: ${e.message}`);
+        // Since 2.1.331 the webview bundle and its Monaco chunk are ES modules
+        // (import.meta, export), which only parse as a module.
+        try {
+          acorn().parse(src, { ecmaVersion: "latest", sourceType: "module" });
+        } catch (m) {
+          broken.push(`${rel}: ${m.message || e.message}`);
+        }
       }
     }
     return {
@@ -432,7 +461,11 @@ function auditInstall(P, install, expected) {
       counts,
       broken,
       fonts: mathFontsOnDisk(work),
-      hovers: { owed: owedHovers, gated: counts.get(HOVER_KEY) ?? 0 },
+      hovers: [...owedHovers].map(([rel, owed]) => ({
+        rel,
+        owed,
+        gated: counts.get(hoverKey(rel)) ?? 0,
+      })),
     };
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -443,15 +476,27 @@ function auditInstall(P, install, expected) {
 // direction matters: a marker gaining occurrences is a new feature, losing
 // them is drift.
 function regressions(older, newer) {
+  // Counts with the Monaco chunk's folded into the file it came out of.
+  const folded = (counts) => {
+    const m = new Map();
+    for (const [key, n] of counts) {
+      const [rel, marker] = key.split(" ");
+      const k = `${ORIGIN[rel] ?? rel} ${marker}`;
+      m.set(k, (m.get(k) ?? 0) + n);
+    }
+    return m;
+  };
+  const was = folded(older.counts);
+  const now = folded(newer.counts);
   const lost = [];
-  for (const [key, was] of older.counts) {
-    const now = newer.counts.get(key) ?? 0;
+  for (const [key, before] of was) {
+    const after = now.get(key) ?? 0;
     // Not drift when the newer build ships the feature itself: the marker is
     // absent because nothing needed injecting.
     if (newer.exempt.has(key.split(" ")[1])) continue;
     // Owed per native :hover, so checked per install instead.
     if (key === HOVER_KEY) continue;
-    if (now < was) lost.push({ key, was, now });
+    if (after < before) lost.push({ key, was: before, now: after });
   }
   return lost;
 }
@@ -506,12 +551,17 @@ for (const r of results) {
       (r.missing.length ? "FAIL" : "ok"),
   );
   for (const m of r.missing) console.log(`    never landed: ${m}`);
-  const { owed, gated } = r.hovers;
-  const hoversOff = gated !== owed;
-  console.log(
-    pad(`  hovers     ${gated} gated of ${owed} native :hover`) +
-      (hoversOff ? "FAIL" : "ok"),
-  );
+  let hoversOff = false;
+  for (const { rel, owed, gated } of r.hovers) {
+    const off = gated !== owed;
+    hoversOff ||= off;
+    const sheet =
+      rel === "webview/index.css" ? "" : ` (${rel.split("/").pop()})`;
+    console.log(
+      pad(`  hovers     ${gated} gated of ${owed} native :hover${sheet}`) +
+        (off ? "FAIL" : "ok"),
+    );
+  }
   console.log(
     `  syntax     patched bundle parses`.padEnd(46) +
       (r.broken.length ? "FAIL" : "ok"),

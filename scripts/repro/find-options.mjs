@@ -226,6 +226,15 @@ export async function run(ctx) {
   const built = loadPatcher().findBarWebview(
     readFileSync(join(dir, "index.js"), "utf8"),
     readFileSync(join(dir, "index.css"), "utf8"),
+    // The install's own files, for the codicon font the toggles derive glyphs
+    // from (in the Monaco chunk's fonts since Claude Code 2.1.331).
+    (rel) => {
+      try {
+        return readFileSync(join(dir, "..", rel));
+      } catch {
+        return undefined;
+      }
+    },
   );
   console.log(`live bundle: ${dir}`);
 
@@ -462,7 +471,10 @@ export async function run(ctx) {
       `widths ${J(t.map((x) => x.box.w))}, gaps ${J(gaps)}`,
     );
     // The webview's policy refuses the bundle's codicon font face, a data:
-    // URI, so a glyph drawn in that font shows as a missing-glyph box.
+    // URI, so a glyph drawn in that font shows as a missing-glyph box; since
+    // Claude Code 2.1.331 the face comes with the Monaco chunk's stylesheet,
+    // which loads only once a view needs an editor, so until then there is
+    // none.
     const face = await evAsync(`(async () => {
       try {
         await document.fonts.load("16px codicon", String.fromCharCode(0xeab1));
@@ -470,8 +482,8 @@ export async function run(ctx) {
       return [...document.fonts].filter((f) => f.family === "codicon").map((f) => f.status);
     })()`);
     check(
-      "precondition: the policy keeps the codicon font face from loading",
-      J(face) === J(["error"]),
+      "precondition: no codicon font face the page can draw with",
+      J(face) === J(["error"]) || J(face) === J([]),
       J(face),
     );
     check(

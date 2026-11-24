@@ -112,9 +112,11 @@ const TEXT = {
 
 // The host half, run on its own code. A method is rebuilt from its source in
 // a with-scope whose names fall back to Node's globals, which is all the
-// paths exercised here reach: the request switch jumps straight to the route
-// (its case tests are literals) or falls out to the native error, and send
-// touches only its this.
+// request switch reaches here: it jumps straight to the route (its case tests
+// are literals) or falls out to the native error. Send also reads the
+// module's own helpers since Claude Code 2.1.331 (a byte count for its
+// backpressure), so its scope answers any other name with a stand-in that
+// takes every call, read, and write and reads as 0.
 async function hostChecks(P, host, check) {
   const D = require(join(ROOT, "out", "derive.js"));
   const patched = P.bannerDismissHost(host);
@@ -128,7 +130,28 @@ async function hostChecks(P, host, check) {
       get: (_, k) => (k in globalThis ? globalThis[k] : undefined),
     },
   );
-  const method = (c, token, name) => {
+  const ANY = new Proxy(function () {}, {
+    get: (_, k) =>
+      k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : ANY,
+    set: () => true,
+    apply: () => 0,
+    construct: () => ({}),
+  });
+  const loose = new Proxy(
+    {},
+    {
+      has: () => true,
+      // Symbols read as undefined: a stand-in for Symbol.unscopables would
+      // turn every name away from the scope.
+      get: (_, k) =>
+        k in globalThis
+          ? globalThis[k]
+          : typeof k === "symbol"
+            ? undefined
+            : ANY,
+    },
+  );
+  const method = (c, token, name, sc = scope) => {
     const [cls] = D.unitsWith(c, token, "class ", D.isClass, 400000);
     const m = cls?.body.body.find(
       (x) => x.type === "MethodDefinition" && x.key.name === name,
@@ -137,16 +160,19 @@ async function hostChecks(P, host, check) {
     return new Function(
       "scope",
       `with(scope){return ({${c.slice(m.start, m.end)}}).${name}}`,
-    )(scope);
+    )(sc);
   };
   const route = method(patched, "/*ccup:bdis:route*/", "processRequest");
   const nativeRoute = method(native, 'case"rewind_code":', "processRequest");
-  const send = method(patched, "/*ccup:bdis:send*/", "send");
+  const send = method(patched, "/*ccup:bdis:send*/", "send", loose);
   const posted = [];
   const self = {
     sendQueue: Promise.resolve(),
     webview: { postMessage: async (m) => void posted.push(m.message) },
     checkAndUpdateReviewUpsellBanner() {},
+    // What 2.1.331's send asks first: whether a chat started ahead holds it.
+    heldForStartedChat: () => false,
+    experimentGates: {},
   };
   const out = async (msg) => {
     send.call(self, msg);

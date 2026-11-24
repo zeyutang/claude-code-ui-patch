@@ -149,7 +149,8 @@ window.acquireVsCodeApi = () => ({
   },
 });
 // Every animation frame from the next mousedown on, for ms: the spacer (the
-// transcript's last child), the scroll position, and how far the last turn
+// transcript's last box, inside the wrapper that lays out none of its own
+// since Claude Code 2.1.331), the scroll position, and how far the last turn
 // ends below the input box's top (positive: hidden behind the box).
 window.__frames = (ms) => new Promise((resolve) => {
   const out = [];
@@ -163,8 +164,10 @@ window.__frames = (ms) => new Promise((resolve) => {
       if (sc && box) {
         const turns = sc.querySelectorAll(':scope > [class*="turn_"]');
         const last = turns[turns.length - 1];
+        let spacer = sc.lastElementChild;
+        while (spacer && getComputedStyle(spacer).display === "contents") spacer = spacer.lastElementChild;
         out.push({ t: Math.round(performance.now() - t0), title,
-          spacer: Math.round(sc.lastElementChild.getBoundingClientRect().height * 10) / 10,
+          spacer: spacer ? Math.round(spacer.getBoundingClientRect().height * 10) / 10 : null,
           box: Math.round(box.getBoundingClientRect().height * 10) / 10,
           top: Math.round(sc.scrollTop), max: Math.round(sc.scrollHeight - sc.clientHeight),
           under: last ? Math.round(last.getBoundingClientRect().bottom - box.getBoundingClientRect().top) : null });

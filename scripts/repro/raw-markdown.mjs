@@ -71,6 +71,9 @@ const THINKING_RE = /thinkingContent:"thinkingContent_([-\w]+)"/;
 // has to show up here as well. TURN_RE only shapes the replica.
 const STICKY_RE = /stickyHeader:"stickyHeader_([-\w]+)"/;
 const TURN_RE = /turn:"turn_([-\w]+)"/;
+// The scroller's top gap: a pseudo-element before Claude Code 2.1.331, a
+// spacer element after it, which the replica then has to carry as well.
+const TOP_SPACER_RE = /topSpacer:"topSpacer_([-\w]+)"/;
 const USER_MSG_RE = /userMessage:"userMessage_([-\w]+)"/;
 const USER_CONT_RE = /userMessageContainer:"userMessageContainer_([-\w]+)"/;
 // The native paragraph rule the spacing knob rewrites, whose `>:first-child`
@@ -245,6 +248,7 @@ export async function run(ctx) {
   const think = js.match(THINKING_RE)?.[1];
   const turn = js.match(TURN_RE)?.[1];
   const sticky = js.match(STICKY_RE)?.[1];
+  const spacer = js.match(TOP_SPACER_RE)?.[1];
   const uMsg = js.match(USER_MSG_RE)?.[1];
   const uCont = js.match(USER_CONT_RE)?.[1];
   const mdMod = js.match(MD_MODULE_RE)?.[1];
@@ -377,6 +381,7 @@ color:var(--vscode-foreground);font-family:var(--vscode-font-family);font-size:1
       const prose = ${JSON.stringify(PROSE)}, long = ${JSON.stringify(LONG)};
       const raw = ${JSON.stringify(RAW)}, fence = ${JSON.stringify(FENCE)};
       const copyMod = ${JSON.stringify(copyMod)};
+      const spacer = ${JSON.stringify(spacer ?? null)};
       const icon = ${JSON.stringify(ICON)};
       const btn = (pressed) =>
         '<button type="button" class="ccup-rawmd-btn"' +
@@ -404,6 +409,7 @@ color:var(--vscode-foreground);font-family:var(--vscode-font-family);font-size:1
         '<div class="turn_' + turn + '" id="' + id + '">' + inner + '</div>';
       document.getElementById('host').innerHTML =
         '<div class="messagesContainer_' + cont + ' stickyMode_' + mode + '" id="scroller">' +
+        (spacer ? '<div class="topSpacer_' + spacer + '"></div>' : '') +
         asTurn('turn-cases',
           header('head-cases', 'One line of prompt.') +
           resp('native', root(prose)) +

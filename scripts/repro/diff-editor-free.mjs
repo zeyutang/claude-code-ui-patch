@@ -24,7 +24,7 @@
 // exactly what an apply writes and doubles as the drift canary. The live
 // bundle is found under ~/.vscode/extensions (newest Claude Code install) or
 // via $CCUP_BUNDLE (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -169,15 +169,23 @@ const TYPES = {
 export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
-  const native = readFileSync(join(dir, "index.js"), "utf8").replace(
-    FRAG_RE,
-    "",
-  );
-  const fixedOnly = P.diffEdFreeWebview(native);
-  const serve = {
-    stock: P.sessionCardsWebview(native, "line"),
-    fixed: fixedOnly && P.sessionCardsWebview(fixedOnly, "line"),
-  };
+  const read = (f) => readFileSync(join(dir, f), "utf8").replace(FRAG_RE, "");
+  const native = read("index.js");
+  // Monaco's editor service, which the release amends, sits in index.js
+  // through Claude Code 2.1.330 and in the Monaco chunk since 2.1.331.
+  const chunk =
+    !native.includes("addDiffEditor(") && existsSync(join(dir, "monaco.js"))
+      ? read("monaco.js")
+      : null;
+  const site = chunk ?? native;
+  const fixedOnly = P.diffEdFreeWebview(site);
+  const cards = P.sessionCardsWebview(native, "line");
+  const serve = chunk
+    ? { stock: { js: cards, chunk }, fixed: { js: cards, chunk: fixedOnly } }
+    : {
+        stock: { js: cards },
+        fixed: { js: fixedOnly && P.sessionCardsWebview(fixedOnly, "line") },
+      };
   let variant = "stock";
   const cls = (key) =>
     native.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1];
@@ -195,25 +203,31 @@ export async function run(ctx) {
   if (
     !check(
       "build: the patcher writes the release into this bundle, with the cards to switch by",
-      !!fixedOnly && !!serve.stock && !!serve.fixed,
+      !!fixedOnly && !!serve.stock.js && !!serve.fixed.js,
     )
   )
     return false;
   check(
     "undo: stripping the fragment gives back the native bytes, and a second build changes nothing",
-    fixedOnly.replace(FRAG_RE, "") === native &&
+    fixedOnly.replace(FRAG_RE, "") === site &&
       P.diffEdFreeWebview(fixedOnly) === fixedOnly,
   );
 
   const server = createServer((req, res) => {
     const rel = req.url.split("?")[0];
-    if (rel === "/wv/index.js") {
+    const served =
+      rel === "/wv/index.js"
+        ? serve[variant].js
+        : rel === "/wv/monaco.js"
+          ? serve[variant].chunk
+          : undefined;
+    if (served !== undefined) {
       res
         .writeHead(200, {
           "content-type": TYPES[".js"],
           "cache-control": "no-store",
         })
-        .end(serve[variant]);
+        .end(served);
     } else if (rel.startsWith("/wv/")) {
       let data;
       try {

@@ -436,9 +436,11 @@ export async function run(ctx) {
     await ask("native");
     await drag(...Object.values(await span(LABEL, "corroborate-stanford")));
     st = await state();
+    // Picked, or picked and already moved on as a plain click does, which on
+    // Claude Code 2.1.331 can happen before the state is read.
     check(
       "native: a drag across an option's label picks it",
-      st.picked === "100",
+      st.picked === "100" || st.q === "Second question?",
       JSON.stringify(st),
     );
 

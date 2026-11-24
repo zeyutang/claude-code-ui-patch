@@ -568,6 +568,15 @@ export async function run(ctx) {
   const built = loadPatcher().findBarWebview(
     readFileSync(join(dir, "index.js"), "utf8"),
     readFileSync(join(dir, "index.css"), "utf8"),
+    // The install's own files, for the codicon font the toggles derive glyphs
+    // from (in the Monaco chunk's fonts since Claude Code 2.1.331).
+    (rel) => {
+      try {
+        return readFileSync(join(dir, "..", rel));
+      } catch {
+        return undefined;
+      }
+    },
   );
   console.log(`live bundle: ${dir}`);
 

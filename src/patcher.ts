@@ -37,6 +37,14 @@ import {
 const EXT_PREFIX = "anthropic.claude-code-";
 const MARKER_FILE = "extension.js"; // must exist for a dir to count as an install
 
+// Monaco's own code and stylesheet: inside webview/index.js and index.css
+// through Claude Code 2.1.330, and since 2.1.331 a chunk of their own, which
+// index.js imports and links when a view first needs an editor (so its rules
+// come after index.css). An edit to Monaco itself has an entry for each place,
+// each inert where its code is not, and none of them is required.
+const MONACO_JS = "webview/monaco.js";
+const MONACO_CSS = "webview/monaco.css";
+
 const CONFIG_NS = "claudeCodeUiPatch";
 
 // Stock-value capture: the real native font-size values are read from the
@@ -763,16 +771,26 @@ function absLnStrip(c: string): string {
 // absolute-numbering thread (all-or-nothing), then the two spacing fragments,
 // each independent and skipped silently when its anchor is gone.
 function absLnApply(c: string): string {
-  let out = absLnThread(c);
-  out = out.replace(
-    ABS_LN_GM_RE,
-    (_w, head) => `${head}${absLnFrag("gm", "&&!1")}`,
+  return absLnSpacing(absLnThread(c));
+}
+// The two spacing fragments, which edit Monaco itself: in index.js through
+// 2.1.330, and in the Monaco chunk since (the toggle's chunk below).
+function absLnSpacing(c: string): string {
+  return c
+    .replace(ABS_LN_GM_RE, (_w, head) => `${head}${absLnFrag("gm", "&&!1")}`)
+    .replace(ABS_LN_GAP_RE, (_w, head) => `${head}${absLnFrag("gap", "+5")}`);
+}
+// The Monaco chunk's part of the toggle: its spacing sites, stripped and
+// written again for on.
+function diffLinesChunkPresent(c: string): boolean {
+  const s = c.replace(ABS_LN_FRAG_RE, "");
+  return (
+    absLnExec(ABS_LN_GM_RE, s) !== null || absLnExec(ABS_LN_GAP_RE, s) !== null
   );
-  out = out.replace(
-    ABS_LN_GAP_RE,
-    (_w, head) => `${head}${absLnFrag("gap", "+5")}`,
-  );
-  return out;
+}
+function diffLinesChunkSet(c: string, on: boolean): string {
+  const s = c.replace(ABS_LN_FRAG_RE, "");
+  return on ? absLnSpacing(s) : s;
 }
 
 // The editor ref's name when `x` is the models push both models effects end
@@ -813,6 +831,53 @@ function absLnIsToolResultTest(t: N, blk: string): boolean {
 // The tool_use_result thread, or the input unchanged when any site is missing,
 // ambiguous, or would read a name bound elsewhere (all-or-nothing, see the
 // block comment above).
+// The components that render `comp` with exactly the props they were given,
+// `function W(p){...;return <jsx>(comp,{...p})}`, so a site rendering W
+// renders comp and a prop it passes reaches comp (2.1.331 wraps the diff
+// component so, loading the Monaco chunk first).
+function absLnForwarders(c: string, comp: string): string[] {
+  const out: string[] = [];
+  const tok = `(${comp},{...`;
+  for (let i = c.indexOf(tok); i >= 0; i = c.indexOf(tok, i + 1)) {
+    const f = unitAround(c, i, "function", isFn, ABS_LN_PARAMS_REACH);
+    const name = idName(f?.id);
+    const p = f && f.params.length === 1 ? idName(f.params[0]) : null;
+    const body: N[] = f?.body?.type === "BlockStatement" ? f.body.body : [];
+    const last = body[body.length - 1];
+    const call = last?.type === "ReturnStatement" ? last.argument : null;
+    const props =
+      call?.type === "CallExpression" &&
+      call.arguments.length === 2 &&
+      idName(call.arguments[0]) === comp
+        ? call.arguments[1]
+        : null;
+    if (
+      name &&
+      p &&
+      props?.type === "ObjectExpression" &&
+      props.properties.length === 1 &&
+      props.properties[0].type === "SpreadElement" &&
+      idName(props.properties[0].argument) === p &&
+      bindingSite(props, p, f!) === f &&
+      !out.includes(name)
+    )
+      out.push(name);
+  }
+  return out;
+}
+
+// Where `comp` is rendered, directly or through a forwarder: each `(<name>,`
+// offset with the name rendered there.
+function absLnRenders(c: string, comp: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (const name of [comp, ...absLnForwarders(c, comp)]) {
+    const tok = `(${name},`;
+    for (let i = c.indexOf(tok); i >= 0; i = c.indexOf(tok, i + 1))
+      out.push([i, name]);
+  }
+  return out;
+}
+
 function absLnThread(c: string): string {
   // The diff component, and inside it the models effect (a hook call whose
   // callback ends in the models push and whose deps hold both strings), the
@@ -885,13 +950,26 @@ function absLnThread(c: string): string {
     bindingSite(fx.call, mod, comp) !== comp
   )
     return c;
+  // What else the models push waits for, the component's own state in its
+  // deps (since 2.1.331 the editor is created once the Monaco chunk has
+  // loaded, a flag the push lists), so the offset lands once there is an
+  // editor to take it. The props in those deps add nothing the strings miss.
+  const waits = (fx.call.arguments[1].elements as N[])
+    .map(idName)
+    .filter(
+      (x): x is string =>
+        !!x &&
+        x !== orig &&
+        x !== mod &&
+        bindingSite(fx.call, x, comp) === comp.body,
+    );
 
-  // The Edit card: the call rendering that same component from a class's
+  // The Edit card: the call rendering that same component, or one that hands
+  // it all its props (see absLnForwarders), from a class's
   // body(ctx,input,result) method, its strings read off the tool input, in the
   // method that tests the result's is_error.
   const cards = new Map<number, { cls: N; obj: N; result: string }>();
-  const tok = `(${compName},`;
-  for (let i = c.indexOf(tok); i >= 0; i = c.indexOf(tok, i + 1)) {
+  for (const [i, shown] of absLnRenders(c, compName)) {
     const cls = unitAround(c, i, "class ", isClass, ABS_LN_UNIT_REACH);
     const m = cls ? methodAt(cls, "body", i) : null;
     const input = m ? idName(m.params[1]) : null;
@@ -911,7 +989,7 @@ function absLnThread(c: string): string {
     walk(m, (n) => {
       if (isMember(n, result, "is_error")) seen.isError = true;
       const obj =
-        n.type === "CallExpression" && idName(n.arguments[0]) === compName
+        n.type === "CallExpression" && idName(n.arguments[0]) === shown
           ? n.arguments[1]
           : null;
       if (
@@ -1068,7 +1146,7 @@ function absLnThread(c: string): string {
         "fx",
         `;${alias}(()=>{window.__ccupAbsLn&&` +
           `window.__ccupAbsLn(${fx.ref}.current,ccupS,${orig},${mod})},` +
-          `[ccupS,${orig},${mod}])`,
+          `[ccupS,${orig},${mod}${waits.map((x) => `,${x}`).join("")}])`,
       ),
     },
     { pos: mprop.pos, text: absLnFrag("mprop", mprop.text) },
@@ -1319,13 +1397,131 @@ function histKeysGateStr(
   );
 }
 
+// 2.1.331 merged the keydown pair into one branch for plain arrows,
+// `if((<e>.key==="ArrowUp"||<e>.key==="ArrowDown")&&<plain>&&<gates>){
+// if(<h>.cycleMessage(...)){<e>.preventDefault();return}}`, <plain> a flag of
+// the handler's own, `!<e>.shiftKey&&!<e>.altKey&&!<e>.ctrlKey&&!<e>.metaKey`
+// in any order. Found by structure: ON wraps the flag as
+// `(<the platform's modifier alone>||!1&&<plain>)` between two markers, which
+// a strip reads back, and puts the caret branch after the statement.
+const HIST_KEYS_MERGED_ON_RE =
+  /\/\*ccup-histKeys\*\/\([\w$.!&]*?\|\|!1&&([\w$]+)\)\/\*ccup-histKeys\*\//g;
+// How far ahead of the recall's `.cycleMessage(` its handler may start.
+const HIST_KEYS_REACH = 20000;
+const HIST_KEYS_MODS = ["shiftKey", "altKey", "ctrlKey", "metaKey"];
+function histKeysMergedFind(
+  c: string,
+): { e: string; flag: N; gates: string; end: number } | null {
+  const conj = (t: N): N[] =>
+    t.type === "LogicalExpression" && t.operator === "&&"
+      ? [...conj(t.left), t.right]
+      : [t];
+  const keyIs = (t: N, e: string, k: string) =>
+    t.type === "BinaryExpression" &&
+    t.operator === "===" &&
+    isMember(t.left, e, "key") &&
+    isStr(t.right, k);
+  const sites: { e: string; flag: N; gates: string; end: number }[] = [];
+  for (const fn of unitsWith(
+    c,
+    ".cycleMessage(",
+    "function",
+    isFn,
+    HIST_KEYS_REACH,
+  ))
+    walk(fn, (n) => {
+      if (n.type !== "IfStatement" || n.alternate) return;
+      const blk = n.consequent;
+      const inner =
+        blk.type === "BlockStatement" && blk.body.length === 1
+          ? blk.body[0]
+          : null;
+      const ib = inner?.type === "IfStatement" ? inner.consequent : null;
+      if (
+        inner?.alternate ||
+        memberProp(inner?.test?.callee) !== "cycleMessage" ||
+        ib?.type !== "BlockStatement" ||
+        ib.body.length !== 2 ||
+        ib.body[1].type !== "ReturnStatement"
+      )
+        return;
+      const [keys, flag, ...gates] = conj(n.test);
+      const e =
+        keys?.type === "LogicalExpression" && keys.operator === "||"
+          ? idName(keys.left.left?.object)
+          : null;
+      const plain = idName(flag);
+      if (
+        !e ||
+        !plain ||
+        !keyIs(keys.left, e, "ArrowUp") ||
+        !keyIs(keys.right, e, "ArrowDown") ||
+        ib.body[0].type !== "ExpressionStatement" ||
+        !isCallOf(ib.body[0].expression, e, "preventDefault")
+      )
+        return;
+      // <plain> is the handler's own, declared as the four modifiers negated.
+      const decls: N[] = [];
+      walkOwn(fn, (k) => {
+        if (k.type === "VariableDeclarator" && idName(k.id) === plain)
+          decls.push(k);
+      });
+      const tested =
+        decls.length === 1 && decls[0].init ? conj(decls[0].init) : [];
+      const mods = tested.map((t) =>
+        t.type === "UnaryExpression" &&
+        t.operator === "!" &&
+        idName(t.argument?.object) === e
+          ? memberProp(t.argument)
+          : null,
+      );
+      if (
+        tested.length !== 4 ||
+        !HIST_KEYS_MODS.every((m) => mods.includes(m)) ||
+        bindingSite(flag, plain, fn) !== bindingSite(decls[0], plain, fn)
+      )
+        return;
+      sites.push({
+        e,
+        flag,
+        gates: gates.length
+          ? c.slice(gates[0].start, gates[gates.length - 1].end)
+          : "!0",
+        end: n.end,
+      });
+    });
+  return sites.length === 1 ? sites[0] : null;
+}
+// The merged form with the chord wrapped in (and the caret branch after it),
+// for a bundle with neither.
+function histKeysMergedOn(c: string): string | null {
+  const s = histKeysMergedFind(c);
+  if (!s) return null;
+  const others = HIST_KEYS_MODS.filter((m) => m !== HIST_KEYS_MOD)
+    .map((m) => `&&!${s.e}.${m}`)
+    .join("");
+  return applyEdits(c, [
+    {
+      pos: s.flag.start,
+      text: `${HIST_KEYS_MARKER}(${s.e}.${HIST_KEYS_MOD}${others}||!1&&`,
+    },
+    { pos: s.flag.end, text: `)${HIST_KEYS_MARKER}` },
+    { pos: s.end, text: histKeysCaretStr(s.e, s.gates) },
+  ]);
+}
+// The merged form back to native.
+const histKeysMergedOff = (c: string): string =>
+  c.replace(HIST_KEYS_MERGED_ON_RE, "$1");
+
 // Both anchors must be found (in either polarity): a build that reshapes one
 // reports missing, and fnSet is never reached to half-apply.
 function histKeysPresent(c: string): boolean {
-  return (
-    (HIST_KEYS_KEY_OFF_RE.test(c) || HIST_KEYS_KEY_ON_RE.test(c)) &&
-    (HIST_KEYS_GATE_OFF_RE.test(c) || HIST_KEYS_GATE_ON_RE.test(c))
-  );
+  const key =
+    HIST_KEYS_KEY_OFF_RE.test(c) ||
+    HIST_KEYS_KEY_ON_RE.test(c) ||
+    histKeysMergedFind(histKeysMergedOff(c.replace(HIST_KEYS_CARET_RE, ""))) !==
+      null;
+  return key && (HIST_KEYS_GATE_OFF_RE.test(c) || HIST_KEYS_GATE_ON_RE.test(c));
 }
 // true only when BOTH edits are ON, the keydown pair with exactly the caret
 // branch this platform bakes. fnSet writes the pair in one pass so a mixed
@@ -1333,11 +1529,18 @@ function histKeysPresent(c: string): boolean {
 // reconcile renormalizes it (strip, then re-apply both).
 function histKeysCurrentOn(c: string): boolean | undefined {
   const on = HIST_KEYS_KEY_ON_RE.exec(c);
-  const key = on
+  let key = on
     ? on[4] === histKeysCaretStr(on[1], on[2])
     : HIST_KEYS_KEY_OFF_RE.test(c)
       ? false
       : undefined;
+  if (key === undefined) {
+    // The merged form: on when the file is its keydown-native form with the
+    // on edits put back exactly.
+    const native = histKeysMergedOff(c.replace(HIST_KEYS_CARET_RE, ""));
+    if (histKeysMergedFind(native))
+      key = native !== c && histKeysMergedOn(native) === c;
+  }
   const gate = HIST_KEYS_GATE_ON_RE.test(c)
     ? true
     : HIST_KEYS_GATE_OFF_RE.test(c)
@@ -1347,22 +1550,25 @@ function histKeysCurrentOn(c: string): boolean | undefined {
   return key && gate;
 }
 function histKeysSet(c: string, on: boolean): string {
-  let out = c
-    .replace(HIST_KEYS_CARET_RE, "")
-    .replace(HIST_KEYS_KEY_ON_RE, (_w, e, g, h) =>
-      histKeysKeyStr(e, g, h, false),
-    )
-    .replace(HIST_KEYS_GATE_ON_RE, (_w, d, f, r, n, p) =>
-      histKeysGateStr(d, f, r, n, p, false),
-    );
+  let out = histKeysMergedOff(
+    c
+      .replace(HIST_KEYS_CARET_RE, "")
+      .replace(HIST_KEYS_KEY_ON_RE, (_w, e, g, h) =>
+        histKeysKeyStr(e, g, h, false),
+      )
+      .replace(HIST_KEYS_GATE_ON_RE, (_w, d, f, r, n, p) =>
+        histKeysGateStr(d, f, r, n, p, false),
+      ),
+  );
   if (!on) return out;
-  return out
+  out = out
     .replace(HIST_KEYS_KEY_OFF_RE, (_w, e, g, h) =>
       histKeysKeyStr(e, g, h, true),
     )
     .replace(HIST_KEYS_GATE_OFF_RE, (_w, d, f, r, n, p) =>
       histKeysGateStr(d, f, r, n, p, true),
     );
+  return histKeysMergedOn(out) ?? out;
 }
 
 // The webview bundle with the recall keys set as asked (the caret branch
@@ -2540,8 +2746,9 @@ function hiddenCursorWatchBuild(): string {
 export function hiddenCursorWebview(
   js: string,
   css: string,
+  bytes?: BytesReader,
 ): { js: string; css: string } | null {
-  const bar = findBarCssBuild(css);
+  const bar = findBarCssBuild(css, bytes);
   const out = findBarSet(jumpMsgSet(scrollDotSet(js, true), true), true);
   const on =
     scrollDotCurrentOn(out) === true &&
@@ -3568,9 +3775,9 @@ function bstampKeepsResult(m: N, fields: Set<string>): boolean {
 
 // Whether the function declared as `name`, once in the bundle, is an effect
 // that keeps a function its callback returns as the cleanup: it constructs
-// `new <G>(<its first parameter>)`, G (declared once) stores its own first
-// parameter as `this.<x>`, and a method assigned on `<G>.prototype` runs
-// `this.<x>()` and keeps a function result.
+// `new <G>(<its first parameter>, ...)`, G (declared once) stores its own
+// first parameter as `this.<x>`, and a method assigned on `<G>.prototype`
+// runs `this.<x>()` and keeps a function result.
 function bstampIsEffect(c: string, name: string): boolean {
   const unique = (fn: string): N | null => {
     const decl = `function ${fn}(`;
@@ -3581,11 +3788,13 @@ function bstampIsEffect(c: string, name: string): boolean {
   const eff = unique(name);
   const p = idName(eff?.params[0]);
   if (!eff || !p) return false;
+  // The runner it constructs around the callback, which comes first (2.1.331's
+  // signals added an options argument after it).
   const runners = new Set<string>();
   walkOwn(eff, (n) => {
     if (
       n.type === "NewExpression" &&
-      n.arguments.length === 1 &&
+      n.arguments.length >= 1 &&
       idName(n.arguments[0]) === p &&
       idName(n.callee)
     )
@@ -5414,9 +5623,12 @@ function rioFind(
   const fn: N = sdelMethod(cls, "openFile")!.value;
   if (fn.body.type !== "BlockStatement") return null;
 
-  // Its one text show and, where it has one, the vscode.open fallback, both
-  // through the vscode binding from outside the method, on the same local
-  // uri, with nothing in the method named like the helper.
+  // Its one text show and every vscode.open it has, all through the vscode
+  // binding from outside the method, on the same local uri, with nothing in
+  // the method named like the helper. The opens are the fallback for a file no
+  // text editor takes and, since 2.1.331, the open of a workspace file with no
+  // place in it to land on, which goes by the editor associations; either may
+  // land in a custom editor, so both count one as the file's tab.
   const shows: N[] = [];
   const opens: N[] = [];
   let taken = false;
@@ -5429,7 +5641,7 @@ function rioFind(
     )
       opens.push(n);
   });
-  if (taken || shows.length !== 1 || opens.length > 1) return null;
+  if (taken || shows.length !== 1) return null;
   const show = shows[0];
   const vs = rioApiCall(show, "window", "showTextDocument")!;
   if (bindingSite(show.callee.object.object, vs, fn) !== null) return null;
@@ -5439,8 +5651,7 @@ function rioFind(
   const edits = rioWrap(c, show, 1, uri, "");
   if (!edits) return null;
 
-  const open = opens[0];
-  if (open) {
+  for (const open of opens) {
     if (
       rioApiCall(open, "commands", "executeCommand") !== vs ||
       bindingSite(open.callee.object.object, vs, fn) !== null ||
@@ -5776,6 +5987,16 @@ const diffEdFreeBuild = sdelMemo((native) => {
 
 function diffEdFreePatch(native: string): string | null {
   return diffEdFreeBuild(native);
+}
+// Whether the editor service this point amends sits in the install's other
+// Monaco file rather than this one (see MONACO_JS), so this entry has nothing
+// to change; with it in neither file, both entries read missing.
+function defreeElsewhere(native: string, other: string | undefined): boolean {
+  return (
+    !native.includes("addDiffEditor(") &&
+    other !== undefined &&
+    other.includes("addDiffEditor(")
+  );
 }
 
 // The webview bundle, patched or not, as an apply writes this point into it,
@@ -6571,10 +6792,20 @@ function chipWheelFind(c: string): { unit: N; edits: Edit[] } | null {
         if (isMember(m, map, CHIPWHEEL_KEY)) reads = true;
       });
     if (!reads) return;
+    // A spread could bring a ref of its own, which the one appended last would
+    // replace, unless it spreads an object literal naming none (2.1.331 spreads
+    // an empty one).
+    const opaque = (p: N) =>
+      p.type === "SpreadElement" &&
+      !(
+        p.argument.type === "ObjectExpression" &&
+        !propOf(p.argument, "ref") &&
+        !p.argument.properties.some((q: N) => q.type === "SpreadElement")
+      );
     if (
       bindingSite(n, map, fn) !== null ||
       propOf(props, "ref") ||
-      props.properties.some((p: N) => p.type === "SpreadElement")
+      props.properties.some(opaque)
     )
       odd = true;
     else rows.push(props);
@@ -7314,7 +7545,8 @@ export function bannerDismissWebview(web: string): string | null {
   const read: BundleReader = (rel) => (rel === BANNER_FILE ? out : undefined);
   for (const a of points) {
     const next = alwaysApply(out, a, read);
-    const inert = a.kind === "inline" && !!a.inert?.(out.replace(a.frags, ""));
+    const inert =
+      a.kind === "inline" && !!a.inert?.(out.replace(a.frags, ""), read);
     if (!next.on && !inert) return null;
     out = next.out;
   }
@@ -7986,6 +8218,75 @@ function ccupViewKeepWeb(cfg: VkeepCfg): {
 // `<x>.current`, giving x.
 const vkeepRef = (n: N | null | undefined): string | null =>
   memberProp(n) === "current" ? idName(n!.object) : null;
+// The hook call running the effect whose body is `body`, a block of the
+// component `fn`: an arrow handed to it, <G>(()=>{...},[...]), or a function
+// of the component's own body, `function <F>(){...}`, handed to it by name,
+// <G>(<F>,[...]). Null for anything else, or with <G> bound inside fn.
+function vkeepEffectOf(body: N | null | undefined, fn: N): N | null {
+  const holder: N | null | undefined = body?.parent;
+  if (
+    !body ||
+    !holder ||
+    body.type !== "BlockStatement" ||
+    !isFn(holder) ||
+    holder.body !== body ||
+    holder.params.length !== 0
+  )
+    return null;
+  let eff: N | null = null;
+  if (holder.type === "ArrowFunctionExpression") {
+    const call = holder.parent;
+    if (call?.type === "CallExpression" && call.arguments[0] === holder)
+      eff = call;
+  } else if (
+    holder.type === "FunctionDeclaration" &&
+    holder.parent === fn.body &&
+    idName(holder.id)
+  ) {
+    const name = idName(holder.id)!;
+    const calls: N[] = [];
+    walkOwn(fn, (k) => {
+      if (
+        k.type === "CallExpression" &&
+        idName(k.arguments[0]) === name &&
+        k.arguments[1]?.type === "ArrayExpression"
+      )
+        calls.push(k);
+    });
+    // A function declaration hoists to the component itself.
+    if (calls.length === 1 && bindingSite(calls[0], name, fn) === fn)
+      eff = calls[0];
+  }
+  return eff &&
+    eff.arguments.length === 2 &&
+    eff.arguments[1].type === "ArrayExpression" &&
+    idName(eff.callee) &&
+    bindingSite(eff, idName(eff.callee)!, fn) === null
+    ? eff
+    : null;
+}
+// The session whose message count `len` reads: <E>.messages.value.length, or
+// since 2.1.331 <I>.length with <I> the component's own <F>(<E>) (its drawn
+// messages), giving E.
+function vkeepSessionOf(len: N | null | undefined, fn: N): string | null {
+  if (memberProp(len) !== "length") return null;
+  const list = len!.object;
+  if (memberProp(list) === "value" && memberProp(list.object) === "messages")
+    return idName(list.object.object);
+  const i = idName(list);
+  if (!i || bindingSite(len!, i, fn) !== fn.body) return null;
+  const inits: N[] = [];
+  walkOwn(fn, (k) => {
+    if (k.type === "VariableDeclarator" && idName(k.id) === i)
+      inits.push(k.init);
+  });
+  const init = inits.length === 1 ? inits[0] : null;
+  return init?.type === "CallExpression" &&
+    init.arguments.length === 1 &&
+    idName(init.callee)
+    ? idName(init.arguments[0])
+    : null;
+}
 // `<x>.current=<value>` with the value passing `ok`, giving x.
 function vkeepSets(
   n: N | null | undefined,
@@ -8050,25 +8351,15 @@ function viewKeepFind(c: string): { unit: N; edits: Edit[] } | null {
         !calls.every((k) => k.type === "CallExpression")
       )
         return;
-      // The effect: <G>(()=>{...},[...]), its body holding the branch.
-      const body = n.parent;
-      const arrow = body?.parent;
-      const eff = arrow?.parent;
-      if (
-        body?.type !== "BlockStatement" ||
-        arrow?.type !== "ArrowFunctionExpression" ||
-        arrow.params.length !== 0 ||
-        eff?.type !== "CallExpression" ||
-        eff.arguments.length !== 2 ||
-        eff.arguments[0] !== arrow ||
-        eff.arguments[1].type !== "ArrayExpression" ||
-        !idName(eff.callee) ||
-        bindingSite(eff, idName(eff.callee)!, fn) !== null
-      )
-        return;
+      // The effect whose body holds the branch: <G>(()=>{...},[...]), or since
+      // 2.1.331 a function of the chat's own, `function <F>(){...}` handed to
+      // <G>(<F>,[...]) (and run again as paced frames get drawn).
+      const body: N = n.parent!;
+      const eff = vkeepEffectOf(body, fn);
+      if (!eff) return;
       const hook = idName(eff.callee)!;
       // let <V>=<E>.messages.value.length,<P>=<R>.current===0&&<V>>0;
-      // <R>.current=<V>;
+      // <R>.current=<V>; (since 2.1.331 <V>=<I>.length, see vkeepSessionOf)
       const stmts: N[] = body.body;
       const di = stmts.findIndex(
         (x) =>
@@ -8096,16 +8387,8 @@ function viewKeepFind(c: string): { unit: N; edits: Edit[] } | null {
       )
         return;
       const len = decl.declarations.find((d: N) => idName(d.id) === v)?.init;
-      const msgs = len?.object?.object;
-      const e = idName(msgs?.object);
-      if (
-        memberProp(len) !== "length" ||
-        memberProp(len.object) !== "value" ||
-        memberProp(msgs) !== "messages" ||
-        !e ||
-        bindingSite(n, e, fn) !== fn
-      )
-        return;
+      const e = vkeepSessionOf(len, fn);
+      if (!e || bindingSite(n, e, fn) !== fn) return;
       const next = stmts[di + 1];
       if (
         next?.type !== "ExpressionStatement" ||
@@ -9968,41 +10251,186 @@ const PERM_YANK_LEGACY_RE = new RegExp(
     PERM_YANK_SMOOTH +
     String.raw`\);return\}`,
 );
-// The calls the "first messages arrived" branch may make between its helper
-// call and its atBottom write (2.1.302 added one).
-const PERM_YANK_SETTLE_MORE = String.raw`(?:[^;{}]*?,)?`;
-// The 2.1.275 form: the answered branch (captures: 1=its head through the
-// condition, 3=away ref, 4=settle ref, 5=helper, 6=container ref), running on
-// into the pending branch's head (2 ends at its condition), then that branch's
-// body (7) and the atBottom ref (8) off the branch after them. The conditions
-// are opaque spans, so this also matches the guarded form: it must only ever
-// run on a stripped bundle.
-const PERM_YANK_SETTLE_NATIVE_RE = new RegExp(
-  String.raw`(if\([^{};]*)` +
-    String.raw`(\)\{([\w$]+)\.current=!1,([\w$]+)\.current=null,([\w$]+)\(([\w$]+)\);return\}if\([^{};]*)` +
-    String.raw`(\)\{if\(\3\.current=!1,[^{}]*\)\{\4\.current=Date\.now\(\),\5\(\6,!0\);return\}\})` +
-    String.raw`(?=if\([^{}]*\)\{\3\.current=!1,\4\.current=null,\5\(\6\),` +
-    PERM_YANK_SETTLE_MORE +
-    String.raw`([\w$]+)\.current=!0;return\})`,
-);
 const PERM_YANK_SETTLE_GUARD = String.raw`&&\/\*ccup:permYankGuard\*\/`;
-// Both conditions guarded by the same atBottom ref (captures: 1=atBottom,
-// 2=away ref, 3=settle ref, 4=helper, 5=container ref).
-const PERM_YANK_SETTLE_GUARDED_RE = new RegExp(
-  String.raw`if\([^{};]*` +
-    PERM_YANK_SETTLE_GUARD +
-    String.raw`([\w$]+)\.current\)\{([\w$]+)\.current=!1,([\w$]+)\.current=null,([\w$]+)\(([\w$]+)\);return\}if\([^{};]*` +
-    PERM_YANK_SETTLE_GUARD +
-    String.raw`\1\.current\)\{if\(\2\.current=!1,[^{}]*\)\{\3\.current=Date\.now\(\),\4\(\5,!0\);return\}\}` +
-    String.raw`(?=if\([^{}]*\)\{\2\.current=!1,\3\.current=null,\4\(\5\),` +
-    PERM_YANK_SETTLE_MORE +
-    String.raw`\1\.current=!0;return\})`,
-);
 // One inserted conjunct, whichever condition it sits in.
 const PERM_YANK_SETTLE_FRAG_RE = new RegExp(
   PERM_YANK_SETTLE_GUARD + String.raw`[\w$]+\.current(?=\)\{)`,
   "g",
 );
+// The 2.1.275 form's two branches, found by structure in the chat's scroll
+// effect, the effect holding the "first messages arrived" branch
+// `if(<first>){<away>.current=!1,<settle>.current=null,<helper>(<ref>),...,
+// <bottom>.current=!0;return}` (see viewKeepFind, which reads the same one):
+// ahead of it the answered branch, `if(<c>){<away>.current=!1,
+// <settle>.current=null,...,<helper>(<ref>);return}` (2.1.331 put a call
+// before the helper), and the pending one, `if(<c>){if(<away>.current=!1,...)
+// {<settle>.current=Date.now(),<helper>(<ref>,!0);return}}`. Each guard goes
+// at the end of its condition, which takes it only as one more conjunct (an
+// && chain or anything binding tighter), so it is left out otherwise. Null
+// when any of it is missing or not unique.
+function permYankSettleFind(
+  c: string,
+): { at: number[]; bottom: string } | null {
+  const found: { at: number[]; bottom: string }[] = [];
+  for (const fn of unitsWith(
+    c,
+    ".hasConversationContent.value",
+    "function",
+    isFn,
+    VKEEP_REACH,
+  )) {
+    if (fn.body.type !== "BlockStatement") continue;
+    walk(fn, (n) => {
+      const first = permYankBranch(n);
+      if (!first || !idName(n.test)) return;
+      const { away, settle, helper, ref, last } = first;
+      const bottom = vkeepSets(last, vkeepBool(true));
+      const body: N = n.parent!;
+      if (!bottom || !vkeepEffectOf(body, fn)) return;
+      const stmts: N[] = body.body;
+      const before = stmts.slice(0, stmts.indexOf(n));
+      const answered = before.filter((s) => {
+        const b = permYankBranch(s);
+        return (
+          b &&
+          b.away === away &&
+          b.settle === settle &&
+          b.helper === helper &&
+          b.ref === ref &&
+          b.tail
+        );
+      });
+      const pending = before.filter((s) =>
+        permYankPending(s, away, settle, helper, ref),
+      );
+      if (
+        answered.length !== 1 ||
+        pending.length !== 1 ||
+        stmts.indexOf(answered[0]) > stmts.indexOf(pending[0]) ||
+        ![answered[0], pending[0]].every((s) => permYankJoins(s.test))
+      )
+        return;
+      found.push({ at: [answered[0].test.end, pending[0].test.end], bottom });
+    });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+// `if(<c>){<away>.current=!1,<settle>.current=null,<calls>;return}` with no
+// else, reading the helper call: the last of the calls when `tail` (the
+// answered branch), else the first, the others then being calls and one
+// final write (the "first messages arrived" branch).
+function permYankBranch(n: N): {
+  away: string;
+  settle: string;
+  helper: string;
+  ref: string;
+  tail: boolean;
+  last: N;
+} | null {
+  if (n.type !== "IfStatement" || n.alternate) return null;
+  const blk = n.consequent;
+  if (blk.type !== "BlockStatement" || blk.body.length !== 2) return null;
+  const [st, ret] = blk.body;
+  const xs: N[] =
+    st.type === "ExpressionStatement" &&
+    st.expression.type === "SequenceExpression"
+      ? st.expression.expressions
+      : [];
+  if (xs.length < 3 || ret.type !== "ReturnStatement" || ret.argument)
+    return null;
+  const away = vkeepSets(xs[0], vkeepBool(false));
+  const settle = vkeepSets(xs[1], vkeepIsNull);
+  const call = (k: N) =>
+    k.type === "CallExpression" &&
+    idName(k.callee) &&
+    k.arguments.length === 1 &&
+    idName(k.arguments[0])
+      ? { helper: idName(k.callee)!, ref: idName(k.arguments[0])! }
+      : null;
+  const last = xs[xs.length - 1];
+  const tail = call(last);
+  const rest = xs.slice(2, -1);
+  if (!away || !settle) return null;
+  if (tail && rest.every((k) => k.type === "CallExpression"))
+    return { away, settle, ...tail, tail: true, last };
+  const head = call(xs[2]);
+  if (head && xs.slice(3, -1).every((k) => k.type === "CallExpression"))
+    return { away, settle, ...head, tail: false, last };
+  return null;
+}
+// `if(<c>){if(<away>.current=!1,...){<settle>.current=Date.now(),
+// <helper>(<ref>,!0);return}}` with no else at either level.
+function permYankPending(
+  n: N,
+  away: string,
+  settle: string,
+  helper: string,
+  ref: string,
+): boolean {
+  const blk = n.type === "IfStatement" && !n.alternate ? n.consequent : null;
+  const inner =
+    blk?.type === "BlockStatement" && blk.body.length === 1
+      ? blk.body[0]
+      : null;
+  if (inner?.type !== "IfStatement" || inner.alternate) return false;
+  const t = inner.test;
+  const ib = inner.consequent;
+  const xs: N[] =
+    ib.type === "BlockStatement" &&
+    ib.body.length === 2 &&
+    ib.body[0].type === "ExpressionStatement" &&
+    ib.body[0].expression.type === "SequenceExpression"
+      ? ib.body[0].expression.expressions
+      : [];
+  const glide = xs[1];
+  return (
+    t.type === "SequenceExpression" &&
+    vkeepSets(t.expressions[0], vkeepBool(false)) === away &&
+    xs.length === 2 &&
+    vkeepSets(xs[0], (v) => isCallOf(v, "Date", "now")) === settle &&
+    glide.type === "CallExpression" &&
+    idName(glide.callee) === helper &&
+    glide.arguments.length === 2 &&
+    idName(glide.arguments[0]) === ref &&
+    vkeepBool(true)(glide.arguments[1]) &&
+    ib.body[1].type === "ReturnStatement" &&
+    !ib.body[1].argument
+  );
+}
+// Whether `&&<x>` appended to the expression joins it as one more conjunct.
+function permYankJoins(t: N): boolean {
+  if (t.type === "LogicalExpression") return t.operator === "&&";
+  return ![
+    "ConditionalExpression",
+    "AssignmentExpression",
+    "SequenceExpression",
+    "ArrowFunctionExpression",
+    "YieldExpression",
+  ].includes(t.type);
+}
+// The settle form's sites in a bundle without the guard, for a few texts.
+const permYankSettleMemo = (() => {
+  let slots: {
+    input: string;
+    output: { at: number[]; bottom: string } | null;
+  }[] = [];
+  return (c: string) => {
+    const hit = slots.find((s) => s.input === c);
+    if (hit) return hit.output;
+    const output = permYankSettleFind(c);
+    slots = [{ input: c, output }, ...slots].slice(0, 2);
+    return output;
+  };
+})();
+function permYankSettleGuard(c: string): string | null {
+  const sites = permYankSettleMemo(c);
+  if (!sites) return null;
+  const text = `&&${PERM_YANK_MARKER}${sites.bottom}.current`;
+  return applyEdits(
+    c,
+    sites.at.map((pos) => ({ pos, text })),
+  );
+}
 function permYankGuardedText(
   cond: string,
   fn: string,
@@ -10032,31 +10460,20 @@ function permYankGuardSet(c: string, on: boolean): string {
     .replace(PERM_YANK_LEGACY_RE, native)
     .replace(PERM_YANK_SETTLE_FRAG_RE, "");
   if (!on) return off;
-  return off
-    .replace(PERM_YANK_NATIVE_RE, (_m, cond, fn, ref, smooth) =>
-      permYankGuardedText(cond, fn, ref, smooth),
-    )
-    .replace(
-      PERM_YANK_SETTLE_NATIVE_RE,
-      (_m, head, mid, _away, _settle, _fn, _ref, body, bottom) => {
-        const guard = `&&${PERM_YANK_MARKER}${bottom}.current`;
-        return `${head}${guard}${mid}${guard}${body}`;
-      },
-    );
+  const one = off.replace(PERM_YANK_NATIVE_RE, (_m, cond, fn, ref, smooth) =>
+    permYankGuardedText(cond, fn, ref, smooth),
+  );
+  return one === off ? (permYankSettleGuard(off) ?? off) : one;
 }
 // The guard's ON-state health: guarded in a current form, or nothing left to
 // guard (drift). A legacy guard reads as unhealthy so the next apply rebuilds
-// it, and so does a 2.1.275 site with only one of its two conjuncts, which the
-// opaque conditions let the native form match.
+// it, and so does a 2.1.275 site with only one of its two conjuncts.
 function permYankGuardOk(c: string): boolean {
-  if (PERM_YANK_GUARDED_RE.test(c) || PERM_YANK_SETTLE_GUARDED_RE.test(c)) {
-    return true;
-  }
-  return (
-    !PERM_YANK_NATIVE_RE.test(c) &&
-    !PERM_YANK_LEGACY_RE.test(c) &&
-    !PERM_YANK_SETTLE_NATIVE_RE.test(c)
-  );
+  if (PERM_YANK_GUARDED_RE.test(c)) return true;
+  if (PERM_YANK_NATIVE_RE.test(c) || PERM_YANK_LEGACY_RE.test(c)) return false;
+  const off = c.replace(PERM_YANK_SETTLE_FRAG_RE, "");
+  const guarded = permYankSettleGuard(off);
+  return guarded === null || guarded === c;
 }
 
 const SCROLL_DOT_MARKER = "/*ccup:scrollDot*/";
@@ -13579,28 +13996,59 @@ const FINDBAR_GLYPHS: [string, number][] = [
   ["r", 0xeb38],
 ];
 
-// The option toggles' glyphs as SVG documents, read out of the codicon font
-// that Monaco's stylesheet declares in the bundle's index.css, or null when
-// the face, a table, or a glyph is missing, or a glyph is composite. The face
-// is a data: URI, which the webview never loads, since its content security
-// policy allows fonts from the webview's own source alone, while data: images
-// are allowed. So each glyph's outline becomes an SVG path in the font's em
-// box (y flipped, the baseline where the font puts it, as its own rendering
-// would place the glyph), which the stylesheet paints as a mask. The patch
-// ships no glyphs of its own: each is derived from Claude Code's font on the
-// user's machine.
-function codiconGlyphSvgs(css: string): string[] | null {
-  let b64 = "";
-  for (const m of css.matchAll(/@font-face\{([^}]*)\}/g)) {
-    if (!/font-family:\s*["']?codicon["']?\s*(?:;|$)/.test(m[1])) continue;
-    b64 =
-      /url\(\s*["']?data:[^;,)]*;base64,([A-Za-z0-9+/=]+)/.exec(m[1])?.[1] ??
-      "";
-    break;
+// Reads one file of an install as bytes (a font), or undefined.
+type BytesReader = (rel: string) => Buffer | undefined;
+const bytesReader =
+  (dir: string): BytesReader =>
+  (rel) => {
+    try {
+      return fs.readFileSync(path.join(dir, rel));
+    } catch {
+      return undefined;
+    }
+  };
+
+// The codicon font Monaco's stylesheet declares: a data: URI face in the
+// bundle's index.css through Claude Code 2.1.330, and since 2.1.331 a font
+// file the Monaco chunk's stylesheet names (see MONACO_CSS), read through
+// `bytes`; null when neither is there.
+function codiconFont(css: string, bytes?: BytesReader): Buffer | null {
+  const face = (sheet: string): string | null => {
+    for (const m of sheet.matchAll(/@font-face\{([^}]*)\}/g))
+      if (/font-family:\s*["']?codicon["']?\s*(?:;|$)/.test(m[1])) return m[1];
+    return null;
+  };
+  const here = face(css);
+  if (here !== null) {
+    const b64 = /url\(\s*["']?data:[^;,)]*;base64,([A-Za-z0-9+/=]+)/.exec(
+      here,
+    )?.[1];
+    return b64 ? Buffer.from(b64, "base64") : null;
   }
-  if (!b64) return null;
+  const monaco = bytes?.(MONACO_CSS)?.toString("utf8");
+  const there = monaco === undefined ? null : face(monaco);
+  const rel = there
+    ? /url\(\s*["']?(?!data:)([^"')?#]+)/.exec(there)?.[1]
+    : undefined;
+  if (!rel || /^[a-z][\w+.-]*:|^\//i.test(rel)) return null;
+  return bytes!(path.posix.join(path.posix.dirname(MONACO_CSS), rel)) ?? null;
+}
+
+// The option toggles' glyphs as SVG documents, read out of the codicon font
+// Monaco's stylesheet declares (codiconFont), or null when the face, a table,
+// or a glyph is missing, or a glyph is composite. Through 2.1.330 the face is
+// a data: URI, which the webview never loads, since its content security
+// policy allows fonts from the webview's own source alone, while data: images
+// are allowed, and since 2.1.331 the font loads only once a view first needs
+// an editor. So each glyph's outline becomes an SVG path in the font's em box
+// (y flipped, the baseline where the font puts it, as its own rendering would
+// place the glyph), which the stylesheet paints as a mask. The patch ships no
+// glyphs of its own: each is derived from Claude Code's font on the user's
+// machine.
+function codiconGlyphSvgs(font: Buffer | null): string[] | null {
+  if (!font) return null;
   try {
-    const f = Buffer.from(b64, "base64");
+    const f = font;
     const u16 = (o: number): number => f.readUInt16BE(o);
     const i16 = (o: number): number => f.readInt16BE(o);
     const u32 = (o: number): number => f.readUInt32BE(o);
@@ -15780,10 +16228,10 @@ function findBarSet(c: string, on: boolean): string {
 // painted in the toggle's color through masks of the glyphs read out of the
 // bundle's codicon font (codiconGlyphSvgs), or text look-alikes when there is
 // no font to read.
-function findBarCssBuild(css: string): string | undefined {
+function findBarCssBuild(css: string, bytes?: BytesReader): string | undefined {
   if (!FINDBAR_CSS_ANCHOR_RE.test(css)) return undefined;
   const ghost = "var(--app-ghost-button-hover-background,rgba(128,128,128,.2))";
-  const svgs = codiconGlyphSvgs(css);
+  const svgs = codiconGlyphSvgs(codiconFont(css, bytes));
   const glyphs = svgs
     ? '.ccup-find-opt::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask-position:center;-webkit-mask-size:16px 16px;-webkit-mask-repeat:no-repeat}' +
       FINDBAR_GLYPHS.map(
@@ -15834,8 +16282,9 @@ function findBarCssBuild(css: string): string | undefined {
 export function findBarWebview(
   js: string,
   css: string,
+  bytes?: BytesReader,
 ): { js: string; css: string } | null {
-  const bar = findBarCssBuild(css);
+  const bar = findBarCssBuild(css, bytes);
   const out = findBarSet(js, true);
   if (!bar || findBarCurrentOn(out) !== true) return null;
   return { js: out, css: cssApplyLine(css, FINDBAR_CSS_MARKER, bar) };
@@ -16870,7 +17319,19 @@ interface TogglePoint {
   // Optional secondary CSS side-effect (a different file) applied when ON.
   cssFile?: string;
   cssMarker?: string; // comment tagging the appended rule
-  cssBuild?: (css: string) => string | undefined; // full marked rule, or undefined if anchor gone
+  // The full marked rule, or undefined if the anchor is gone; `bytes` reads the
+  // install's files as bytes (a font the rule derives glyphs from).
+  cssBuild?: (css: string, bytes: BytesReader) => string | undefined;
+  // Optional edits in a file only some builds ship (the Monaco chunk, see
+  // MONACO_JS), written with the main edits: present() says the file holds
+  // their sites, in either form, and set() writes the form for on or off. A
+  // build without the file, or a file without the sites, leaves the state to
+  // the main file.
+  chunk?: {
+    file: string;
+    present: (c: string) => boolean;
+    set: (c: string, on: boolean) => string;
+  };
 }
 
 const TOGGLE_POINTS: TogglePoint[] = [
@@ -16891,6 +17352,11 @@ const TOGGLE_POINTS: TogglePoint[] = [
     cssFile: "webview/index.css",
     cssMarker: DIFF_LINES_CSS_MARKER,
     cssBuild: diffLinesCssBuild,
+    chunk: {
+      file: MONACO_JS,
+      present: diffLinesChunkPresent,
+      set: diffLinesChunkSet,
+    },
   },
   {
     id: "diffThemeSync",
@@ -17231,27 +17697,44 @@ function toggleStateStr(
   const js = read(t.file);
   if (js === undefined || !togglePresent(js, t)) return undefined;
   const jsOn = toggleCurrentOn(js, t) ? "on" : "off";
-  if (!t.cssFile || !t.cssMarker) return jsOn;
+  const chunk = toggleChunkState(read, t);
+  if (!t.cssFile || !t.cssMarker) return `${jsOn}${chunk}`;
   const css = read(t.cssFile);
   // "css" only when the EXACT current rule matches what we'd build now. A missing
   // rule is "nocss"; a rule that differs from the current build (e.g. a newer
   // patch version) is "stale" — both differ from "css" so they get re-applied.
   let cssState = "nocss";
   if (css !== undefined && css.includes(t.cssMarker)) {
-    const want = t.cssBuild ? t.cssBuild(css) : undefined;
+    const want = t.cssBuild ? t.cssBuild(css, bytesReader(dir)) : undefined;
     cssState =
       want !== undefined && cssMarkedLine(css, t.cssMarker) === want
         ? "css"
         : "stale";
   }
-  return `${jsOn}+${cssState}`;
+  return `${jsOn}+${cssState}${chunk}`;
+}
+// The chunk's part of that string: "+chunk" or "+nochunk" when its file
+// holds exactly the on or the off form, "+chunkstale" for anything else, and
+// nothing when the build has no such sites.
+function toggleChunkState(read: BundleReader, t: TogglePoint): string {
+  const c = t.chunk ? read(t.chunk.file) : undefined;
+  if (c === undefined || !t.chunk!.present(c)) return "";
+  if (c === t.chunk!.set(c, true)) return "+chunk";
+  return c === t.chunk!.set(c, false) ? "+nochunk" : "+chunkstale";
 }
 
 // The full-state string a toggle should have for a given on/off setting.
-function toggleWantStr(t: TogglePoint, on: boolean): string {
+function toggleWantStr(
+  t: TogglePoint,
+  on: boolean,
+  read: BundleReader,
+): string {
   const js = on ? "on" : "off";
-  if (!t.cssFile || !t.cssMarker) return js;
-  return `${js}+${on ? "css" : "nocss"}`;
+  const c = t.chunk ? read(t.chunk.file) : undefined;
+  const chunk =
+    c !== undefined && t.chunk!.present(c) ? (on ? "+chunk" : "+nochunk") : "";
+  if (!t.cssFile || !t.cssMarker) return `${js}${chunk}`;
+  return `${js}+${on ? "css" : "nocss"}${chunk}`;
 }
 // Whether the install's build ships the toggle's feature itself (nativeOn).
 function toggleNative(read: BundleReader, t: TogglePoint): boolean {
@@ -17273,6 +17756,8 @@ function toggleLeftover(
     return true;
   const css = t.cssFile && t.cssMarker ? read(t.cssFile) : undefined;
   if (css !== undefined && css.includes(t.cssMarker!)) return true;
+  const chunk = t.chunk ? read(t.chunk.file) : undefined;
+  if (chunk !== undefined && chunk !== t.chunk!.set(chunk, false)) return true;
   return t.nativeOwed?.(dir, read) ?? false;
 }
 function toggleSet(content: string, t: TogglePoint, on: boolean): string {
@@ -17312,6 +17797,9 @@ interface AlwaysBase {
   id: string;
   label: string;
   file: string; // path relative to the install dir
+  // A file only some builds ship (the Monaco chunk, see MONACO_JS): a build
+  // without it gives the point nothing to change, so it reads inert.
+  optional?: true;
 }
 // One marked line appended to the file.
 interface AlwaysLine extends AlwaysBase {
@@ -17324,8 +17812,9 @@ interface AlwaysLine extends AlwaysBase {
   build: (c: string) => string | undefined;
   // Whether an undefined build means there is nothing to write rather than a
   // lost anchor, so no line reads inert, not missing (a fix that follows a
-  // VS Code setting, with nothing to do at that setting's value).
-  inert?: (c: string) => boolean;
+  // VS Code setting, with nothing to do at that setting's value). `read`
+  // reaches the install's other files.
+  inert?: (c: string, read: BundleReader) => boolean;
 }
 // Marker-delimited fragments inside the native code.
 interface AlwaysInline extends AlwaysBase {
@@ -17339,8 +17828,9 @@ interface AlwaysInline extends AlwaysBase {
   // feature whose halves have to land together.
   patch: (native: string, read: BundleReader) => string | null;
   // Whether this build gives the fix nothing to change (the native code it
-  // amends is absent altogether), so a null patch reads inert, not missing.
-  inert?: (native: string) => boolean;
+  // amends is absent altogether, or sits in another of the install's files,
+  // which `read` reaches), so a null patch reads inert, not missing.
+  inert?: (native: string, read: BundleReader) => boolean;
 }
 type AlwaysPoint = AlwaysLine | AlwaysInline;
 
@@ -17428,6 +17918,16 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     patch: hiddenCursorHoverPatch,
   },
   {
+    kind: "inline",
+    id: "hiddenCursorHoverMonaco",
+    label: "hidden cursor hover gate (Monaco chunk)",
+    file: MONACO_CSS,
+    optional: true,
+    frags: NOHOVER_FRAG_RE,
+    patch: hiddenCursorHoverPatch,
+    inert: (native) => gateHovers(native).count === 0,
+  },
+  {
     kind: "line",
     id: "hiddenCursorWatch",
     label: "hidden cursor watch",
@@ -17466,6 +17966,17 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: DEFREE_FILE,
     frags: DEFREE_FRAG_RE,
     patch: diffEdFreePatch,
+    inert: (native, read) => defreeElsewhere(native, read(MONACO_JS)),
+  },
+  {
+    kind: "inline",
+    id: "diffEdFreeMonaco",
+    label: "diff card release (Monaco chunk)",
+    file: MONACO_JS,
+    optional: true,
+    frags: DEFREE_FRAG_RE,
+    patch: diffEdFreePatch,
+    inert: (native, read) => defreeElsewhere(native, read(DEFREE_FILE)),
   },
   {
     kind: "inline",
@@ -17595,6 +18106,16 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     id: "heredoc",
     label: "shell here-documents",
     file: HEREDOC_FILE,
+    frags: HEREDOC_FRAG_RE,
+    patch: heredocPatch,
+    inert: (native) => !native.includes('".shell"'),
+  },
+  {
+    kind: "inline",
+    id: "heredocMonaco",
+    label: "shell here-documents (Monaco chunk)",
+    file: MONACO_JS,
+    optional: true,
     frags: HEREDOC_FRAG_RE,
     patch: heredocPatch,
     inert: (native) => !native.includes('".shell"'),
@@ -19194,9 +19715,9 @@ export function analyzeToggles(
     }
     const cur = toggleStateStr(read, t, ext.dir);
     if (cur === undefined) return { ...base, status: "missing", wantOn };
-    if (cur === toggleWantStr(t, wantOn))
+    if (cur === toggleWantStr(t, wantOn, read))
       return { ...base, status: "current", wantOn };
-    if (cur === toggleWantStr(t, t.defaultOn))
+    if (cur === toggleWantStr(t, t.defaultOn, read))
       return { ...base, status: "stock", wantOn };
     return { ...base, status: "custom", wantOn };
   });
@@ -19223,13 +19744,14 @@ export function analyzeAlways(
   return ALWAYS_POINTS.map((a): AlwaysState => {
     const base = { id: a.id, label: a.label };
     const c = read(a.file);
-    if (c === undefined) return { ...base, status: "missing" };
+    if (c === undefined)
+      return { ...base, status: a.optional ? "inert" : "missing" };
     if (a.kind === "line") {
       const want = a.build(c);
       const cur = cssMarkedLine(c, a.marker);
       if (want === undefined) {
         if (cur !== undefined) return { ...base, status: "stock" };
-        return { ...base, status: a.inert?.(c) ? "inert" : "missing" };
+        return { ...base, status: a.inert?.(c, read) ? "inert" : "missing" };
       }
       return { ...base, status: cur === want ? "current" : "stock" };
     }
@@ -19237,7 +19759,10 @@ export function analyzeAlways(
     const want = a.patch(native, read);
     if (want === null) {
       if (c !== native) return { ...base, status: "stock" };
-      return { ...base, status: a.inert?.(native) ? "inert" : "missing" };
+      return {
+        ...base,
+        status: a.inert?.(native, read) ? "inert" : "missing",
+      };
     }
     return { ...base, status: c === want ? "current" : "stock" };
   });
@@ -19414,13 +19939,22 @@ export function applyPatch(
     for (const t of TOGGLE_POINTS) {
       if (t.cssFile !== file || !t.cssMarker || !t.cssBuild) continue;
       const wantOn = toggles[t.id] && !toggleNative(read, t);
-      const rule = wantOn ? t.cssBuild(out) : undefined;
+      const rule = wantOn ? t.cssBuild(out, bytesReader(ext.dir)) : undefined;
       const next = rule
         ? cssApplyLine(out, t.cssMarker, rule)
         : cssRemoveLine(out, t.cssMarker);
       if (next !== out) {
         out = next;
         changed.push(`${t.label} css ${wantOn ? "applied" : "native"}`);
+      }
+    }
+    for (const t of TOGGLE_POINTS) {
+      if (t.chunk?.file !== file || !t.chunk.present(out)) continue;
+      const wantOn = toggles[t.id] && !toggleNative(read, t);
+      const next = t.chunk.set(out, wantOn);
+      if (next !== out) {
+        out = next;
+        changed.push(`${t.label} chunk ${wantOn ? "on" : "off"}`);
       }
     }
     // No setting to consult: write the form this bundle wants, or strip a stale
@@ -19459,6 +19993,7 @@ function allPatchedFiles(): Set<string> {
   for (const t of TOGGLE_POINTS) {
     files.add(t.file);
     if (t.cssFile) files.add(t.cssFile);
+    if (t.chunk) files.add(t.chunk.file);
   }
   for (const ip of INJECT_POINTS) files.add(ip.file);
   for (const a of ALWAYS_POINTS) files.add(a.file);
@@ -19516,6 +20051,14 @@ export function restorePatch(
         changed.push(`${t.label} css restored`);
       }
     }
+    for (const t of TOGGLE_POINTS) {
+      if (t.chunk?.file !== file || !t.chunk.present(out)) continue;
+      const next = t.chunk.set(out, t.defaultOn);
+      if (next !== out) {
+        out = next;
+        changed.push(`${t.label} chunk restored`);
+      }
+    }
     for (const a of ALWAYS_POINTS) {
       if (a.file !== file) continue;
       const next = alwaysRestore(out, a);
@@ -19554,7 +20097,7 @@ const POINT_FILES: ReadonlyMap<string, readonly string[]> = (() => {
       files.filter((f): f is string => f !== undefined),
     );
   for (const p of PATCH_POINTS) add(p.id, p.file);
-  for (const t of TOGGLE_POINTS) add(t.id, t.file, t.cssFile);
+  for (const t of TOGGLE_POINTS) add(t.id, t.file, t.cssFile, t.chunk?.file);
   for (const ip of INJECT_POINTS) add(ip.id, ip.file);
   for (const a of ALWAYS_POINTS) add(a.id, a.file);
   return m;

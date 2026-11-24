@@ -47,7 +47,9 @@ function liveBundleDir() {
 // the bundle splits a module's rule across several blocks (a base one, then
 // theme overrides), and the properties under test can sit in any of them.
 function rule(css, cls) {
-  const blocks = css.match(new RegExp(`(?<![-\\w.])\\.${cls}\\{([^}]*)\\}`, "g"));
+  const blocks = css.match(
+    new RegExp(`(?<![-\\w.])\\.${cls}\\{([^}]*)\\}`, "g"),
+  );
   return blocks?.map((b) => b.slice(b.indexOf("{") + 1, -1)).join(";");
 }
 
@@ -83,7 +85,10 @@ export async function run(ctx) {
     const decl = rule(css, `banner_${hash}`) ?? "";
     banners.push({
       hash,
-      keys: keys.split(",").filter(Boolean).map((k) => k.split(":")[0]),
+      keys: keys
+        .split(",")
+        .filter(Boolean)
+        .map((k) => k.split(":")[0]),
       overlay: /position:absolute/.test(decl) && /bottom:100%/.test(decl),
       inflow: /margin-bottom:-8px/.test(decl),
       margin: decl.match(/(?:^|;)margin-bottom:(-?\d+)px/)?.[1],
@@ -105,10 +110,13 @@ export async function run(ctx) {
     overlays.some((b) => b.keys.includes("choiceButton")),
     `${overlays.length} overlay module(s)`,
   );
-  check(
-    "the review upsell banner is an overlay",
-    overlays.some((b) => b.keys.includes("starButton")),
-  );
+  // The upsell left the bundle in Claude Code 2.1.327.
+  if (banners.some((b) => b.keys.includes("starButton")))
+    check(
+      "the review upsell banner is an overlay",
+      overlays.some((b) => b.keys.includes("starButton")),
+    );
+  else console.log("SKIP  the review upsell banner: this build has none");
   check(
     "every overlay is a known one (survey or upsell)",
     overlays.every(
@@ -185,7 +193,12 @@ export async function run(ctx) {
 
   // One pass: set the page's state, then report each button's paint state, its
   // overlap with the overlay banner, and what a click at its center would hit.
-  const pass = async ({ notice = false, overlay = false, popup = false, hide = true }) => {
+  const pass = async ({
+    notice = false,
+    overlay = false,
+    popup = false,
+    hide = true,
+  }) => {
     const r = await ctx.evaluate(`(() => {
       window.setNotice(${notice}); window.setOverlay(${overlay});
       window.setPopup(${popup}); window.setHide(${hide});

@@ -1,10 +1,10 @@
 // Scenario for scripts/cdp-driver.mjs: the always-on untitled session fix, on
-// the REAL webview bundle booted against a stub host. A view opens on a blank
-// "Untitled" session; the user picks another session R from the history
-// dropdown, picks Untitled again, then opens the dropdown once more. Natively
-// that last opening re-reads the session list, whose restore takes the view
-// back to R, which the URL still names; patched, Untitled stays. Each pass
-// runs four variants:
+// the REAL webview bundle booted against a stub host. A view opens on an
+// "Untitled" session, which is given a draft; the user picks another session
+// R from the history dropdown, picks Untitled again, then opens the dropdown
+// once more. Natively that last opening re-reads the session list, whose
+// restore takes the view back to R, which the URL still names; patched,
+// Untitled stays. Each pass runs four variants:
 //   boot         R idle
 //   boot-busy    R running (a prompt the stub never answers)
 //   explicit     Untitled made by the New session button, which natively
@@ -219,6 +219,16 @@ export async function run(ctx) {
       return !!row;
     })()`);
   const reqs = () => ctx.evaluate("window.__reqs");
+  // A draft in the Untitled session: the history leaves a blank session out
+  // once another one is active, so only a session holding a draft can be
+  // picked again.
+  const typeDraft = async () => {
+    await ctx.evaluate(
+      `document.querySelector('[aria-label="Message input"]').focus()`,
+    );
+    await ctx.insertText("a draft");
+    await ctx.sleep(300);
+  };
   // Send a prompt in the open session; the stub never answers, so it runs on.
   const sendPrompt = async () => {
     await ctx.evaluate(
@@ -260,6 +270,7 @@ export async function run(ctx) {
           );
           await titleIs("Untitled");
         }
+        await typeDraft();
         await openHistory();
         await pick("Running task");
         await titleIs("Running task");

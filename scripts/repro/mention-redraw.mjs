@@ -15,7 +15,10 @@
 //   undo       stripping the fragment gives back the native bytes, and a
 //              second build changes nothing
 // The native pass has to reproduce the per-move commits: once it stops,
-// Claude Code itself has fixed it, and the point can be retired.
+// Claude Code itself has fixed it. From 2.1.332 the detector no longer
+// subscribes, the patcher reads the point inert (mentionRedrawInert), and the
+// run checks the native bundle alone: a drag and the changes outside the box
+// commit no more than their click and hover, and "/" still opens the menu.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/mention-redraw.mjs 460 900
 //
@@ -144,7 +147,7 @@ window.acquireVsCodeApi = () => ({
     switch (r.type) {
       case "init":
         resp = { type: "init_response", state: { sweptStaleChannels: false,
-          authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [] },
+          authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [], sources: [] },
           experimentGates: {}, useCtrlEnterToSend: false, speechToTextEnabled: false } };
         break;
       case "get_claude_state":
@@ -192,6 +195,7 @@ export async function run(ctx) {
     "",
   );
   const patched = P.mentionRedrawWebview(native);
+  const inert = patched === null && P.mentionRedrawInert(native);
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -202,15 +206,21 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher locates the site", patched !== null)) return false;
-  check(
-    "undo: stripping the fragment gives back the native bytes",
-    patched.replace(FRAG_RE, "") === native,
-  );
-  check(
-    "undo: a second build changes nothing",
-    P.mentionRedrawWebview(patched) === patched,
-  );
+  if (inert) {
+    console.log(
+      "the detector holds no selectionchange listener here, so the point reads inert: native pass only",
+    );
+  } else {
+    if (!check("the patcher locates the site", patched !== null)) return false;
+    check(
+      "undo: stripping the fragment gives back the native bytes",
+      patched.replace(FRAG_RE, "") === native,
+    );
+    check(
+      "undo: a second build changes nothing",
+      P.mentionRedrawWebview(patched) === patched,
+    );
+  }
 
   const server = createServer((req, res) => {
     const u = new URL(req.url, "http://x");
@@ -295,7 +305,7 @@ export async function run(ctx) {
     );
 
   const results = {};
-  for (const mode of ["native", "patched"]) {
+  for (const mode of inert ? ["native"] : ["native", "patched"]) {
     await ctx.navigate(`${base}/?mode=${mode}`);
     const up = await until(
       `(()=>{const ps=[...document.querySelectorAll("p")].filter(p=>p.textContent.includes("marked line"));return ps.length>=8&&!!document.querySelector(${JSON.stringify(INPUT)})})()`,
@@ -379,11 +389,25 @@ export async function run(ctx) {
 
   const n = results.native;
   const p = results.patched;
+  // What a drag commits past its click and its hover pass alone.
+  const own = (m) => m.drag - m.click - m.hover;
+  if (inert && n) {
+    check(
+      "native: a transcript drag commits no more than its click and hover",
+      own(n) <= 1 && n.dragSel > 0,
+      `${n.drag} commits over ${MOVES} moves: click ${n.click} + hover ${n.hover} + ${own(n)}, ${n.dragSel} chars selected`,
+    );
+    check(
+      "native: changes that stay outside the box skip the re-render",
+      n.outside <= 1,
+      `${n.outside} commits over three changes`,
+    );
+    check("typing / still opens the command menu", n.slash);
+  }
   if (n && p) {
     // The hook is the one difference between the bundles, so what it costs
     // reads as the native count less the patched one, and what the rest of
     // the app commits as the click and the hover pass alone.
-    const own = (m) => m.drag - m.click - m.hover;
     check(
       "native: a transcript drag commits once a selection change",
       own(n) >= MOVES / 2,

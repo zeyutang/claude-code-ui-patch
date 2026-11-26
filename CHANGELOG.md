@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.332 and later, where plain `Up`/`Down` had gone back to recalling sent messages.
+  On the getting-started screen Claude Code shows new users, moving up from the empty input box to its choices takes the same `Cmd`/`Ctrl`+`Up`.
+- On Claude Code 2.1.332 and later, with `chatPromptHistoryButton` on, prompt history entries have their delete button again, which had gone missing.
+- With `chatSessionCards` on, the hide button at the end of the strip hides the secondary side bar again on Claude Code 2.1.332 and later, rather than asking you to reload the window.
+- On Claude Code 2.1.332 and later, a banner you dismiss above the input box again stays away in the window's other Claude Code views and after a view reloads, not only in the view where you dismissed it.
+
 ## 1.7.5
 
 - On Claude Code 2.1.331 and later, a conversation reopened after a compaction shows its turns from before each compaction again, rather than starting at the last compaction's summary.

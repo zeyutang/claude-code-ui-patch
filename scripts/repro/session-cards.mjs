@@ -359,7 +359,7 @@ window.acquireVsCodeApi = () => ({
     else switch (r.type) {
       case "init":
         resp = { type: "init_response", state: { sweptStaleChannels: false,
-          authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [] },
+          authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [], sources: [] },
           experimentGates: {}, useCtrlEnterToSend: false, speechToTextEnabled: false } };
         break;
       case "get_claude_state":

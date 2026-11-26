@@ -78,13 +78,22 @@ function compareVersions(a, b) {
 }
 
 // Installs to audit, newest first. Explicit dirs win, and take their version
-// from the folder name, so a copy parked anywhere still reports something.
+// from the folder name, so a copy parked anywhere still reports something;
+// they are put newest first as well, since the version diff reads the first
+// two as newer and older.
 function findInstalls(argv) {
   if (argv.length) {
-    return argv.map((dir) => ({
+    const known = (i) => i.version !== "unknown";
+    const dirs = argv.map((dir) => ({
       dir,
       version: basename(dir).match(VER_RE)?.[1] ?? "unknown",
     }));
+    return [
+      ...dirs
+        .filter(known)
+        .sort((a, b) => compareVersions(b.version, a.version)),
+      ...dirs.filter((i) => !known(i)),
+    ];
   }
   const roots = (
     process.env.CCUP_EXTENSIONS ?? join(homedir(), ".vscode", "extensions")
@@ -252,10 +261,13 @@ const NATIVE_MARKERS = {
 // "inert" point owes none there: the math size on a build without native math,
 // where the math css line carries the size for the bundled renderer instead,
 // the inline math spans fix, which amends the native math guard, both halves
-// of bookmark notes, which amend the Bookmarks pane (2.1.286 on), and the
-// credential warning dismissal, which amends that warning (2.1.322 on).
-// Keyed by point id; add an entry whenever a point gains an inert hook.
+// of bookmark notes, which amend the Bookmarks pane (2.1.286 on), the
+// credential warning dismissal, which amends that warning (2.1.322 on), and
+// the input box redraw fix, which amends a selection subscription that
+// 2.1.332 dropped. Keyed by point id; add an entry whenever a point gains an
+// inert hook.
 const INERT_MARKERS = {
+  mentionRedraw: ["/*ccup:mentionRedraw*/", "/*ccup:mentionRedrawEnd*/"],
   chatMathSize: ["/*ccup:mathSize*/"],
   mathSpans: [
     "/*ccup:mathSpans:long*/",

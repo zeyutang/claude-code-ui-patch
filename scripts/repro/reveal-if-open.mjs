@@ -551,6 +551,9 @@ try {
         async isInWorkspaceFolder(p) {
           return path.resolve(p).startsWith(dir + path.sep);
         },
+        // What 2.1.332's openFile asks first: a confined (managed) host
+        // refuses to open files.
+        isConfined: () => false,
       };
       const [rel, location, options] = k.open;
       const target = k.abs ? P(rel) : rel;
@@ -613,7 +616,10 @@ try {
       makeVscode(world),
       process.platform,
     );
-    await openFile.call({ cwd: dir, warnCouldNotOpen() {} }, P("folder"));
+    await openFile.call(
+      { cwd: dir, warnCouldNotOpen() {}, isConfined: () => false },
+      P("folder"),
+    );
     check(
       "patched",
       "a folder still reveals in the Explorer",

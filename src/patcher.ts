@@ -1401,7 +1401,9 @@ function histKeysGateStr(
 // `if((<e>.key==="ArrowUp"||<e>.key==="ArrowDown")&&<plain>&&<gates>){
 // if(<h>.cycleMessage(...)){<e>.preventDefault();return}}`, <plain> a flag of
 // the handler's own, `!<e>.shiftKey&&!<e>.altKey&&!<e>.ctrlKey&&!<e>.metaKey`
-// in any order. Found by structure: ON wraps the flag as
+// in any order. 2.1.332 added a fallback after the recall in the same branch
+// (Up in an empty box focuses the first-week card above it), which rides
+// along with the chord. Found by structure: ON wraps the flag as
 // `(<the platform's modifier alone>||!1&&<plain>)` between two markers, which
 // a strip reads back, and puts the caret branch after the statement.
 const HIST_KEYS_MERGED_ON_RE =
@@ -1433,7 +1435,7 @@ function histKeysMergedFind(
       if (n.type !== "IfStatement" || n.alternate) return;
       const blk = n.consequent;
       const inner =
-        blk.type === "BlockStatement" && blk.body.length === 1
+        blk.type === "BlockStatement" && blk.body.length >= 1
           ? blk.body[0]
           : null;
       const ib = inner?.type === "IfStatement" ? inner.consequent : null;
@@ -1513,6 +1515,99 @@ function histKeysMergedOn(c: string): string | null {
 const histKeysMergedOff = (c: string): string =>
   c.replace(HIST_KEYS_MERGED_ON_RE, "$1");
 
+// 2.1.332 reshaped the history hook's caret gates (the start test reads the
+// range's startOffset itself, and the end test reads the text after the caret
+// against a trailing newline), so the gate anchors above match no more. Found
+// by structure instead: the hook returning `{cycleMessage:<cb>,...}` declares
+// <cb> as its hook call on a function whose first parameter <d> is the
+// direction, and that function's body holds `if(<d>===-1){...}` and
+// `if(<d>===1){...}` back to back, each a block holding a `return!1`, with no
+// else. ON parks each test behind `&&!1/*ccup-histKeys*/`, which a strip
+// reads back. Every other gate in the function stays native, the one that
+// keeps a held key from carrying an edited draft into history included.
+const HIST_KEYS_GATE_MERGED_ON_RE = /&&!1\/\*ccup-histKeys\*\//g;
+function histKeysGateFind(c: string): number[] | null {
+  const dirIs = (t: N, d: string, v: 1 | -1) =>
+    t.type === "BinaryExpression" &&
+    t.operator === "===" &&
+    idName(t.left) === d &&
+    (v === 1
+      ? t.right.type === "Literal" && t.right.value === 1
+      : t.right.type === "UnaryExpression" &&
+        t.right.operator === "-" &&
+        t.right.argument.type === "Literal" &&
+        t.right.argument.value === 1);
+  const refuses = (blk: N) => {
+    let hit = false;
+    walkOwn(blk, (n) => {
+      if (hit) return false;
+      const a = n.type === "ReturnStatement" ? n.argument : null;
+      if (
+        a?.type === "UnaryExpression" &&
+        a.operator === "!" &&
+        a.argument.type === "Literal" &&
+        a.argument.value === 1
+      )
+        hit = true;
+    });
+    return hit;
+  };
+  const gate = (st: N | undefined, d: string, v: 1 | -1) =>
+    st?.type === "IfStatement" &&
+    !st.alternate &&
+    dirIs(st.test, d, v) &&
+    st.consequent.type === "BlockStatement" &&
+    refuses(st.consequent);
+  const sites: number[][] = [];
+  for (const hook of unitsWith(
+    c,
+    "cycleMessage:",
+    "function",
+    isFn,
+    HIST_KEYS_REACH,
+  ))
+    walkOwn(hook, (n) => {
+      if (
+        n.type !== "ReturnStatement" ||
+        n.argument?.type !== "ObjectExpression"
+      )
+        return;
+      const prop = propOf(n.argument, "cycleMessage");
+      const cb = idName(prop?.value);
+      if (!prop || !cb) return;
+      const decls: N[] = [];
+      walkOwn(hook, (k) => {
+        if (k.type === "VariableDeclarator" && idName(k.id) === cb)
+          decls.push(k);
+      });
+      const fn = decls.length === 1 ? decls[0].init?.arguments?.[0] : null;
+      const d = isFn(fn) ? idName(fn.params[0]) : null;
+      if (
+        !d ||
+        decls[0].init.type !== "CallExpression" ||
+        fn.body.type !== "BlockStatement" ||
+        bindingSite(prop.value, cb, hook) !== bindingSite(decls[0], cb, hook)
+      )
+        return;
+      const body: N[] = fn.body.body;
+      for (let i = 0; i + 1 < body.length; i++)
+        if (gate(body[i], d, -1) && gate(body[i + 1], d, 1))
+          sites.push([body[i].test.end, body[i + 1].test.end]);
+    });
+  return sites.length === 1 ? sites[0] : null;
+}
+// The merged gates parked (for a bundle with neither parked), and back.
+function histKeysGateMergedOn(c: string): string | null {
+  const at = histKeysGateFind(c);
+  if (!at) return null;
+  return applyEdits(
+    c,
+    at.map((pos) => ({ pos, text: `&&!1${HIST_KEYS_MARKER}` })),
+  );
+}
+const histKeysGateMergedOff = (c: string): string =>
+  c.replace(HIST_KEYS_GATE_MERGED_ON_RE, "");
+
 // Both anchors must be found (in either polarity): a build that reshapes one
 // reports missing, and fnSet is never reached to half-apply.
 function histKeysPresent(c: string): boolean {
@@ -1521,7 +1616,11 @@ function histKeysPresent(c: string): boolean {
     HIST_KEYS_KEY_ON_RE.test(c) ||
     histKeysMergedFind(histKeysMergedOff(c.replace(HIST_KEYS_CARET_RE, ""))) !==
       null;
-  return key && (HIST_KEYS_GATE_OFF_RE.test(c) || HIST_KEYS_GATE_ON_RE.test(c));
+  const gate =
+    HIST_KEYS_GATE_OFF_RE.test(c) ||
+    HIST_KEYS_GATE_ON_RE.test(c) ||
+    histKeysGateFind(histKeysGateMergedOff(c)) !== null;
+  return key && gate;
 }
 // true only when BOTH edits are ON, the keydown pair with exactly the caret
 // branch this platform bakes. fnSet writes the pair in one pass so a mixed
@@ -1541,26 +1640,37 @@ function histKeysCurrentOn(c: string): boolean | undefined {
     if (histKeysMergedFind(native))
       key = native !== c && histKeysMergedOn(native) === c;
   }
-  const gate = HIST_KEYS_GATE_ON_RE.test(c)
+  let gate = HIST_KEYS_GATE_ON_RE.test(c)
     ? true
     : HIST_KEYS_GATE_OFF_RE.test(c)
       ? false
       : undefined;
+  if (gate === undefined) {
+    // The merged gates, likewise: on when exactly the parked tests are back.
+    const native = histKeysGateMergedOff(c);
+    if (histKeysGateFind(native))
+      gate = native !== c && histKeysGateMergedOn(native) === c;
+  }
   if (key === undefined || gate === undefined) return undefined;
   return key && gate;
 }
 function histKeysSet(c: string, on: boolean): string {
-  let out = histKeysMergedOff(
-    c
-      .replace(HIST_KEYS_CARET_RE, "")
-      .replace(HIST_KEYS_KEY_ON_RE, (_w, e, g, h) =>
-        histKeysKeyStr(e, g, h, false),
-      )
-      .replace(HIST_KEYS_GATE_ON_RE, (_w, d, f, r, n, p) =>
-        histKeysGateStr(d, f, r, n, p, false),
-      ),
+  let out = histKeysGateMergedOff(
+    histKeysMergedOff(
+      c
+        .replace(HIST_KEYS_CARET_RE, "")
+        .replace(HIST_KEYS_KEY_ON_RE, (_w, e, g, h) =>
+          histKeysKeyStr(e, g, h, false),
+        )
+        .replace(HIST_KEYS_GATE_ON_RE, (_w, d, f, r, n, p) =>
+          histKeysGateStr(d, f, r, n, p, false),
+        ),
+    ),
   );
   if (!on) return out;
+  // The gate anchors serve every build they match, so a merged form is
+  // written only where they do not.
+  const gateAnchored = HIST_KEYS_GATE_OFF_RE.test(out);
   out = out
     .replace(HIST_KEYS_KEY_OFF_RE, (_w, e, g, h) =>
       histKeysKeyStr(e, g, h, true),
@@ -1568,7 +1678,8 @@ function histKeysSet(c: string, on: boolean): string {
     .replace(HIST_KEYS_GATE_OFF_RE, (_w, d, f, r, n, p) =>
       histKeysGateStr(d, f, r, n, p, true),
     );
-  return histKeysMergedOn(out) ?? out;
+  out = histKeysMergedOn(out) ?? out;
+  return gateAnchored ? out : (histKeysGateMergedOn(out) ?? out);
 }
 
 // The webview bundle with the recall keys set as asked (the caret branch
@@ -3322,6 +3433,23 @@ function sdelHostFind(
       readsType = true;
   });
   if (!readsType) return null;
+  // Since 2.1.332 the method opens with the host's policy check,
+  // `this.refuseHostRequest(<env>.request)`, which in a confined (managed)
+  // host throws for a request type outside its allowlist (delete_session
+  // among them). The route sits ahead of it, so there it runs the check
+  // itself before acting.
+  let refuses = false;
+  walkOwn(pr.value, (n) => {
+    if (refuses) return false;
+    if (
+      n.type === "CallExpression" &&
+      sdelIsThisMember(n.callee, "refuseHostRequest") &&
+      n.arguments.length === 1 &&
+      isMember(n.arguments[0], env, "request")
+    )
+      refuses = true;
+  });
+  const route = `return this.ccupDeleteSession(${env}.request)`;
 
   const edits: Edit[] = [
     sdelEdit(SDEL_WIRE, {
@@ -3340,7 +3468,9 @@ function sdelHostFind(
     }),
     sdelEdit(SDEL_ROUTE, {
       pos: pr.value.body.start + 1,
-      text: `if(${env}.request.type==="delete_session")return this.ccupDeleteSession(${env}.request);`,
+      text: refuses
+        ? `if(${env}.request.type==="delete_session"){this.refuseHostRequest(${env}.request);${route}}`
+        : `if(${env}.request.type==="delete_session")${route};`,
     }),
   ];
   return {
@@ -4640,6 +4770,23 @@ function commsStore(c: string, base: N): string | null {
   return stores.length === 1 && idName(base.id) !== store ? store : null;
 }
 
+// Whether a switch discriminant reads `<env>.request.type`, the request
+// routing of a comms class's processRequest. Since 2.1.332 it runs a policy
+// check first, as in
+// `switch(this.refuseHostRequest(<env>.request),<env>.request.type)`, whose
+// value is the sequence's last expression. Shared by every host point that
+// adds a case to that switch (last turn delete, banner dismissal, sidebar
+// hide). In a confined (managed) host the check throws for a request type
+// outside its allowlist ahead of every case, so an added case is refused there
+// as the policy intends.
+function readsRequestType(d: N, env: string): boolean {
+  const v =
+    d?.type === "SequenceExpression"
+      ? d.expressions[d.expressions.length - 1]
+      : d;
+  return memberProp(v) === "type" && isMember(v.object, env, "request");
+}
+
 // The host's sites and their two insertions, or null.
 function turnRewindHostFind(
   c: string,
@@ -4670,8 +4817,7 @@ function turnRewindHostFind(
   walkOwn(pr, (n) => {
     if (
       n.type === "SwitchStatement" &&
-      memberProp(n.discriminant) === "type" &&
-      isMember(n.discriminant.object, env, "request") &&
+      readsRequestType(n.discriminant, env) &&
       n.cases.some((k: N) => isStr(k.test, "rewind_code"))
     )
       switches.push(n);
@@ -5702,7 +5848,8 @@ export function revealIfOpenHost(host: string): string | null {
 // change: the hook's own memo leaves the counter out of its deps, and every
 // read of the selection in that component sits in an event callback, never
 // in render. On a 150-turn transcript that was about half of a drag's script
-// time, roughly 0.4ms a move.
+// time, roughly 0.4ms a move. Claude Code 2.1.332 dropped the subscription
+// itself, so from there on the point reads inert (see mentionRedrawGone).
 //
 // One fragment, /*ccup:mentionRedraw*/.../*ccup:mentionRedrawEnd*/, at the
 // head of the listener's body lets the bump through only when the selection
@@ -5878,12 +6025,52 @@ function mentionRedrawPatch(native: string): string | null {
   return mentionRedrawBuild(native);
 }
 
+// Whether this build gives the fix nothing to change. Claude Code 2.1.332
+// took the subscription out: the detector's effect keeps only the editable's
+// keydown listener, so a selection change re-renders nothing. Read so only
+// when exactly one detector builds the {atMention,slashCommand} object and
+// listens for keydown on its own parameter, and nothing in it names
+// "selectionchange" in any form.
+function mentionRedrawGone(native: string): boolean {
+  const detectors = unitsWith(
+    native,
+    "slashCommand:",
+    "function",
+    isFn,
+    MREDRAW_REACH,
+  ).filter((f) => {
+    let builds = false;
+    let keys = false;
+    walk(f, (n) => {
+      if (
+        n.type === "ObjectExpression" &&
+        hasKeys(n, ["atMention", "slashCommand"])
+      )
+        builds = true;
+      const kd = mredrawListener(n, "keydown");
+      if (kd && f.params.some((p: N) => idName(p) === kd[0])) keys = true;
+    });
+    return builds && keys;
+  });
+  if (detectors.length !== 1) return false;
+  let subscribes = false;
+  walk(detectors[0], (n) => {
+    if (subscribes) return false;
+    if (isStr(n, "selectionchange")) subscribes = true;
+  });
+  return !subscribes;
+}
+
 // The webview bundle, patched or not, as an apply writes this point into it,
 // or null when its site is gone. scripts/repro's mention-redraw.mjs serves
 // this, so it runs exactly what the patcher writes and doubles as the drift
-// canary.
+// canary, and on a build the point reads inert for (mentionRedrawInert) it
+// checks the native bundle instead.
 export function mentionRedrawWebview(web: string): string | null {
   return mentionRedrawBuild(web.replace(MREDRAW_FRAG_RE, ""));
+}
+export function mentionRedrawInert(web: string): boolean {
+  return mentionRedrawGone(web.replace(MREDRAW_FRAG_RE, ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -7403,8 +7590,7 @@ function bannerDismissHostFind(c: string): BannerSites | null {
   walkOwn(pr, (n) => {
     if (
       n.type === "SwitchStatement" &&
-      memberProp(n.discriminant) === "type" &&
-      isMember(n.discriminant.object, env, "request") &&
+      readsRequestType(n.discriminant, env) &&
       ["init", "rewind_code"].every((v) =>
         n.cases.some((k: N) => isStr(k.test, v)),
       ) &&
@@ -13741,7 +13927,7 @@ export function sessionCardsWebview(
 // unknown request by fallthrough, and one before it can be fallen into from
 // the case above, so the case checks the type itself before acting. Found by
 // structure: an async processRequest(<env>) whose first statement switches on
-// <env>.request.type, with an init case and a default.
+// <env>.request.type (see readsRequestType), with an init case and a default.
 // ---------------------------------------------------------------------------
 const SHIDE_MARKER = "/*ccup:sidebarHide*/";
 const SHIDE_END = "/*ccup:sidebarHideEnd*/";
@@ -13779,8 +13965,7 @@ function sidebarHideFind(c: string): { unit: N; edit: Edit } | null {
       if (
         !env ||
         sw?.type !== "SwitchStatement" ||
-        memberProp(sw.discriminant) !== "type" ||
-        !isMember(sw.discriminant.object, env, "request")
+        !readsRequestType(sw.discriminant, env)
       )
         continue;
       const cases: N[] = sw.cases;
@@ -17958,6 +18143,7 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: MREDRAW_FILE,
     frags: MREDRAW_FRAG_RE,
     patch: mentionRedrawPatch,
+    inert: (native) => mentionRedrawGone(native),
   },
   {
     kind: "inline",

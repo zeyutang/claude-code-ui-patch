@@ -172,6 +172,9 @@ async function hostChecks(P, host, check) {
     checkAndUpdateReviewUpsellBanner() {},
     // What 2.1.331's send asks first: whether a chat started ahead holds it.
     heldForStartedChat: () => false,
+    // What 2.1.332's processRequest runs first: the policy check, a no-op
+    // outside a confined host.
+    refuseHostRequest() {},
     experimentGates: {},
   };
   const out = async (msg) => {
@@ -295,7 +298,7 @@ window.__stamp = ${q.get("stamp") || "null"};
 const MODEL = { value: "default", label: "Default", resolvedModel: "claude-fable-5",
   supportsAutoMode: true, supportsFastMode: false, supportedEffortLevels: [] };
 window.__STATE = { sweptStaleChannels: false, authStatus: { authMethod: "claude_ai" },
-  claudeSettings: { effective: {}, errors: ${q.get("settings") === "1" ? JSON.stringify(ERRORS) : "[]"} },
+  claudeSettings: { effective: {}, sources: [], errors: ${q.get("settings") === "1" ? JSON.stringify(ERRORS) : "[]"} },
   experimentGates: ${q.get("wrap") === "1" ? '{ "tengu_lantern_sconce": true }' : "{}"},
   useCtrlEnterToSend: false, speechToTextEnabled: false };
 window.__CONFIG = { experimentGates: {}, models: [MODEL], unavailable_models: [],
@@ -713,7 +716,7 @@ export async function run(ctx) {
           await shown(),
         );
       if (PATCHED) {
-        await ev(`pushState({ ...window.__STATE, claudeSettings: { effective: {},
+        await ev(`pushState({ ...window.__STATE, claudeSettings: { effective: {}, sources: [],
           errors: ${J(OTHER_ERRORS)} } }, window.__CONFIG)`);
         check(
           `${tag}: a different settings error shows`,

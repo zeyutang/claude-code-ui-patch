@@ -14058,7 +14058,13 @@ export function sidebarHideHost(host: string): string | null {
 //           unsearchable, matching native find's visible-only semantics).
 //           Text set out for screen readers alone is skipped by its class,
 //           since it passes that check while clipped to a pixel: each turn
-//           carries its prompt a second time that way, as a heading.
+//           carries its prompt a second time that way, as a heading. So is
+//           the chat's own interface text, the labels it draws around
+//           messages and tool calls (a thinking block's "Thinking", a tool's
+//           name and its IN and OUT labels, a call's summary line, Focus
+//           view's fold rows, dividers, timestamps, button labels, a diff
+//           card's line numbers), so a search finds what was written, run,
+//           and answered rather than the chat's chrome.
 //           Rendered math reads as its TeX, the way the raw markdown does:
 //           each formula is one unit, fenced by "\n" so no match crosses its
 //           edge, holding its TeX body in either native render state (KaTeX
@@ -14174,6 +14180,20 @@ const FINDBAR_MATH_ATTR = "data-redrawn";
 // A class map entry for text shown to screen readers alone: the key and the
 // class share the name, as in visuallyHidden:"visuallyHidden_<hash>".
 const FINDBAR_SR_RE = /\b(visuallyHidden|srOnly):"(\1_[-\w]+)"/g;
+// Class map entries for the chat's own interface text in the transcript, the
+// labels it draws around messages and tool calls rather than anything the
+// record holds: a thinking block's label ("Thinking", "Thought for 12s") and
+// token count, a tool's name and its IN and OUT labels, Focus view's fold
+// rows ("8 tool calls", "Collapse") and their live status rows, dividers (the
+// day line, a model switch), timestamps, the interruption marker, the
+// compaction line, a question block's status line, the working spinner's
+// row, and the advice under a failed reply.
+const FINDBAR_UI_RE =
+  /\b(thinkingSummary|thinkingTokenCount|toolNameText|toolBodyRowLabel|focusFoldRow|divider|dayLine|stamp|interruptedMessage|compactSummary|statusLine|spinnerRow|replyAdvice):"(\1_[-\w]+)"/g;
+// The one-line summary under a tool call ("2 lines of output", "Found 1
+// file", "Modified"), interface text too, except a note that leads with a
+// bold label: a declined request's "Reason:" and the reason the user typed.
+const FINDBAR_NOTE_RE = /\b(secondaryLine):"(\1_[-\w]+)"/g;
 // The option toggles' codicons, by toggle: case-sensitive, whole-word, regex.
 const FINDBAR_GLYPHS: [string, number][] = [
   ["c", 0xeab1],
@@ -14781,28 +14801,43 @@ function ccupFindBarWebview(): void {
     // passes, so it is told by the bundle's own classes for it, baked into
     // the cfg.
     const SR = (cfg.sr || []).map((c: string) => "." + c).join(",");
+    // The chat's own interface text: the labels it draws around messages
+    // and tool calls (cfg.ui, by the bundle's classes for them), button
+    // labels such as "Show more", timestamps, and a diff card's line
+    // numbers. A summary line under a tool call (cfg.note) is interface
+    // text unless it leads with a bold label, whose text after the lead is
+    // the user's own (a declined request's reason), so that line loses only
+    // its lead.
+    const UI = (cfg.ui || [])
+      .map((c: string) => "." + c)
+      .concat(["button", "time", ".margin-view-overlays"])
+      .join(",");
+    const NOTE = (cfg.note || []).map((c: string) => "." + c).join(",");
+    const LEFT_OUT = [SR, UI, NOTE].filter(Boolean).join(",");
 
     // Visible text nodes of the transcript, concatenated with per-node
     // offsets; "\n" separates blocks (a single-line query can't cross it).
     // A formula enters as its unit element and TeX, fenced by "\n" on both
     // sides, and the walk skips what renders inside it. Text for screen
-    // readers alone shows nowhere and stays out.
+    // readers alone shows nowhere and stays out, and so does the chat's own
+    // interface text.
     const collect = (): any => {
       const nodes: any[] = [];
       const offs: number[] = [];
       let hay = "";
       const root = container();
       if (!root) return { nodes, offs, hay };
-      // Every element of the screen-reader subtrees, which are few and
-      // small, so a text node's parent is one lookup away.
+      // Every element of the subtrees left out, which are small, so a text
+      // node's parent is one lookup away.
       const hid = new Set();
-      if (SR) {
-        const hs = root.querySelectorAll(SR);
-        for (let i = 0; i < hs.length; i++) {
-          hid.add(hs[i]);
-          const ds = hs[i].getElementsByTagName("*");
-          for (let j = 0; j < ds.length; j++) hid.add(ds[j]);
-        }
+      const hs = root.querySelectorAll(LEFT_OUT);
+      for (let i = 0; i < hs.length; i++) {
+        let h = hs[i];
+        if (NOTE && h.matches(NOTE)) h = h.querySelector("b,strong") || h;
+        if (hid.has(h)) continue;
+        hid.add(h);
+        const ds = h.getElementsByTagName("*");
+        for (let j = 0; j < ds.length; j++) hid.add(ds[j]);
       }
       const vis = new Map();
       const visible = (el: any): boolean => {
@@ -16336,6 +16371,17 @@ function findBarCfgBuild(c: string): string | undefined {
   for (const m of c.matchAll(FINDBAR_SR_RE)) {
     if (!sr.includes(m[2])) sr.push(m[2]);
   }
+  // The classes of the chat's own interface text, which the engine leaves
+  // unsearched as well, and the summary lines whose bold lead alone is. A key
+  // a build lacks just leaves that text searchable.
+  const ui: string[] = [];
+  for (const m of c.matchAll(FINDBAR_UI_RE)) {
+    if (!ui.includes(m[2])) ui.push(m[2]);
+  }
+  const note: string[] = [];
+  for (const m of c.matchAll(FINDBAR_NOTE_RE)) {
+    if (!note.includes(m[2])) note.push(m[2]);
+  }
   // The chat header, whose right end the bar covers, named by the hash its
   // module's headerSpacer key carries; "" keeps the bar in its corner.
   const hs = c.match(/headerSpacer:"headerSpacer_([-\w]+)"/)?.[1];
@@ -16350,6 +16396,8 @@ function findBarCfgBuild(c: string): string | undefined {
     blocks,
     math,
     sr,
+    ui,
+    note,
     open: k.open,
     next: k.next,
     prev: k.prev,
@@ -16542,16 +16590,30 @@ const PLAN_COMMENT_SEND_RE =
 //   button's props and mirrors that button's disabled condition (still arming,
 //   or some question unanswered) by returning false instead of submitting, so
 //   the chord submits a complete form and otherwise falls back to advancing.
+//   The keydown is handed to the accept call, which since 2.1.331 reads it to
+//   tell a key from a click (its guards refuse a keyboard answer right after
+//   VS Code's own Find, and since 2.1.332 one typed in a burst of keys), so
+//   the chord meets the same guards as the native "1" and Enter answers. An
+//   accept called with no event threw there, and the chord did nothing.
+// - Elsewhere in a question card (an option row, the Submit answers button,
+//   a question tab) the chord is that "1": a capture-phase handler on the
+//   card's container takes it before the option row, which would otherwise
+//   pick or toggle the focused option, and before the card's own handler,
+//   which hands a modified Enter back to VS Code. It submits a complete form
+//   once the card has armed, and otherwise does nothing, as "1" does. A text
+//   box (the "Other" answer) keeps the chord for its own handler above.
 //
-// The seven sites are located by their structure (src/derive.ts), not by a
+// The eight sites are located by their structure (src/derive.ts), not by a
 // regex over the text. Three units are parsed locally, each found from an
 // invariant token: the question component (its params destructure
 // input/onInputChange/options), the class around the AskUserQuestion render
 // site (the call that renders that same component from a permissionRequest
 // method, passing the method's params through), and the permission component
 // (its params destructure request/context/onPermissionModeChange), which holds
-// the feedback box's Enter handler, the primary button, and the options
-// literal. Every site is matched by its role and by the SET of keys it
+// the feedback box's Enter handler, the primary button, the options literal,
+// the card container's props, and the flag that tells a question card (the
+// request's tool name compared with the bundle's AskUserQuestion constant).
+// Every site is matched by its role and by the SET of keys it
 // carries, so props joining in any order (2.1.261, 2.1.280 and 2.1.286 each
 // added some), operands swapping sides, or statements moving in ahead of a
 // site do not lose it. Each must be found exactly once, and every minified
@@ -16707,6 +16769,60 @@ function uceEnterBranches(
   return out;
 }
 
+// Whether the bundle declares `name` as the string `value` at least once, as
+// in `var ...,Un="AskUserQuestion",...`.
+function uceDeclaresString(c: string, name: string, value: string): boolean {
+  const esc = name.replace(/\$/g, "\\$");
+  return new RegExp(
+    `(?:^|[^\\w$.])${esc}=${JSON.stringify(value)}(?=[,;)])`,
+  ).test(c);
+}
+
+// The local the permission component declares as "this is a question card":
+// a declarator of its own scope initialized to `req.toolName === Q` (either
+// way round), Q being the bundle's AskUserQuestion constant as seen from
+// there. Returns the declarator, or null unless exactly one is found.
+function uceQuestionFlag(c: string, p: N, req: string): N | null {
+  const found: N[] = [];
+  walkOwn(p, (n) => {
+    if (n.type !== "VariableDeclarator" || !idName(n.id)) return;
+    const t = n.init;
+    if (
+      t?.type !== "BinaryExpression" ||
+      (t.operator !== "===" && t.operator !== "==")
+    )
+      return;
+    const q = isMember(t.left, req, "toolName")
+      ? idName(t.right)
+      : isMember(t.right, req, "toolName")
+        ? idName(t.left)
+        : null;
+    if (
+      q &&
+      bindingSite(n, q, p) === null &&
+      uceDeclaresString(c, q, "AskUserQuestion")
+    )
+      found.push(n);
+  });
+  return found.length === 1 ? found[0] : null;
+}
+
+// The card container's props: the object literal carrying className (a
+// template naming the permissionRequestContainer class), tabIndex, and the
+// card's own onKeyDown, and no capture handler yet.
+function uceIsCardProps(n: N): boolean {
+  if (n.type !== "ObjectExpression") return false;
+  if (!hasKeys(n, ["className", "tabIndex", "onKeyDown"])) return false;
+  if (propOf(n, "onKeyDownCapture")) return false;
+  const cn = propOf(n, "className")!.value;
+  return (
+    cn.type === "TemplateLiteral" &&
+    cn.expressions.some(
+      (x: N) => memberProp(x) === "permissionRequestContainer",
+    )
+  );
+}
+
 // The patched bundle for a native one, or null when any site is missing,
 // ambiguous, or would reference a name that resolves elsewhere.
 function uceBuild(c: string): string | null {
@@ -16789,7 +16905,8 @@ function uceBuild(c: string): string | null {
   const render = renders[0];
 
   // The permission component, and inside it the feedback box's Enter handler,
-  // the primary button's props, and the options literal for the content.
+  // the primary button's props, the options literal for the content, and the
+  // card container's props.
   const perms = unitsWith(
     c,
     "onPermissionModeChange:",
@@ -16802,6 +16919,12 @@ function uceBuild(c: string): string | null {
   const ctx = boundName(p.params[0], "context");
   const req = boundName(p.params[0], "request");
   if (!ctx || !req) return null;
+  // Whether the card is folded to its title row, where the chord stays
+  // native (a prop since 2.1.261; without it there is no fold to respect).
+  const folded = boundName(p.params[0], "folded");
+  const flag = uceQuestionFlag(c, p, req);
+  const asks = flag ? idName(flag.id) : null;
+  if (!flag || !asks) return null;
   // The feedback box's handler: its Enter branch past the composition check,
   // which calls ev.preventDefault() before submitting.
   const handlers: { ev: string; at: N; pos: number }[] = [];
@@ -16812,6 +16935,7 @@ function uceBuild(c: string): string | null {
     answered: string;
   }[] = [];
   const contents: N[] = [];
+  const cards: N[] = [];
   walk(p, (n) => {
     const ev =
       isFn(n) && n !== p && n.params.length === 1 ? idName(n.params[0]) : null;
@@ -16822,6 +16946,7 @@ function uceBuild(c: string): string | null {
       }
     }
     if (n.type !== "ObjectExpression") return;
+    if (uceIsCardProps(n)) cards.push(n);
     if (hasKeys(n, ["className", "onClick", "disabled"])) {
       // className `${S.button} ${S.primary}` (with whatever else), onClick the
       // accept call, disabled `pending||!answered`.
@@ -16858,16 +16983,39 @@ function uceBuild(c: string): string | null {
     )
       contents.push(n);
   });
-  if (handlers.length !== 1 || buttons.length !== 1 || contents.length !== 1)
+  if (
+    handlers.length !== 1 ||
+    buttons.length !== 1 ||
+    contents.length !== 1 ||
+    cards.length !== 1
+  )
     return null;
   const { ev, at, pos } = handlers[0];
   const btn = buttons[0];
   const content = contents[0];
+  const card = cards[0];
   if (bindingSite(at, ctx, p) !== p) return null;
   for (const name of [btn.accept, btn.pending, btn.answered]) {
     if (bindingSite(content, name, p) !== bindingSite(btn.obj, name, p))
       return null;
+    if (bindingSite(card, name, p) !== bindingSite(btn.obj, name, p))
+      return null;
   }
+  if (bindingSite(card, ctx, p) !== p) return null;
+  if (folded && bindingSite(card, folded, p) !== p) return null;
+  if (bindingSite(card, asks, p) !== bindingSite(flag, asks, p)) return null;
+
+  // The card's chord: Cmd/Ctrl+Enter without Shift, not mid-composition,
+  // outside a text box, with the native setting on and the card unfolded.
+  const chord =
+    `onKeyDownCapture:(ccupE)=>{if(!${asks}||ccupE.key!=="Enter"||ccupE.shiftKey||` +
+    `!(ccupE.metaKey||ccupE.ctrlKey)||!${ctx}.useCtrlEnterToSend` +
+    (folded ? `||${folded}` : "") +
+    `||ccupE.nativeEvent.isComposing||ccupE.keyCode===229)return;` +
+    `var ccupT=ccupE.target;if(ccupT&&(ccupT.isContentEditable||` +
+    `ccupT.tagName==="INPUT"||ccupT.tagName==="TEXTAREA"))return;` +
+    `ccupE.preventDefault();ccupE.stopPropagation();` +
+    `if(!ccupE.repeat&&!${btn.pending}&&${btn.answered})${btn.accept}(ccupE)}`;
 
   const edits: Edit[] = [
     uceEdit("render", appendProp(render.obj, `ccupCtx:${render.ctx}`)),
@@ -16880,20 +17028,21 @@ function uceBuild(c: string): string | null {
     }),
     uceEdit("qsub", {
       pos: advance.test.expressions[1].start,
-      text: `ccupOn&&${opts}&&${opts}.ccupSubmit&&${opts}.ccupSubmit())return;if(`,
+      text: `ccupOn&&${opts}&&${opts}.ccupSubmit&&${opts}.ccupSubmit(${k}))return;if(`,
     }),
     uceEdit("qclose", { pos: branch.end - 1, text: "}" }),
     uceEdit(
       "submit",
       appendProp(
         content,
-        `ccupSubmit:()=>{if(${btn.pending}||!${btn.answered})return!1;return ${btn.accept}(),!0}`,
+        `ccupSubmit:(ccupE)=>{if(${btn.pending}||!${btn.answered})return!1;return ${btn.accept}(ccupE),!0}`,
       ),
     ),
     uceEdit("perm", {
       pos,
       text: `if(${ctx}.useCtrlEnterToSend&&!${ev}.metaKey&&!${ev}.ctrlKey)return;`,
     }),
+    uceEdit("card", appendProp(card, chord)),
   ];
   const out = applyEdits(c, edits);
   const units: [N, (n: N) => boolean][] = [
@@ -16988,6 +17137,14 @@ function uceSet(c: string, on: boolean): string {
   const native = uceStrip(c);
   if (!on) return native;
   return uceBuildMemo(native) ?? c; // sites drifted: leave the file as it is
+}
+
+// The webview bundle with the toggle set as asked: native when off, and when
+// on exactly what an apply writes, or null when a site is gone.
+// scripts/repro's ctrl-enter-question.mjs serves this, so it doubles as the
+// drift canary.
+export function uceWebview(js: string, on: boolean): string | null {
+  return on ? uceBuildMemo(uceStrip(js)) : uceStrip(js);
 }
 
 // ---------------------------------------------------------------------------

@@ -94,8 +94,9 @@ Behavior
    ├── chatPermissionCodeNoWrap        # permission cmd: no-wrap + h-scroll (On) or wrap (Off)
    ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
    ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On
-   └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches the question "Other" box,
-                                       #   permission feedback box, and plan comment box if On
+   └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches question cards and their
+                                       #   "Other" box, the permission feedback box, and the plan
+                                       #   comment box if On
 
 Always applied                         # no setting; installing this patch is the opt-in
    ├── permission focus ring           # focused permission/question box gets the input box's ring
@@ -167,6 +168,7 @@ Install from the **Open VSX Registry**: [Claude Code UI Patch](https://open-vsx.
   The button sits in the left gutter and shows while the pointer is anywhere at the response's height, staying within reach down a long response.
   Each response switches on its own, and all of them are back to rendered after a webview reload.
 - **`chatFindBar` replaces native `Cmd`/`Ctrl`+`F` widget inside the chat webview** (tab and sidebar alike).
+  It searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, such as `Thinking`, a tool's name, `IN` and `OUT`, or a timestamp.
   The Match Case, Match Whole Word, and Use Regular Expression toggles in its input work as in the editor's find widget, with JavaScript regular expression syntax.
   Math in agent responses matches by its TeX source, as its raw markdown reads, so `\frac{a}{b}` finds that fraction while the symbols it renders do not match.
   Matches count from the latest message, so `1 of n` is the one nearest the end of the conversation, and `Enter` or the up arrow steps back toward its start, while `Shift`+`Enter` or the down arrow steps forward again.

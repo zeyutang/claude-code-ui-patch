@@ -7,6 +7,10 @@
 - On Claude Code 2.1.332 and later, with `chatPromptHistoryButton` on, prompt history entries have their delete button again, which had gone missing.
 - With `chatSessionCards` on, the hide button at the end of the strip hides the secondary side bar again on Claude Code 2.1.332 and later, rather than asking you to reload the window.
 - On Claude Code 2.1.332 and later, a banner you dismiss above the input box again stays away in the window's other Claude Code views and after a view reloads, not only in the view where you dismissed it.
+- With `useCtrlEnterToSendEverywhere` on, `Cmd`/`Ctrl`+`Enter` in the AskUserQuestion `Other` box sends your answers again on Claude Code 2.1.331 and later, where it had stopped doing anything.
+  It now also sends them from anywhere else in a question card, such as a picked option or the Submit answers button, as `1` does, once every question has an answer.
+- With `chatFindBar` on, the find bar no longer matches the chat's own labels, such as `Thinking`, a tool's name, `IN` and `OUT`, summaries like `2 lines of output`, Focus view's fold rows, dividers, timestamps, and diff card line numbers.
+  What you and Claude wrote, thinking once opened, and the tools' inputs and outputs are still found.
 
 ## 1.7.5
 

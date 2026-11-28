@@ -189,7 +189,7 @@
         "claudeCodeUiPatch.useCtrlEnterToSendEverywhere": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Extend `#claudeCode.useCtrlEnterToSend#` beyond the chat input: the AskUserQuestion `Other` answer and the permission feedback box follow it live, and the Plan Mode comment box follows its value from the last reload. Off = native (`Enter` submits in those boxes)."
+          "markdownDescription": "Extend `#claudeCode.useCtrlEnterToSend#` beyond the chat input: AskUserQuestion cards with their `Other` answer and the permission feedback box follow it live, and the Plan Mode comment box follows its value from the last reload. Off = native (`Enter` submits in those boxes)."
         },
         "claudeCodeUiPatch.chatFindBar": {
           "type": "boolean",

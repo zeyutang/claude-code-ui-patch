@@ -313,6 +313,19 @@ const TYPES = {
 // registered range starts at (painted or active): the misses.
 const PROBES = `(() => {
   const sc = () => document.querySelector('[class*="messagesContainer_"]');
+  // The chat's own interface text, which the engine leaves out (see
+  // find-interface.mjs, whose selectors these are).
+  const UI = ["thinkingSummary_", "thinkingTokenCount_", "toolNameText_", "toolBodyRowLabel_",
+    "focusFoldRow_", "divider_", "dayLine_", "stamp_", "interruptedMessage_", "compactSummary_",
+    "statusLine_", "spinnerRow_", "replyAdvice_"].map((c) => '[class*="' + c + '"]')
+    .concat(["button", "time", ".margin-view-overlays"]).join(",");
+  const ui = (p) => {
+    if (p.closest(UI)) return true;
+    const line = p.closest('[class*="secondaryLine_"]');
+    if (!line) return false;
+    const lead = line.querySelector("b,strong");
+    return lead ? lead.contains(p) : true;
+  };
   const key = (n, o) => {
     if (!n.__fk) n.__fk = Math.random();
     return n.__fk + ":" + o;
@@ -334,8 +347,9 @@ const PROBES = `(() => {
       while (w.nextNode()) {
         const n = w.currentNode;
         // Text for screen readers alone (each turn's second copy of its
-        // prompt, clipped to a pixel) is no match, though visible to this.
-        if (!n.parentElement || !n.parentElement.checkVisibility() || n.parentElement.closest('[class*="visuallyHidden_"]')) continue;
+        // prompt, clipped to a pixel) is no match, though visible to this,
+        // and neither is the interface's own text.
+        if (!n.parentElement || !n.parentElement.checkVisibility() || n.parentElement.closest('[class*="visuallyHidden_"]') || ui(n.parentElement)) continue;
         const t = n.nodeValue.toLowerCase();
         for (let i = t.indexOf(Q); i >= 0; i = t.indexOf(Q, i + Q.length)) {
           pr.setStart(n, i);

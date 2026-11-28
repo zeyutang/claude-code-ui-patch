@@ -310,6 +310,21 @@ const PROBES = `(() => {
   const STICKY = '[class*="stickyHeader_"]';
   // Text set out for screen readers alone, clipped to a pixel.
   const SR = '[class*="visuallyHidden_"],[class*="srOnly_"]';
+  // The chat's own interface text, which the engine leaves out as well (see
+  // find-interface.mjs, whose selectors these are): its label classes,
+  // buttons, timestamps, a diff card's line numbers, and a summary line's
+  // bold lead, or the whole line when it has none.
+  const UI = ["thinkingSummary_", "thinkingTokenCount_", "toolNameText_", "toolBodyRowLabel_",
+    "focusFoldRow_", "divider_", "dayLine_", "stamp_", "interruptedMessage_", "compactSummary_",
+    "statusLine_", "spinnerRow_", "replyAdvice_"].map((c) => '[class*="' + c + '"]')
+    .concat(["button", "time", ".margin-view-overlays"]).join(",");
+  const ui = (p) => {
+    if (p.closest(UI)) return true;
+    const line = p.closest('[class*="secondaryLine_"]');
+    if (!line) return false;
+    const lead = line.querySelector("b,strong");
+    return lead ? lead.contains(p) : true;
+  };
   const pr = document.createRange();
   window.__fg = {
     sc,
@@ -379,7 +394,8 @@ const PROBES = `(() => {
       return e;
     },
     // The transcript's visible text nodes, in document order: none of the
-    // text for screen readers alone, unless all is asked for.
+    // text for screen readers alone or of the interface's own, unless all is
+    // asked for.
     nodes(all) {
       const out = [], vis = new Map();
       const w = document.createTreeWalker(sc(), 4);
@@ -389,7 +405,7 @@ const PROBES = `(() => {
         let v = vis.get(p);
         if (v === undefined) {
           v = !["SCRIPT", "STYLE", "NOSCRIPT"].includes(p.tagName) && p.checkVisibility() &&
-            (!!all || !p.closest(SR));
+            (!!all || (!p.closest(SR) && !ui(p)));
           vis.set(p, v);
         }
         if (v) out.push(n);

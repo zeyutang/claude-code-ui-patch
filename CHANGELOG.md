@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.6
 
 - `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.332 and later, where plain `Up`/`Down` had gone back to recalling sent messages.
   On the getting-started screen Claude Code shows new users, moving up from the empty input box to its choices takes the same `Cmd`/`Ctrl`+`Up`.

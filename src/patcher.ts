@@ -12408,7 +12408,9 @@ export const stitchFrames = ccupStitchHost;
 // terminal), a card or New session brings it to the input box of the
 // session it opens here, and the card on screen to its own, as a click on
 // the header's buttons or a pick in its dropdown leaves it. A session open
-// in an editor tab gets that tab focused, as ever.
+// in an editor tab gets that tab focused, as ever. The session a card opens
+// here shows the editor's selection as it stands, as the session on screen
+// does, rather than the one it last had or none (see carry).
 //
 // The strip lives in the session body (sessionBody_<hash>), the flex column
 // holding the chat, which a session switch keeps: the chat inside it remounts
@@ -13347,15 +13349,39 @@ function ccupSessionCardsWeb(
     if (!raf) raf = g.requestAnimationFrame(render);
   };
 
-  // What picking the session in the Session history dropdown does. With the
-  // focus outside the view, the view takes it first, as a click into it
-  // would. A session opening here then lands as it does from within, its
-  // chat taking the focus into the input box as it mounts, which Claude Code
-  // does only in a view that has the focus. The card on screen, its chat
-  // mounted already, asks that chat for it the way Claude Code does when the
-  // view takes the focus: an empty at-mention, which focuses the input box
-  // (or the permission or question card waiting there). A session open in an
-  // editor tab is left to that tab, which the host focuses.
+  // The editor's selection, carried to the session a card opens here, so
+  // that its input box shows what is selected now, and its next message
+  // takes it, as the session on screen does. Claude Code hands each change
+  // of the selection to the session on screen alone, and the current one
+  // over again as the view comes back into sight or a new session starts,
+  // but not on a pick in the Session history dropdown, whose session shows
+  // the selection it last had, or none, until the selection next changes.
+  // A card hands it over as the view coming into sight does: by the
+  // session's own update, under which a selection dismissed there stays
+  // dismissed, and not while the view is out of sight. It stays in the
+  // webview, so neither the host nor the editor, nor any other extension,
+  // sees anything of it.
+  const carry = (s: any): void => {
+    try {
+      if (mgr.comms?.connection?.value?.isVisible?.value === false) return;
+      const now = mgr.context?.currentSelection;
+      if (now && typeof s.applySelectionUpdate === "function")
+        s.applySelectionUpdate(now.value);
+    } catch {
+      // the session keeps the selection it had
+    }
+  };
+
+  // What picking the session in the Session history dropdown does, the
+  // selection carried along. With the focus outside the view, the view
+  // takes it first, as a click into it would. A session opening here then
+  // lands as it does from within, its chat taking the focus into the input
+  // box as it mounts, which Claude Code does only in a view that has the
+  // focus. The card on screen, its chat mounted already, asks that chat for
+  // it the way Claude Code does when the view takes the focus: an empty
+  // at-mention, which focuses the input box (or the permission or question
+  // card waiting there). A session open in an editor tab is left to that
+  // tab, which the host focuses, and whose own view shows the selection.
   const open = (id: string): void => {
     const r = rows.find((x) => x.id === id);
     if (!r) return;
@@ -13370,6 +13396,7 @@ function ccupSessionCardsWeb(
       }
       if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) return;
       if (away) g.focus();
+      carry(r.s);
       mgr.activeSession.value = r.s;
     } catch {
       // the session stays where it was

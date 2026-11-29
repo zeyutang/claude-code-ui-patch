@@ -142,6 +142,13 @@
 //             the view a press still leaves the focus to Claude Code (the
 //             input box of the session it opens, or a text box of the view's
 //             own that holds it)
+//   selection the session a card opens shows the editor's selection as it
+//             stands (lines, or a caret's file by name), as the session on
+//             screen does, rather than the one it last had or none; one
+//             dismissed in a session stays dismissed there through switches,
+//             with nothing in the editor no session shows one, and a card's
+//             switch asks the host for nothing a pick in the Session history
+//             dropdown does not
 //   editor    an editor tab (IS_SIDEBAR false) gets no strip
 //   empty     with no session to show the strip stays hidden and the input
 //             box keeps its native 16px
@@ -3294,6 +3301,144 @@ export async function run(ctx) {
         bg2.strip.includes("A+") &&
         bg2.fill.includes("A+"),
       JSON.stringify({ bgRan: !!bgRan, bg1, bg2 }),
+    );
+
+    // Selection: the editor's selection goes along to the session a card
+    // opens, as it stands, rather than the one that session last had or
+    // none, as the session on screen shows it (Claude Code hands each change
+    // to that session alone, and a pick in the Session history dropdown
+    // shows the session's last one). A selection dismissed in a session
+    // stays dismissed there, a caret shows its file by name, and with
+    // nothing in the editor no session shows one. A card's switch asks the
+    // host for nothing a pick in the dropdown does not, since the selection
+    // comes from the view's own copy.
+    const CHIP = '[title^="Showing Claude your current file selection"]';
+    const chip = () =>
+      ctx.evaluate(
+        `(function(){var e=${q(CHIP)};return e?e.textContent:null})()`,
+      );
+    const select = (sel) =>
+      ctx.evaluate(
+        `window.__push(${JSON.stringify({ type: "selection_changed", ...(sel && { selection: sel }) })});true`,
+      );
+    const FILE = "/work/src/app.ts";
+    const lines = (a, b) => ({
+      filePath: FILE,
+      sourceUri: `file://${FILE}`,
+      startLine: a,
+      endLine: b,
+      startColumn: 0,
+      endColumn: 4,
+      selectedText: Array.from(
+        { length: b - a + 1 },
+        (_, i) => `line ${a + i}`,
+      ).join("\n"),
+    });
+    const caret = (a) => ({
+      filePath: FILE,
+      sourceUri: `file://${FILE}`,
+      startLine: a,
+      endLine: a,
+    });
+    // What the page posts from a moment on: each message's type, a request
+    // by its own.
+    const postedFrom = async (n) => (await sent()).slice(n).map((m) => m.type);
+    // A pick in the dropdown first, from A with lines selected to B.
+    const DLG = '[role=dialog][aria-label="Past conversations"]';
+    await ctx.navigate(base + "__fresh");
+    const histUp = !!(await boot());
+    await ctx.sleep(400);
+    await select(lines(10, 14));
+    await until(`!!${q(CHIP)}`, 3000);
+    await ctx.evaluate(`${q('[aria-label="Session history"]')}.click()`);
+    const dialog = await until(`!!${q(DLG)}`);
+    const h0 = (await sent()).length;
+    const picked = await ctx.evaluate(
+      `(function(){var r=[].find.call(document.querySelectorAll(${JSON.stringify(`${DLG} button[id]`)}),function(b){` +
+        `return b.textContent.indexOf(${JSON.stringify(TITLES.B)})>=0});if(r)r.click();return!!r})()`,
+    );
+    await until(
+      `${q(TITLE)}&&${q(TITLE)}.textContent===${JSON.stringify(TITLES.B)}`,
+    );
+    await ctx.sleep(600);
+    const viaList = { posted: await postedFrom(h0), chip: await chip() };
+    // The same switch by card.
+    await ctx.navigate(base + "__fresh");
+    const selUp = !!(await boot());
+    await ctx.sleep(400);
+    await select(lines(10, 14));
+    const sel0 = await until(`${q(CHIP)}&&${q(CHIP)}.textContent`, 3000);
+    const c0 = (await sent()).length;
+    await go("B");
+    await ctx.sleep(300);
+    const viaCard = { posted: await postedFrom(c0), chip: await chip() };
+    check(
+      "selection: the session a card opens shows the editor's selection as it stands",
+      selUp &&
+        sel0 === "5 lines selected" &&
+        viaCard.chip === "5 lines selected",
+      JSON.stringify({ sel0, card: viaCard.chip, list: viaList.chip }),
+    );
+    // A new selection in B, then back to A, which last had the first one.
+    await select(lines(20, 22));
+    await ctx.sleep(200);
+    const sel1 = await chip();
+    await go("A");
+    const sel2 = await chip();
+    check(
+      "selection: back on a session, the selection as it stands, not the one it last had",
+      sel1 === "3 lines selected" && sel2 === "3 lines selected",
+      JSON.stringify({ sel1, sel2 }),
+    );
+    // Dismissed in A: C shows it, A again shows none, and a new selection
+    // shows in A.
+    const REMOVE = `(${q(CHIP)}&&${q(CHIP)}.parentElement.querySelector('[aria-label="Remove from message"]'))`;
+    const removable = !!(await ctx.evaluate(`!!${REMOVE}`));
+    if (removable) await click(center(await box(REMOVE)));
+    await ctx.sleep(200);
+    const sel3 = await chip();
+    await go("C");
+    const sel4 = await chip();
+    await go("A");
+    const sel5 = await chip();
+    await select(lines(10, 14));
+    await ctx.sleep(200);
+    const sel6 = await chip();
+    check(
+      "selection: one dismissed in a session stays dismissed there through switches, the others showing it, until the selection changes",
+      removable &&
+        sel3 === null &&
+        sel4 === "3 lines selected" &&
+        sel5 === null &&
+        sel6 === "5 lines selected",
+      JSON.stringify({ removable, sel3, sel4, sel5, sel6 }),
+    );
+    // A caret, then nothing in the editor.
+    await select(caret(7));
+    await ctx.sleep(200);
+    const sel7 = await chip();
+    await go("D");
+    const sel8 = await chip();
+    await select(undefined);
+    await ctx.sleep(200);
+    const sel9 = await chip();
+    await go("B");
+    const sel10 = await chip();
+    check(
+      "selection: a caret shows its file by name in the session a card opens, and with nothing in the editor no session shows one",
+      sel7 === "app.ts" && sel8 === "app.ts" && sel9 === null && sel10 === null,
+      JSON.stringify({ sel7, sel8, sel9, sel10 }),
+    );
+    const extra = viaCard.posted.filter((t) => !viaList.posted.includes(t));
+    check(
+      "selection: a card's switch asks the host for nothing a pick in the Session history dropdown does not",
+      histUp &&
+        !!dialog &&
+        picked &&
+        viaList.posted.length > 0 &&
+        extra.length === 0 &&
+        !viaCard.posted.includes("request:get_current_selection"),
+      JSON.stringify({ card: viaCard.posted, list: viaList.posted }),
     );
 
     // Editor tab: no strip at all.

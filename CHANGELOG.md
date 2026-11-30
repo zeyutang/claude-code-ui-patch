@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.7
 
 - A session you switch to now shows your current editor selection in its input box (always applied).
 - Opening or reloading a window no longer spends about a second re-checking Claude Code's files when nothing changed.

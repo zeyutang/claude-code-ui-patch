@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The session you switch to in a chat view, such as one picked from the Session history list, now shows your current editor selection in its input box, rather than the one it had when you left it, or none.
+  Always applied, no setting.
+
 ## 1.7.6
 
 - `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.332 and later, where plain `Up`/`Down` had gone back to recalling sent messages.

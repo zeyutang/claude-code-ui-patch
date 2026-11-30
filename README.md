@@ -114,6 +114,7 @@ Always applied                         # no setting; installing this patch is th
    ├── diff card release               # a session you switch away from no longer stays in memory
    ├── session open landing            # an opened session shows its last lines at once, no jump
    ├── session view on return          # a session you go back to shows where you left it
+   ├── selection on a session switch   # a session you switch to shows your current selection
    ├── inline math spans               # fix for math rendering
    ├── last turn delete                # prompt history: delete the last turn within 30s
    ├── compacted history               # a reopened session shows its turns from before compactions

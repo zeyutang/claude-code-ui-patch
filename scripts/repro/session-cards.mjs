@@ -3306,12 +3306,13 @@ export async function run(ctx) {
     // Selection: the editor's selection goes along to the session a card
     // opens, as it stands, rather than the one that session last had or
     // none, as the session on screen shows it (Claude Code hands each change
-    // to that session alone, and a pick in the Session history dropdown
-    // shows the session's last one). A selection dismissed in a session
-    // stays dismissed there, a caret shows its file by name, and with
-    // nothing in the editor no session shows one. A card's switch asks the
-    // host for nothing a pick in the dropdown does not, since the selection
-    // comes from the view's own copy.
+    // to that session alone, and natively a pick in the Session history
+    // dropdown shows the session's last one, which the always-on
+    // selectionFollows point changes, see selection-follows.mjs). A
+    // selection dismissed in a session stays dismissed there, a caret shows
+    // its file by name, and with nothing in the editor no session shows one.
+    // A card's switch asks the host for nothing a pick in the dropdown does
+    // not, since the selection comes from the view's own copy.
     const CHIP = '[title^="Showing Claude your current file selection"]';
     const chip = () =>
       ctx.evaluate(

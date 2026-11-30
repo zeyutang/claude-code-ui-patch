@@ -3807,6 +3807,178 @@ export function untitledStaysWebview(web: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Selection follows a switch (always on): the session a chat view switches to
+// shows the editor's selection as it stands. Claude Code hands each change of
+// the selection to the session on screen alone, and the current one over
+// again only as the view comes back into sight, as a new session starts, and
+// once as the view's first session comes on screen. A session that comes on
+// screen any other way (a pick in the Session history list, one the host
+// opens in the view, the URL's session a list read restores, the session a
+// teleport given up goes back to) shows the selection it last had, or none,
+// until the selection next changes, and its next message takes that old
+// selection along while the editor shows another.
+//
+// The once is an effect of the session manager's constructor,
+// `<effect>(()=>{let <d>=this.activeSession.value;if(!<d>||<once>)return;
+// <once>=!0,<untracked>(()=>{if(this.comms.connection.value?.isVisible.value
+// !==!1)<d>.applySelectionUpdate(this.context.currentSelection.value)})})`,
+// with `let <once>=!1` in the constructor. One fragment,
+// /*ccup:selectionFollows*/&&!1/*ccup:selectionFollowsEnd*/, after <once> in
+// that test, lets the effect run for every session that comes on screen, so
+// the switch goes through Claude Code's own update: a selection dismissed in
+// that session stays dismissed, and nothing moves while the view is out of
+// sight, its return into sight handing the selection over then. It all stays
+// in the webview: neither the host nor the editor, nor any other extension,
+// sees anything of it. Found by structure: the one call in the constructor's
+// own code handing a bare arrow whose first statement reads
+// this.activeSession.value into a local, whose second returns on
+// `!<local>||<once>` with <once> the constructor's own binding, and which
+// sets <once> and calls `<local>.applySelectionUpdate(...)` on
+// `this.context.currentSelection.value`. The same from 2.1.250 through
+// 2.1.332. The session cards hand the selection over themselves too, so a
+// card's switch keeps it where this point does not land.
+// ---------------------------------------------------------------------------
+const SFOLLOW_MARKER = "/*ccup:selectionFollows*/";
+const SFOLLOW_END = "/*ccup:selectionFollowsEnd*/";
+const SFOLLOW_FRAG_RE =
+  /\/\*ccup:selectionFollows\*\/[\s\S]*?\/\*ccup:selectionFollowsEnd\*\//g;
+const SFOLLOW_FILE = "webview/index.js";
+
+// `!0` or `true`, and `!1` or `false`, as a minifier writes them.
+const sfollowBool = (n: N | null | undefined, v: boolean): boolean =>
+  !!n &&
+  ((n.type === "Literal" && n.value === v) ||
+    (n.type === "UnaryExpression" &&
+      n.operator === "!" &&
+      n.argument.type === "Literal" &&
+      n.argument.value === (v ? 0 : 1)));
+
+// The session manager and the insertion that lifts the once, or null.
+function selectionFollowsFind(c: string): { unit: N; edit: Edit } | null {
+  const mgrs = unitsWith(
+    c,
+    "doListSessions(",
+    "class ",
+    isClass,
+    STAY_CLASS_REACH,
+  ).filter(
+    (k) => sdelMethod(k, "doListSessions") && sdelField(k, "activeSession"),
+  );
+  if (mgrs.length !== 1) return null;
+  const mgr = mgrs[0];
+  const ctor = (mgr.body.body as N[]).find(
+    (m) => m.type === "MethodDefinition" && m.kind === "constructor",
+  );
+  if (!ctor || ctor.value.body.type !== "BlockStatement") return null;
+  const fn: N = ctor.value;
+  // Parent links all the way down, for the binding checks below.
+  walk(fn, () => {});
+
+  const hits: { once: N; name: string }[] = [];
+  walkOwn(fn, (n) => {
+    if (n.type !== "CallExpression" || n.arguments.length !== 1) return;
+    const arrow = n.arguments[0];
+    if (
+      arrow.type !== "ArrowFunctionExpression" ||
+      arrow.params.length !== 0 ||
+      arrow.body.type !== "BlockStatement"
+    )
+      return;
+    const [read, gate] = arrow.body.body as N[];
+    // let <d>=this.activeSession.value
+    const decl =
+      read?.type === "VariableDeclaration" && read.declarations.length === 1
+        ? read.declarations[0]
+        : null;
+    const d = idName(decl?.id);
+    if (
+      !d ||
+      memberProp(decl.init) !== "value" ||
+      !sdelIsThisMember(decl.init.object, "activeSession")
+    )
+      return;
+    // if(!<d>||<once>)return
+    const t = gate?.type === "IfStatement" ? gate.test : null;
+    if (
+      !t ||
+      gate.alternate ||
+      gate.consequent.type !== "ReturnStatement" ||
+      gate.consequent.argument ||
+      t.type !== "LogicalExpression" ||
+      t.operator !== "||" ||
+      t.left.type !== "UnaryExpression" ||
+      t.left.operator !== "!" ||
+      idName(t.left.argument) !== d
+    )
+      return;
+    const name = idName(t.right);
+    if (!name || name === d) return;
+    // <once>=!0 and <d>.applySelectionUpdate(this.context.currentSelection.value)
+    let sets = false;
+    let applies = false;
+    walk(arrow, (x) => {
+      if (
+        x.type === "AssignmentExpression" &&
+        x.operator === "=" &&
+        idName(x.left) === name &&
+        sfollowBool(x.right, true)
+      )
+        sets = true;
+      if (
+        x.type === "CallExpression" &&
+        x.arguments.length === 1 &&
+        isMember(x.callee, d, "applySelectionUpdate") &&
+        memberProp(x.arguments[0]) === "value" &&
+        memberProp(x.arguments[0].object) === "currentSelection" &&
+        sdelIsThisMember(x.arguments[0].object.object, "context")
+      )
+        applies = true;
+    });
+    if (sets && applies) hits.push({ once: t.right, name });
+  });
+  if (hits.length !== 1) return null;
+  const { once, name } = hits[0];
+
+  // <once> is the constructor's own `let <once>=!1`.
+  const site = bindingSite(once, name, fn);
+  if (site !== fn.body) return null;
+  const starts = (fn.body.body as N[]).some(
+    (st) =>
+      st.type === "VariableDeclaration" &&
+      st.kind === "let" &&
+      st.declarations.some(
+        (x: N) => idName(x.id) === name && sfollowBool(x.init, false),
+      ),
+  );
+  if (!starts) return null;
+
+  return {
+    unit: mgr,
+    edit: { pos: once.end, text: `${SFOLLOW_MARKER}&&!1${SFOLLOW_END}` },
+  };
+}
+
+// The native webview bundle with the fragment in, or null when a site is
+// missing or the edit would not parse.
+const selectionFollowsBuild = sdelMemo((native) => {
+  const site = selectionFollowsFind(native);
+  if (!site) return null;
+  const out = applyEdits(native, [site.edit]);
+  return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
+});
+function selectionFollowsPatch(native: string): string | null {
+  return selectionFollowsBuild(native);
+}
+
+// The webview bundle, patched or not, as an apply writes this point into it,
+// or null when its sites are gone. scripts/repro's selection-follows.mjs
+// serves this, so it runs exactly what the patcher writes and doubles as the
+// drift canary.
+export function selectionFollowsWebview(web: string): string | null {
+  return selectionFollowsBuild(web.replace(SFOLLOW_FRAG_RE, ""));
+}
+
+// ---------------------------------------------------------------------------
 // Reload during a turn (always on): a view that reloads while its session is
 // working, or whose extension host restarts then, comes back on that session,
 // where Claude Code's own resume can pick up the step the reload cut off.
@@ -13354,13 +13526,15 @@ function ccupSessionCardsWeb(
   // takes it, as the session on screen does. Claude Code hands each change
   // of the selection to the session on screen alone, and the current one
   // over again as the view comes back into sight or a new session starts,
-  // but not on a pick in the Session history dropdown, whose session shows
-  // the selection it last had, or none, until the selection next changes.
-  // A card hands it over as the view coming into sight does: by the
-  // session's own update, under which a selection dismissed there stays
-  // dismissed, and not while the view is out of sight. It stays in the
-  // webview, so neither the host nor the editor, nor any other extension,
-  // sees anything of it.
+  // but not to a session it switches to otherwise, which shows the
+  // selection it last had, or none, until the selection next changes. The
+  // always-on selectionFollows point hands it over on every switch, and a
+  // card does so itself as well, so that a card's switch keeps the
+  // selection on a build where that point does not land. A card hands it
+  // over as the view coming into sight does: by the session's own update,
+  // under which a selection dismissed there stays dismissed, and not while
+  // the view is out of sight. It stays in the webview, so neither the host
+  // nor the editor, nor any other extension, sees anything of it.
   const carry = (s: any): void => {
     try {
       if (mgr.comms?.connection?.value?.isVisible?.value === false) return;
@@ -18371,6 +18545,14 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: VKEEP_FILE,
     frags: VKEEP_FRAG_RE,
     patch: viewKeepPatch,
+  },
+  {
+    kind: "inline",
+    id: "selectionFollows",
+    label: "selection on a session switch",
+    file: SFOLLOW_FILE,
+    frags: SFOLLOW_FRAG_RE,
+    patch: selectionFollowsPatch,
   },
   {
     kind: "inline",

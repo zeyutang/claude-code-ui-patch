@@ -56,6 +56,10 @@ const STOCK_VERSION_KEY = "claudeCodeUiPatch.stockVersion";
 const STOCK_VALUES_KEY = "claudeCodeUiPatch.stockValues";
 export type StockCapture = Record<string, string>;
 
+// The analysis an activation would otherwise redo, kept in globalState under
+// a fingerprint of its inputs (see ActivationSnapshot).
+const ACTIVATION_SNAPSHOT_KEY = "claudeCodeUiPatch.activationSnapshot";
+
 export const MIN_PX = 6;
 export const MAX_PX = 48;
 export const STEP = 0.25;
@@ -9629,19 +9633,27 @@ function mathFontsOwed(dir: string, css: string | undefined): string[] {
 // missing, since 1.6.0 removed them on 2.1.301 with the toggle off. A build
 // whose stylesheet carries KaTeX owns the whole folder, even when none of its
 // sources reads as one of these fonts: every pass removed all 20 on 2.1.314
-// while the pattern above missed its ./fonts/ form.
-function syncMathFonts(ext: ClaudeExt, on: boolean, changed: string[]): void {
+// while the pattern above missed its ./fonts/ form. `wrote` collects the
+// stamp of each font this leaves behind (see ReadCache.wrote).
+function syncMathFonts(
+  ext: ClaudeExt,
+  on: boolean,
+  changed: string[],
+  wrote?: Map<string, string>,
+): void {
   const dir = path.join(ext.dir, "webview", "fonts");
+  const rel = (name: string) => `webview/fonts/${name}`;
   const css = readFileSafe(ext, "webview/index.css");
   if (css !== undefined && nativeMathCss(css)) {
     const owed = mathFontsOwed(ext.dir, css);
     if (!owed.length) return;
     fs.mkdirSync(dir, { recursive: true });
     for (const name of owed) {
-      copyFileAtomic(
+      const stamp = copyFileAtomic(
         path.join(mathAssets!.fontsDir, name),
         path.join(dir, name),
       );
+      wrote?.set(rel(name), stamp);
     }
     changed.push(`math fonts restored x${owed.length}`);
     return;
@@ -9657,7 +9669,8 @@ function syncMathFonts(ext: ClaudeExt, on: boolean, changed: string[]): void {
       } catch {
         // missing: copy below
       }
-      copyFileAtomic(src, dst);
+      const stamp = copyFileAtomic(src, dst);
+      wrote?.set(rel(name), stamp);
       copied++;
     }
     if (copied) changed.push(`math fonts x${copied}`);
@@ -9669,6 +9682,7 @@ function syncMathFonts(ext: ClaudeExt, on: boolean, changed: string[]): void {
       if (!/^KaTeX_[\w-]+\.woff2$/.test(f)) continue; // never touch other files
       try {
         fs.unlinkSync(path.join(dir, f));
+        wrote?.set(rel(f), NO_FILE);
         removed++;
       } catch {
         // best effort: a locked file just lingers
@@ -20092,30 +20106,40 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+// The newest Claude Code install in one extensions root, leaving out the
+// folders its .obsolete file lists.
+function latestIn(base: string): ClaudeExt | undefined {
+  const verRe = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(base);
+  } catch {
+    return undefined;
+  }
+  const obsolete = readObsolete(base);
+  let best: ClaudeExt | undefined;
+  for (const name of entries) {
+    if (!name.startsWith(EXT_PREFIX)) continue;
+    if (obsolete.has(name)) continue;
+    const m = name.match(verRe);
+    if (!m) continue;
+    const dir = path.join(base, name);
+    if (!fs.existsSync(path.join(dir, MARKER_FILE))) continue;
+    if (!best || compareVersions(m[1], best.version) > 0) {
+      best = { dir, version: m[1] };
+    }
+  }
+  return best;
+}
+
 export function findLatestClaudeExt(
   context: vscode.ExtensionContext,
 ): ClaudeExt | undefined {
-  const verRe = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
   let best: ClaudeExt | undefined;
   for (const base of extensionsDirs(context)) {
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(base);
-    } catch {
-      continue;
-    }
-    const obsolete = readObsolete(base);
-    for (const name of entries) {
-      if (!name.startsWith(EXT_PREFIX)) continue;
-      if (obsolete.has(name)) continue;
-      const m = name.match(verRe);
-      if (!m) continue;
-      const dir = path.join(base, name);
-      if (!fs.existsSync(path.join(dir, MARKER_FILE))) continue;
-      if (!best || compareVersions(m[1], best.version) > 0) {
-        best = { dir, version: m[1] };
-      }
-    }
+    const found = latestIn(base);
+    if (found && (!best || compareVersions(found.version, best.version) > 0))
+      best = found;
   }
   return best;
 }
@@ -20163,6 +20187,11 @@ function readFileSafe(ext: ClaudeExt, rel: string): string | undefined {
 export interface ReadCache {
   dir: string;
   map: Map<string, string | undefined>;
+  // Set on a pass whose analysis may become the activation snapshot (see
+  // passCache): the install's stamps before the pass read anything, and the
+  // stamps of the files it wrote itself, by install-relative path.
+  before?: Map<string, string>;
+  wrote?: Map<string, string>;
 }
 
 function cacheReader(
@@ -20177,6 +20206,132 @@ function cacheReader(
     if (!map.has(rel)) map.set(rel, readFileSafe(ext, rel));
     return map.get(rel);
   };
+}
+
+// --- activation snapshot ---------------------------------------------------
+//
+// Analyzing the install costs about a second of the extension host's thread
+// (acorn parses for the always-on points, regex scans of multi-MB files),
+// and before this every activation paid it, even with the bundle already
+// patched and nothing changed since the last window. So each pass that
+// analyzes the install keeps its results under a fingerprint of everything
+// they depend on, and an activation whose fingerprint matches takes them as
+// they stand. The fingerprint has two parts. The key covers the install's
+// folder and version, this extension's build, every setting a patch reads,
+// the find bar's chords from keybindings.json, the stored stock capture, and
+// the platform. The stamps cover the install's own files: extension.js and
+// everything under webview/, which holds every file a point writes or reads
+// (the bundle, Monaco's chunk, the codicon font the find bar's glyphs come
+// from, and the KaTeX fonts the math point checks for).
+
+// A stamp for a file that does not exist.
+const NO_FILE = "-";
+
+// A file's identity on disk: its size, modification time and inode. Every
+// write to an install file (this extension's, another window's, an update's)
+// renames a fresh file over the old one, so a rewrite changes the inode even
+// where the size and time come out the same.
+function statStamp(st: fs.Stats): string {
+  return `${st.size}:${st.mtimeMs}:${st.ino}`;
+}
+function stampOf(abs: string): string {
+  try {
+    return statStamp(fs.statSync(abs));
+  } catch {
+    return NO_FILE;
+  }
+}
+
+// The stamps of the install's files the analysis can read (see above), by
+// install-relative path, with a patched file that is absent as NO_FILE.
+function installStamps(dir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (rel: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(r);
+      else out.set(r, stampOf(path.join(dir, r)));
+    }
+  };
+  walk("webview");
+  for (const rel of [MARKER_FILE, ...allPatchedFiles()]) {
+    if (!out.has(rel)) out.set(rel, stampOf(path.join(dir, rel)));
+  }
+  return out;
+}
+
+// Whether two sets of stamps name the same files, a missing entry reading as
+// NO_FILE.
+function sameStamps(a: Map<string, string>, b: Map<string, string>): boolean {
+  for (const [rel, st] of a) if ((b.get(rel) ?? NO_FILE) !== st) return false;
+  for (const [rel, st] of b) if ((a.get(rel) ?? NO_FILE) !== st) return false;
+  return true;
+}
+
+// A cache for a pass that may save the activation snapshot: the install's
+// stamps are taken before anything is read, so the save can tell whether
+// another writer (a second window's pass) touched the files meanwhile.
+function passCache(ext: ClaudeExt): ReadCache {
+  return {
+    dir: ext.dir,
+    map: new Map(),
+    before: installStamps(ext.dir),
+    wrote: new Map(),
+  };
+}
+
+// This extension's own files the analysis runs on: its code, the parser the
+// structural locators load (loadAcorn), and the KaTeX payloads the math point
+// embeds (initMathAssets). Together with the version they tell a rebuild
+// installed under the same version from the build that saved a snapshot.
+function ownBuildStamps(): string[] {
+  const root = path.join(__dirname, "..");
+  return [
+    __filename,
+    path.join(__dirname, "derive.js"),
+    path.join(root, "assets", "acorn", "acorn.js"),
+    path.join(root, "assets", "katex", "katex.min.js"),
+    path.join(root, "assets", "katex", "katex.min.css"),
+  ].map(stampOf);
+}
+
+// Each point's state on disk, for the reload cue (see Patcher.activationPx):
+// a size point's px, a toggle's or injection's state string, and for an
+// always-on fix a digest of its form, which can run to tens of KB of injected
+// code and is only ever compared. undefined where the anchor is absent.
+type DiskStates = Map<string, string | undefined>;
+
+// Loaded on first use, which an activation that takes the snapshot never
+// reaches (Node's crypto costs about 2 ms to load cold).
+let cryptoApi: typeof import("crypto") | undefined;
+function digestOf(s: string | undefined): string | undefined {
+  if (s === undefined) return undefined;
+  cryptoApi ??= require("crypto") as typeof import("crypto");
+  return cryptoApi.createHash("sha1").update(s).digest("base64");
+}
+
+function diskStates(ext: ClaudeExt, read: BundleReader): DiskStates {
+  const m: DiskStates = new Map();
+  for (const p of PATCH_POINTS) {
+    const content = read(p.file);
+    m.set(p.id, content ? pointCurrentPx(content, p) : undefined);
+  }
+  for (const t of TOGGLE_POINTS) {
+    m.set(t.id, toggleStateStr(read, t, ext.dir));
+  }
+  for (const ip of INJECT_POINTS) {
+    m.set(ip.id, injectStateStr(read(ip.file), ip));
+  }
+  for (const a of ALWAYS_POINTS) {
+    m.set(a.id, digestOf(alwaysStateStr(read(a.file), a)));
+  }
+  return m;
 }
 
 export function analyze(
@@ -20373,12 +20528,17 @@ function byFile(): Map<string, PatchPoint[]> {
 // maps it to MoveFileEx with replace, so a concurrent reader (another window's
 // apply, or Claude Code loading the bundle) never observes a half-written file.
 // The temp name is per-process + counter so parallel writers never collide.
+// Each returns the stamp of the file it put in place, read off the temp file
+// before the rename, which keeps its inode, size and time: a stamp read after
+// the rename could already be another writer's.
 let atomicWriteCounter = 0;
-function copyFileAtomic(src: string, dst: string): void {
+function copyFileAtomic(src: string, dst: string): string {
   const tmp = `${dst}.${process.pid}.${atomicWriteCounter++}.tmp`;
   try {
     fs.copyFileSync(src, tmp);
+    const stamp = statStamp(fs.statSync(tmp));
     fs.renameSync(tmp, dst);
+    return stamp;
   } catch (err) {
     try {
       fs.unlinkSync(tmp);
@@ -20388,11 +20548,13 @@ function copyFileAtomic(src: string, dst: string): void {
     throw err;
   }
 }
-function writeFileAtomic(abs: string, data: string): void {
+function writeFileAtomic(abs: string, data: string): string {
   const tmp = `${abs}.${process.pid}.${atomicWriteCounter++}.tmp`;
   try {
     fs.writeFileSync(tmp, data, "utf8");
+    const stamp = statStamp(fs.statSync(tmp));
     fs.renameSync(tmp, abs);
+    return stamp;
   } catch (err) {
     try {
       fs.unlinkSync(tmp);
@@ -20422,11 +20584,13 @@ export function applyPatch(
   const files = allPatchedFiles();
   // Each file's post-write content lands in the map, for the downstream
   // readers of the same cache and for the always-on points of the files after
-  // it; a file not reached yet is read as it stands.
+  // it; a file not reached yet is read as it stands. The stamp of each write
+  // goes with it, for a pass that keeps its analysis (see passCache).
   const map =
     cache && cache.dir === ext.dir
       ? cache.map
       : new Map<string, string | undefined>();
+  const wrote = cache && cache.dir === ext.dir ? cache.wrote : undefined;
   const seed = (rel: string, c: string | undefined) => void map.set(rel, c);
   const read: BundleReader = (rel) => {
     if (!map.has(rel)) map.set(rel, readFileSafe(ext, rel));
@@ -20522,7 +20686,10 @@ export function applyPatch(
       out = next.out;
       changed.push(`${a.label} ${next.on ? "applied" : "native"}`);
     }
-    if (out !== content) writeFileAtomic(abs, out);
+    if (out !== content) {
+      const stamp = writeFileAtomic(abs, out);
+      wrote?.set(file, stamp);
+    }
     seed(file, out);
   }
   // Math rendering ships webfont FILES alongside the bundle edits: keep them in
@@ -20533,6 +20700,7 @@ export function applyPatch(
     ext,
     toggles["chatMath"] === true && !toggleNative(read, math),
     changed,
+    wrote,
   );
   return { version: ext.version, changed };
 }
@@ -20705,10 +20873,40 @@ const WINDOW_APPLY: ApplyAction = {
 // window started, the running description still points at the previous version
 // directory, which VS Code deletes once it is obsolete, so a host restart would
 // relaunch Claude Code from a path that is gone. Only a window reload re-scans.
-function registryMatchesDisk(ext: ClaudeExt): boolean {
+//
+// The extensions API sees only the calling host's extensions, so where
+// extensions.experimental.affinity gives Claude Code a host of its own it
+// names no running copy. `loaded` stands in for it there: the install found
+// at activation, the copy this window loaded. It still matches when it is the
+// patch target and, read again now, the newest install in its extensions root,
+// which also means its .obsolete file does not list it (an update or an
+// uninstall lists the folder it replaces).
+function registryMatchesDisk(ext: ClaudeExt, loaded?: string): boolean {
   const running = vscode.extensions?.getExtension("anthropic.claude-code")
     ?.extensionUri?.fsPath;
-  return !!running && path.resolve(running) === path.resolve(ext.dir);
+  if (running) return path.resolve(running) === path.resolve(ext.dir);
+  if (!loaded || path.resolve(loaded) !== path.resolve(ext.dir)) return false;
+  const latest = latestIn(path.dirname(loaded));
+  return !!latest && path.resolve(latest.dir) === path.resolve(loaded);
+}
+
+// The install found at activation, taken as the copy this window loaded
+// unless it was laid down after this extension host started: the window
+// resolves its extensions as its hosts start, so an update that finished
+// extracting later (its package.json written later) is not the copy it
+// runs. undefined when unknown, so a pending extension.js point asks for a
+// window reload. After a host restart without a window reload, the window
+// still runs the copy it resolved at load, and an install laid down between
+// the two passes this check: there only the API's record tells them apart.
+function loadedInstall(ext: ClaudeExt | undefined): string | undefined {
+  if (!ext) return undefined;
+  const hostStart = Date.now() - process.uptime() * 1000;
+  try {
+    const laid = fs.statSync(path.join(ext.dir, "package.json")).mtimeMs;
+    return laid < hostStart ? ext.dir : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // A Claude Code chat opened as an editor tab does not survive a host restart:
@@ -20738,15 +20936,17 @@ function claudeEditorTabOpen(): boolean {
 // host process, which is only safe when the registry still matches disk and no
 // Claude Code editor tab would be orphaned. With nothing pending this stays the
 // plain window reload, so the status-bar link keeps working as a general escape
-// hatch.
+// hatch. `loaded` is the install found at activation (see registryMatchesDisk).
 export function resolveApplyAction(
   ext: ClaudeExt | undefined,
   pending: Iterable<string>,
+  loaded?: string,
 ): ApplyAction {
   const ids = [...pending];
   if (!ext || ids.length === 0) return WINDOW_APPLY;
   if (ids.every(isWebviewPoint)) return WEBVIEW_APPLY;
-  if (registryMatchesDisk(ext) && !claudeEditorTabOpen()) return HOST_APPLY;
+  if (registryMatchesDisk(ext, loaded) && !claudeEditorTabOpen())
+    return HOST_APPLY;
   return WINDOW_APPLY;
 }
 
@@ -20782,6 +20982,58 @@ export interface Snapshot {
   preview: PreviewModel; // effective font / size / spacing values for the live preview
 }
 
+// VS Code settings outside this extension's own that a patch bakes a value
+// from, read at patch time and never written. The plan comment box takes
+// claudeCode.useCtrlEnterToSend through the commentCtrlEnter fold
+// (readToggles). The session cards bake how the card on screen stands out
+// from VS Code's own layout density (see ScardLook), and which way the hide
+// button's arrow points from the side bar's location. The editor scrollbar
+// fix bakes VS Code's own scrollbar visibility.
+const FOREIGN_PATCH_KEYS: string[] = [
+  "claudeCode.useCtrlEnterToSend",
+  ...SCARD_LOOK_KEYS,
+  ...EDITOR_BARS_KEYS,
+];
+
+// The settings whose change re-runs the apply pass: this extension's patch
+// settings and the foreign ones above.
+function patchSettingKeys(): string[] {
+  return [
+    ...[
+      ...PATCH_POINTS.map((p) => p.key),
+      ...TOGGLE_POINTS.map((t) => t.key),
+      ...INJECT_POINTS.map((ip) => ip.key),
+      ...EXTRA_PATCH_KEYS.map(([k]) => k),
+    ].map((k) => `${CONFIG_NS}.${k}`),
+    ...FOREIGN_PATCH_KEYS,
+  ];
+}
+
+// The settings an activation snapshot is keyed on: those above, and every
+// setting this extension contributes, so one that a patch reads without being
+// listed above still cannot leave a stale snapshot behind.
+function snapshotSettingKeys(context: vscode.ExtensionContext): string[] {
+  const keys = new Set(patchSettingKeys());
+  const conf = context.extension?.packageJSON?.contributes?.configuration;
+  for (const block of Array.isArray(conf) ? conf : conf ? [conf] : []) {
+    for (const k of Object.keys(block?.properties ?? {})) keys.add(k);
+  }
+  return [...keys].sort();
+}
+
+// What an activation would otherwise compute, as the last pass that analyzed
+// the install left it (see the activation snapshot section above).
+interface ActivationSnapshot {
+  key: string; // the fingerprint's key part (Patcher.activationSnapshotKey)
+  files: [string, string][]; // the install's stamps (installStamps)
+  stockCapture: StockCapture;
+  states: PointState[];
+  toggleStates: ToggleState[];
+  injectStates: InjectState[];
+  alwaysStates: AlwaysState[];
+  disk: [string, string | null][]; // DiskStates, with null for undefined
+}
+
 export class Patcher {
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.emitter.event;
@@ -20793,7 +21045,11 @@ export class Patcher {
   private alwaysStates: AlwaysState[] = [];
   private stockCapture: StockCapture = {};
   private pendingReload = new Set<string>(); // point IDs written but not reloaded
-  private activationPx = new Map<string, string | undefined>(); // on-disk px at activation
+  private activationPx: DiskStates = new Map(); // on-disk states at activation
+  // The install found at activation: the copy this window loaded, for the
+  // restart choice when Claude Code runs in another extension host (see
+  // registryMatchesDisk).
+  private readonly loadedDir: string | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     // Read the last-seen Claude Code version before refresh() overwrites it, so
@@ -20801,7 +21057,12 @@ export class Patcher {
     // first-time apply of saved settings.
     const priorVersion =
       this.context.globalState.get<string>(STOCK_VERSION_KEY);
-    this.refresh();
+    const ext = findLatestClaudeExt(this.context);
+    this.loadedDir = loadedInstall(ext);
+    // Take the analysis the last pass kept when nothing it depends on has
+    // changed since, else analyze the install now.
+    if (!ext || !this.loadActivationSnapshot(ext))
+      this.refresh(ext ? passCache(ext) : undefined);
     // Re-apply the saved sizes when the on-disk bundle has drifted from the
     // settings (e.g. a Claude Code update reverted the patch). This is a no-op
     // on a fresh install: every setting defaults to Claude Code's native value,
@@ -20826,23 +21087,9 @@ export class Patcher {
   }
 
   register(): vscode.Disposable[] {
-    const patchKeys = [
-      ...PATCH_POINTS.map((p) => p.key),
-      ...TOGGLE_POINTS.map((t) => t.key),
-      ...INJECT_POINTS.map((ip) => ip.key),
-      ...EXTRA_PATCH_KEYS.map(([k]) => k),
-    ].map((k) => `${CONFIG_NS}.${k}`);
-    // Foreign settings a patch bakes a value from: the plan comment box takes
-    // claudeCode.useCtrlEnterToSend through the commentCtrlEnter fold, so a
-    // change there must re-run the apply pass too.
-    patchKeys.push("claudeCode.useCtrlEnterToSend");
-    // The session cards bake how the card on screen stands out from VS Code's
-    // own layout density (see ScardLook), and which way the hide button's
-    // arrow points from the side bar's location, so a change to any of those
-    // re-applies too.
-    patchKeys.push(...SCARD_LOOK_KEYS);
-    // The editor scrollbar fix bakes VS Code's own scrollbar visibility.
-    patchKeys.push(...EDITOR_BARS_KEYS);
+    // A change to any of these re-runs the pass, the foreign settings a patch
+    // bakes a value from included (see FOREIGN_PATCH_KEYS).
+    const patchKeys = patchSettingKeys();
     // chat.fontSize is no longer a knob, but the chatHistoryFontSize knob shows it
     // while inheriting, so a native change should refresh (not re-patch) the view.
     // The editor sizes feed what the patch knobs show at 0 (see NativeEnv).
@@ -21105,20 +21352,37 @@ export class Patcher {
       actionable: !allCurrent,
       needsReload: this.pendingReload.size > 0,
       partialLoss,
-      apply: resolveApplyAction(this.ext, this.pendingReload),
+      apply: resolveApplyAction(this.ext, this.pendingReload, this.loadedDir),
       preview: previewModel(effSizes),
     };
   }
 
-  private refresh(cache?: ReadCache): void {
+  // Analyze the install. A pass hands in its cache and the states it read off
+  // the files as it left them (see reconcilePendingReload), and the first
+  // refresh reads those states itself for the activation floor. With a pass's
+  // cache (see passCache) and the states known, the results are kept as the
+  // activation snapshot.
+  private refresh(cache?: ReadCache, disk?: DiskStates): void {
     this.ext = findLatestClaudeExt(this.context);
     if (this.ext) {
-      this.refreshStockCapture(this.ext, cache);
-      this.states = analyze(this.ext, readSizes(), this.stockCapture, cache);
-      this.toggleStates = analyzeToggles(this.ext, readToggles(), cache);
-      this.injectStates = analyzeInjects(this.ext, cache);
-      this.alwaysStates = analyzeAlways(this.ext, cache);
-      if (this.activationPx.size === 0) this.captureActivationPx();
+      // One read of each file serves every analyzer. A cache filled from
+      // another install (an update landed mid-pass) serves none, nor do the
+      // states read through it.
+      let pass = cache;
+      if (pass?.dir !== this.ext.dir) {
+        pass = { dir: this.ext.dir, map: new Map() };
+        disk = undefined;
+      }
+      this.refreshStockCapture(this.ext, pass);
+      this.states = analyze(this.ext, readSizes(), this.stockCapture, pass);
+      this.toggleStates = analyzeToggles(this.ext, readToggles(), pass);
+      this.injectStates = analyzeInjects(this.ext, pass);
+      this.alwaysStates = analyzeAlways(this.ext, pass);
+      if (this.activationPx.size === 0) {
+        disk ??= diskStates(this.ext, cacheReader(this.ext, pass));
+        this.activationPx = new Map(disk);
+      }
+      if (disk) this.saveActivationSnapshot(this.ext, pass, disk);
     } else {
       this.states = [];
       this.toggleStates = [];
@@ -21128,28 +21392,91 @@ export class Patcher {
     this.emitter.fire();
   }
 
-  private captureActivationPx(): void {
-    if (!this.ext) return;
-    const cache = new Map<string, string | undefined>();
-    const read = (rel: string) => {
-      if (!cache.has(rel)) cache.set(rel, readFileSafe(this.ext!, rel));
-      return cache.get(rel);
+  // The fingerprint's key part, as JSON: everything the analysis depends on
+  // other than the install's own files (see the activation snapshot section).
+  private activationSnapshotKey(ext: ClaudeExt): string {
+    const c = vscode.workspace.getConfiguration();
+    const inputs = {
+      install: [ext.dir, ext.version],
+      build: [
+        this.context.extension?.packageJSON?.version ?? null,
+        ...ownBuildStamps(),
+        mathAssets?.fontNames ?? null,
+      ],
+      settings: snapshotSettingKeys(this.context).map((k) => [
+        k,
+        c.get(k) ?? null,
+      ]),
+      chords: readFindKeys(),
+      stock: [
+        this.context.globalState.get(STOCK_VERSION_KEY) ?? null,
+        this.context.globalState.get(STOCK_VALUES_KEY) ?? null,
+      ],
+      platform: process.platform,
     };
-    for (const p of PATCH_POINTS) {
-      const content = read(p.file);
-      this.activationPx.set(
-        p.id,
-        content ? pointCurrentPx(content, p) : undefined,
+    return JSON.stringify(inputs);
+  }
+
+  // Take the analysis the last pass kept, when its fingerprint still holds:
+  // the same key, and the install's files as that pass left them. Anything
+  // unreadable in it just means analyzing afresh.
+  private loadActivationSnapshot(ext: ClaudeExt): boolean {
+    try {
+      const snap = this.context.globalState.get<ActivationSnapshot>(
+        ACTIVATION_SNAPSHOT_KEY,
       );
+      if (!snap || snap.key !== this.activationSnapshotKey(ext)) return false;
+      if (!sameStamps(new Map(snap.files), installStamps(ext.dir)))
+        return false;
+      const floor: DiskStates = new Map(
+        snap.disk.map(([id, v]) => [id, v ?? undefined]),
+      );
+      this.ext = ext;
+      this.stockCapture = snap.stockCapture;
+      this.states = snap.states;
+      this.toggleStates = snap.toggleStates;
+      this.injectStates = snap.injectStates;
+      this.alwaysStates = snap.alwaysStates;
+      this.activationPx = floor;
+    } catch {
+      return false;
     }
-    for (const t of TOGGLE_POINTS) {
-      this.activationPx.set(t.id, toggleStateStr(read, t, this.ext.dir));
-    }
-    for (const ip of INJECT_POINTS) {
-      this.activationPx.set(ip.id, injectStateStr(read(ip.file), ip));
-    }
-    for (const a of ALWAYS_POINTS) {
-      this.activationPx.set(a.id, alwaysStateStr(read(a.file), a));
+    this.emitter.fire();
+    return true;
+  }
+
+  // Keep this pass's analysis for the next activation, provided the install's
+  // files are as the pass left them: as they stood when it began, but for its
+  // own writes. Another writer meanwhile (a second window's pass) may have put
+  // there what the analysis never read, so then the pass keeps nothing and
+  // the next activation analyzes afresh.
+  private saveActivationSnapshot(
+    ext: ClaudeExt,
+    pass: ReadCache,
+    disk: DiskStates,
+  ): void {
+    if (!pass.before) return;
+    const now = installStamps(ext.dir);
+    const left = new Map(pass.before);
+    for (const [rel, stamp] of pass.wrote ?? []) left.set(rel, stamp);
+    if (!sameStamps(left, now)) return;
+    const snap: ActivationSnapshot = {
+      key: this.activationSnapshotKey(ext),
+      files: [...now].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      stockCapture: this.stockCapture,
+      states: this.states,
+      toggleStates: this.toggleStates,
+      injectStates: this.injectStates,
+      alwaysStates: this.alwaysStates,
+      disk: [...disk].map(([id, v]) => [id, v ?? null]),
+    };
+    // globalState writes hit the extension-host storage DB, and a pass that
+    // changed nothing leaves the snapshot as it was.
+    const stored = JSON.stringify(
+      this.context.globalState.get(ACTIVATION_SNAPSHOT_KEY),
+    );
+    if (stored !== JSON.stringify(snap)) {
+      void this.context.globalState.update(ACTIVATION_SNAPSHOT_KEY, snap);
     }
   }
 
@@ -21169,7 +21496,8 @@ export class Patcher {
       this.refresh();
       return;
     }
-    const cache: ReadCache = { dir: this.ext.dir, map: new Map() };
+    const cache = passCache(this.ext);
+    let disk: DiskStates | undefined;
     try {
       applyPatch(
         this.ext,
@@ -21178,7 +21506,7 @@ export class Patcher {
         this.stockCapture,
         cache,
       );
-      this.reconcilePendingReload(cache);
+      disk = this.reconcilePendingReload(cache);
       // A drifted bundle at activation means Claude Code reverted the patch
       // (typically an update). We just re-applied it to disk, but the running
       // window still shows the reverted UI, so prompt a reload. Only notify when
@@ -21191,7 +21519,8 @@ export class Patcher {
         `Claude Code UI Patch: failed to patch Claude Code: ${(err as Error).message}`,
       );
     }
-    this.refresh(cache);
+    // A pass cut short keeps no snapshot (no disk states).
+    this.refresh(cache, disk);
   }
 
   // Config changes arrive one event per written key, and rapid panel clicks
@@ -21242,7 +21571,7 @@ export class Patcher {
 
   // The cheapest restart for what is pending right now (see resolveApplyAction).
   applyAction(): ApplyAction {
-    return resolveApplyAction(this.ext, this.pendingReload);
+    return resolveApplyAction(this.ext, this.pendingReload, this.loadedDir);
   }
 
   // Run it, then re-baseline whatever it actually reloaded. A host restart or a
@@ -21257,37 +21586,17 @@ export class Patcher {
   }
 
   // Re-read the webview-side points and treat what is on disk as what the UI is
-  // now showing. reconcilePendingReload then clears exactly those ids, leaving
-  // any extension.js point pending.
+  // now showing. reconcile then clears exactly those ids, leaving any
+  // extension.js point pending.
   private rebaselineWebviewPoints(): void {
     if (!this.ext) return;
-    const cache = new Map<string, string | undefined>();
-    const read = (rel: string) => {
-      if (!cache.has(rel)) cache.set(rel, readFileSafe(this.ext!, rel));
-      return cache.get(rel);
-    };
-    for (const p of PATCH_POINTS) {
-      if (!isWebviewPoint(p.id)) continue;
-      const content = read(p.file);
-      this.activationPx.set(
-        p.id,
-        content ? pointCurrentPx(content, p) : undefined,
-      );
+    const pass = passCache(this.ext);
+    const disk = diskStates(this.ext, cacheReader(this.ext, pass));
+    for (const [id, now] of disk) {
+      if (isWebviewPoint(id)) this.activationPx.set(id, now);
     }
-    for (const t of TOGGLE_POINTS) {
-      if (isWebviewPoint(t.id))
-        this.activationPx.set(t.id, toggleStateStr(read, t, this.ext.dir));
-    }
-    for (const ip of INJECT_POINTS) {
-      if (isWebviewPoint(ip.id))
-        this.activationPx.set(ip.id, injectStateStr(read(ip.file), ip));
-    }
-    for (const a of ALWAYS_POINTS) {
-      if (isWebviewPoint(a.id))
-        this.activationPx.set(a.id, alwaysStateStr(read(a.file), a));
-    }
-    this.reconcilePendingReload();
-    this.refresh();
+    this.reconcile(disk);
+    this.refresh(pass, disk);
   }
 
   // Toast shown after the activation-time re-apply, prompting the restart the
@@ -21310,25 +21619,20 @@ export class Patcher {
     });
   }
 
-  private reconcilePendingReload(cache?: ReadCache): void {
-    if (!this.ext) return;
-    const read = cacheReader(this.ext, cache);
-    const reconcile = (id: string, now: string | undefined) => {
+  // Mark pending each point whose state on disk now differs from the
+  // activation floor. Returns the states it read, those of the files as the
+  // pass left them.
+  private reconcilePendingReload(cache?: ReadCache): DiskStates | undefined {
+    if (!this.ext) return undefined;
+    const disk = diskStates(this.ext, cacheReader(this.ext, cache));
+    this.reconcile(disk);
+    return disk;
+  }
+
+  private reconcile(disk: DiskStates): void {
+    for (const [id, now] of disk) {
       if (now === this.activationPx.get(id)) this.pendingReload.delete(id);
       else this.pendingReload.add(id);
-    };
-    for (const p of PATCH_POINTS) {
-      const content = read(p.file);
-      reconcile(p.id, content ? pointCurrentPx(content, p) : undefined);
-    }
-    for (const t of TOGGLE_POINTS) {
-      reconcile(t.id, toggleStateStr(read, t, this.ext.dir));
-    }
-    for (const ip of INJECT_POINTS) {
-      reconcile(ip.id, injectStateStr(read(ip.file), ip));
-    }
-    for (const a of ALWAYS_POINTS) {
-      reconcile(a.id, alwaysStateStr(read(a.file), a));
     }
   }
 

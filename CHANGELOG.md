@@ -4,6 +4,8 @@
 
 - The session you switch to in a chat view, such as one picked from the Session history list, now shows your current editor selection in its input box, rather than the one it had when you left it, or none.
   Always applied, no setting.
+- Opening or reloading a window no longer spends about a second checking Claude Code's files when nothing has changed since the last window.
+- With Claude Code in an extension host of its own (`extensions.experimental.affinity`), the apply button now offers **Restart Extensions** where a fresh extension host is enough, rather than always **Reload Window**.
 
 ## 1.7.6
 

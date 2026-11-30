@@ -2,121 +2,89 @@
 
 ## Unreleased
 
-- The session you switch to in a chat view, such as one picked from the Session history list, now shows your current editor selection in its input box, rather than the one it had when you left it, or none.
-  Always applied, no setting.
-- Opening or reloading a window no longer spends about a second checking Claude Code's files when nothing has changed since the last window.
-- With Claude Code in an extension host of its own (`extensions.experimental.affinity`), the apply button now offers **Restart Extensions** where a fresh extension host is enough, rather than always **Reload Window**.
+- A session you switch to now shows your current editor selection in its input box (always applied).
+- Opening or reloading a window no longer spends about a second re-checking Claude Code's files when nothing changed.
+- With Claude Code in an extension host of its own (`extensions.experimental.affinity`), the apply button offers Restart Extensions where that is enough, rather than always Reload Window.
 
 ## 1.7.6
 
-- `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.332 and later, where plain `Up`/`Down` had gone back to recalling sent messages.
-  On the getting-started screen Claude Code shows new users, moving up from the empty input box to its choices takes the same `Cmd`/`Ctrl`+`Up`.
-- On Claude Code 2.1.332 and later, with `chatPromptHistoryButton` on, prompt history entries have their delete button again, which had gone missing.
-- With `chatSessionCards` on, the hide button at the end of the strip hides the secondary side bar again on Claude Code 2.1.332 and later, rather than asking you to reload the window.
-- With `chatSessionCards` on, the session a card opens now shows your current editor selection in its input box, rather than the one it had when you left it, or none.
-- On Claude Code 2.1.332 and later, a banner you dismiss above the input box again stays away in the window's other Claude Code views and after a view reloads, not only in the view where you dismissed it.
-- With `useCtrlEnterToSendEverywhere` on, `Cmd`/`Ctrl`+`Enter` in the AskUserQuestion `Other` box sends your answers again on Claude Code 2.1.331 and later, where it had stopped doing anything.
-  It now also sends them from anywhere else in a question card, such as a picked option or the Submit answers button, as `1` does, once every question has an answer.
-- With `chatFindBar` on, the find bar no longer matches the chat's own labels, such as `Thinking`, a tool's name, `IN` and `OUT`, summaries like `2 lines of output`, Focus view's fold rows, dividers, timestamps, and diff card line numbers.
-  What you and Claude wrote, thinking once opened, and the tools' inputs and outputs are still found.
+- Working again on Claude Code 2.1.332 and later:
+  - `chatInputCtrlUpDownToHistory`, where `Cmd`/`Ctrl`+`Up` also reaches the getting-started screen's choices
+  - the prompt history's delete buttons (`chatPromptHistoryButton`)
+  - the session cards' hide button (`chatSessionCards`)
+  - a dismissed banner staying away in the window's other Claude Code views and after a view reload
+- With `useCtrlEnterToSendEverywhere` on, `Cmd`/`Ctrl`+`Enter` sends AskUserQuestion answers again on Claude Code 2.1.331 and later, from the `Other` box or anywhere else in the card, once every question has an answer.
+- With `chatSessionCards` on, the session a card opens shows your current editor selection in its input box.
+- `chatFindBar` no longer matches the chat's own labels, such as `Thinking`, tool names, `IN` and `OUT`, and timestamps.
 
 ## 1.7.5
 
-- On Claude Code 2.1.331 and later, a conversation reopened after a compaction shows its turns from before each compaction again, rather than starting at the last compaction's summary.
-- On Claude Code 2.1.331 and later, with `chatDiffCardLineNumbers` on, diff cards number their lines from the file again, instead of from 1.
-- `chatInputCtrlUpDownToHistory` applies again on Claude Code 2.1.331 and later, where plain `Up`/`Down` had gone back to recalling sent messages.
-  There the recall takes its modifier alone, so adding `Shift` still selects to the start or end of the message you are typing.
-- With `chatScrollToBottomDot` on, a permission or question prompt that arrives while you are reading further up the chat leaves you there again on Claude Code 2.1.331 and later, instead of scrolling you down to it.
-- On Claude Code 2.1.331 and later, going back to a session you had scrolled up in shows what you were reading again, rather than its last lines.
-- On Claude Code 2.1.331 and later, when the window reloads or the extensions restart while Claude is working, the chat comes back on that session again.
-- On Claude Code 2.1.331 and later, a plain turn of the mouse wheel over the attachment chips scrolls them sideways again.
-- On Claude Code 2.1.331 and later, clicking a file reference goes to the tab where that file is already open again, including a reference with no line number, which Claude Code now opens in the file's default editor.
-- On Claude Code 2.1.331 and later, a here-document in a shell code block is colored as a string again.
-- On Claude Code 2.1.331 and later, switching sessions again lets go of the previous session's diff cards, which had kept their editors in memory.
-- On macOS and Claude Code 2.1.331 and later, the pointer that hides while you type again lights up nothing in a diff card until you move it.
-- With `chatFindBar` on, the Match Case, Match Whole Word, and Use Regular Expression toggles show the editor's icons again on Claude Code 2.1.331 and later, rather than `Aa`, `ab`, and `.*` in text.
+- Working again on Claude Code 2.1.331 and later:
+  - a reopened conversation's turns from before each compaction
+  - `chatDiffCardLineNumbers`
+  - `chatInputCtrlUpDownToHistory`, where adding `Shift` still selects to the start or end of the message
+  - `chatScrollToBottomDot` leaving you where you were reading when a prompt arrives
+  - a session you go back to showing what you were reading
+  - a reload or extension restart during a turn reopening that session
+  - the mouse wheel scrolling the attachment chips sideways
+  - a file reference going to the file's open tab, with or without a line number
+  - here-documents in shell code blocks colored as strings
+  - a session switch freeing the previous session's diff cards
+  - on macOS, the pointer hidden by typing lighting up nothing in a diff card
+  - the find bar's option toggles showing the editor's icons (`chatFindBar`)
 
 ## 1.7.4
 
-- The notepad button on each Bookmarks pane row is now a little larger, the size of the pane's own bookmark button.
-- Dismissing a banner above the input box now keeps it away in every session of the window until the window reloads or the extensions restart, for (1) the usage-limit warning, (2) the warning that a settings file failed to parse, (3) the warning that Claude Code has two credentials, and (4) the notice some accounts get as Claude wraps up at a usage limit.
-  Each had come back in every other session, and the usage warning also in the same one whenever another limit was reported, such as the 5-hour limit after a weekly one.
-  A banner saying you have hit a usage limit still shows once, and a settings error or credential warning about something new still shows.
-  Always applied, no setting.
-- In the Agent map, an agent resumed with another message now shows the time of its current run, rather than the time since it first started, which could read as hundreds of minutes.
-  A resumed run that fails or is stopped keeps its own time too, also in a reopened session.
-  Always applied, no setting.
-- On Claude Code 2.1.329 and later, a conversation reopened after a compaction shows its turns from before each compaction again, rather than starting at the last compaction's summary.
-- `useCtrlEnterToSendEverywhere` applies again on Claude Code 2.1.329 and later, where the AskUserQuestion `Other` box and the permission feedback box had gone back to submitting on a plain `Enter`.
-- On Claude Code 2.1.330 and later, typing a long answer in the AskUserQuestion `Other` box keeps the box's edges visible around the caret again.
+- A dismissed banner above the input box now stays away in every session of the window until it reloads or the extensions restart, for the usage-limit warning, the settings-file parse warning, the two-credentials warning, and the wrap-up notice at a usage limit (always applied).
+  A usage limit you have hit, or a new settings error or credential warning, still shows.
+- In the Agent map, a resumed agent now shows the time of its current run rather than the time since it first started (always applied).
+- The Bookmarks pane's notepad button is now the size of the pane's own bookmark button.
+- Working again on Claude Code 2.1.329 and later:
+  - a reopened conversation's turns from before each compaction
+  - `useCtrlEnterToSendEverywhere` in the AskUserQuestion `Other` box and the permission feedback box
+- On Claude Code 2.1.330 and later, the AskUserQuestion `Other` box again keeps its edges in view as you type a long answer.
 
 ## 1.7.3
 
-- A plain turn of the mouse wheel over the attachment chips above the input box now scrolls them sideways, with no need to hold Shift.
-  Always applied, no setting.
-- Going back to a session you had scrolled up in now shows what you were reading when you left it, rather than its last lines.
-  Focus view folds you had opened in a session are still open when you go back to it.
-  This holds however you switch, such as with a session card or from the Session history list.
-  A session you left at its last lines still opens there, with whatever arrived since.
-  Always applied, no setting.
-- A code block's copy button now stays in view as you scroll through a long block, just under the message pinned at the top of the chat, rather than scrolling away with the block's first lines.
-  Always applied, no setting.
-- The panel's rows now alternate in a slight shade, so a row is easier to follow from its label across to its control.
-  The shade is `tree.tableOddRowsBackground`, the one VS Code's own tables use, which a theme or `workbench.colorCustomizations` can change.
-- With `chatFindBar` on, matches now count from the latest message, so `1 of n` is the match nearest the end of the conversation.
-  `Enter` now steps back toward the start of the conversation and `Shift`+`Enter` forward, as the up and down arrow buttons do, and `Cmd`/`Ctrl`+`Enter` and `Cmd`/`Ctrl`+`Shift`+`Enter` skip blocks in the same directions, landing on a block's lowest match.
-  A query lands on the first match back from where you were reading, the lowest one in view when there is one, rather than the highest.
-- On Claude Code 2.1.325 and later, with `chatPromptHistoryButton` on, prompt history entries have their delete button again, which had gone missing.
+- A plain mouse wheel over the attachment chips now scrolls them sideways (always applied).
+- Going back to a session you had scrolled up in now shows what you were reading, with the Focus view folds you opened still open (always applied).
+- A code block's copy button now stays in view while you scroll through a long block (always applied).
+- The panel's rows now alternate in VS Code's `tree.tableOddRowsBackground` shade.
+- `chatFindBar` now counts matches from the latest message, so `Enter` and `Cmd`/`Ctrl`+`Enter` step back toward the start of the conversation, and their `Shift` forms forward.
+  A query lands on the first match back from where you were reading.
+- On Claude Code 2.1.325 and later, the prompt history's delete buttons are back (`chatPromptHistoryButton`).
 
 ## 1.7.2
 
-- When the window reloads or the extensions restart while Claude is working, the chat now comes back on that session, and Claude Code picks up the interrupted step where it can.
-  A turn running for more than 10 minutes had come back as a new session instead, with the interrupted one left in the session history.
-  Always applied, no setting.
-- With `chatSessionCards` on and more than one window open, a session's card now keeps its place after a window reload.
-  The card of the session you last sent a message to could come back in the middle of the strip, moving first only once you opened that session.
-- With `chatSessionCards` on, sessions you leave with an unsent message in the input box come first, in the order you left them, their circle a still dot, until you send that message or leave its box empty.
-  Answering a permission or question prompt now moves a session's card forward as sending a message does, behind those sessions.
-- With `chatSessionCards` on, a working session's circle now breathes in the orange of the context usage indicator rather than grey, and a session waiting on a permission or question prompt shows an amber circle with its title breathing.
-  A session whose turn ended while a background task such as a shell command is still running keeps breathing until that task finishes, rather than turning green as if done.
-- With `chatFindBar` on, a query now lands on the first match from where you were reading when you began typing it, so a word typed letter by letter lands where the same word pasted whole does.
-  Each letter had searched on from wherever the letter before it landed, which could leave the chat far from where you started, and at the top of a long conversation after a first letter as common as `e` or `t`.
-  A match already in view no longer scrolls the chat, and the message pinned at the top no longer comes ahead of the matches under it.
-  Stepping to a match, or scrolling or clicking in the chat yourself, moves the place the next query searches from.
-- With `chatFindBar` on, switching sessions with the find bar open now searches the session you switched to.
-  The block ruler and the match count had stayed on screen from the previous session, over a new session with nothing in it too.
-  The count reads `? of n` there until you step to a match or change the query.
-- With `chatFindBar` on, the match count is exact up to 200000 matches, where it read `20000+`.
-- With `chatFindBar` on, text that only screen readers get, such as the hidden copy the chat keeps of each of your messages, no longer counts as a match.
-  A message's text had matched twice, and the first of the two matches highlighted nothing.
+- A reload or extension restart while Claude is working now reopens that session, also in a turn running over 10 minutes, and Claude Code picks up the interrupted step where it can (always applied).
+- With `chatSessionCards` on:
+  - a card keeps its place after a window reload when several windows are open
+  - sessions you leave with an unsent message come first, with a still dot
+  - answering a permission or question prompt moves a session forward as sending a message does
+  - a working session's circle breathes orange, one waiting on a prompt shows amber with its title breathing, and one whose background task still runs keeps breathing until it ends
+- With `chatFindBar` on:
+  - a query lands on the first match from where you were reading when you began typing, and a match already in view no longer scrolls the chat
+  - switching sessions searches the new session, whose count reads `? of n` until you step to a match or change the query
+  - the match count is exact up to 200000 (was `20000+`)
+  - text only screen readers get, such as a hidden copy of each of your messages, no longer matches
 
 ## 1.7.1
 
-- With `chatSessionCards` on, clicking a card while you are working outside the chat, such as in an editor or the terminal, now puts the cursor in that session's input box, as a click from within the chat already did.
-  The strip's New session button does the same for the new session, and a card for a session open in an editor tab still brings up that tab.
-- The panel's Behavior rows now say what each toggle adds or changes, such as "A button above the input box that scrolls the chat down to the latest message" in place of "Chat panel or tab: add scroll-to-bottom button".
+- With `chatSessionCards` on, a card or the New session button clicked from outside the chat, such as from an editor or the terminal, now puts the cursor in that session's input box.
+- The panel's Behavior rows now say what each toggle adds or changes.
 
 ## 1.7.0
 
-- On Claude Code 2.1.319 and later, with `chatDiffCardLineNumbers` on, diff cards number their lines from the file again, as they did through 2.1.318, instead of from 1.
-- With `editor.scrollbar.vertical` or `editor.scrollbar.horizontal` set to `hidden`, the chat and the rest of the Claude Code view hide their scrollbars on that axis too, as VS Code's editors do, and the wheel still scrolls.
-  It follows those two settings, with no setting of its own.
-- Turning the mouse wheel back at the end of the chat now scrolls at once.
-  The same holds in other scrolling areas, such as the input box, the permission and question boxes, menus, dialogs, session lists, side panels, and so on.
-  When the wheel first went past the end, such as down with the chat already at the bottom, it had been ignored until it paused for half a second or the pointer moved.
-  Always applied, no setting.
-- A conversation reopened after a compaction shows its turns from before each compaction again, with a "Compacted chat" row where each one happened, as the chat showed them before the reopen.
-  It had started at the last compaction's summary.
-  Always applied, no setting.
-- With `chatPromptHistoryButton` on, each compaction is an entry holding its summary, folded at first like `/compact`, `/model` and `/effort`, and a click on it goes to that compaction's row.
-- With `chatPromptHistoryButton` on, `/compact`, `/model` and `/effort` echoes and messages with no text, such as an attachment sent alone, start folded, and opening their fold keeps them in view for that conversation.
-- With `chatSessionCards` on, a new session gets its card once you send it a message or Claude starts working in it, so a window that opens on a new session no longer shows an "Untitled" card for it.
-  Leaving a new session with an unsent message in its input box gives it an "Untitled" card that takes you back to that message.
-- With `chatSessionCards` on, the cards are as tall as the attachment chips in the input box, following `chat.fontSize` rather than the editor tab height.
-  The New session and hide buttons at the strip's ends take the jump buttons' size and rounded corners.
-- Text in a permission or question box, such as a question, an option, or the URL a permission asks to fetch, can now be selected and copied.
-  Dragging across an option's text selects it without choosing the option, and a click still chooses it.
-  Always applied, no setting.
+- On Claude Code 2.1.319 and later, `chatDiffCardLineNumbers` numbers lines from the file again.
+- With `editor.scrollbar.vertical` or `editor.scrollbar.horizontal` set to `hidden`, the Claude Code view hides that scrollbar too, as editors do.
+- Turning the mouse wheel back at the end of the chat, or of another scrolling area such as the input box or a menu, now scrolls at once instead of waiting for a pause (always applied).
+- A conversation reopened after a compaction now shows its turns from before each compaction, with a "Compacted chat" row at each, rather than starting at the last summary (always applied).
+- With `chatPromptHistoryButton` on, each compaction is an entry holding its summary.
+  These entries start folded, as do messages with no text and the echoes of `/compact`, `/model`, and `/effort`.
+- With `chatSessionCards` on:
+  - a new session gets its card once you send it a message, Claude starts working in it, or you leave it with an unsent message
+  - cards are as tall as the input box's attachment chips, and the buttons at the strip's ends match the jump buttons
+- Text in a permission or question box can now be selected and copied, and dragging across an option selects its text without choosing it (always applied).
 
 ## 1.6.5
 

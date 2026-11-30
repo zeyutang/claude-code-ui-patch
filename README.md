@@ -156,42 +156,15 @@ This extension works with that setup and can itself stay in the default host.
 
 ## Caveats
 
-- **The patch reverts when Claude Code updates.**
-  The next window reload re-applies it and prompts for one more restart, which right after an update is always **Reload Window**.
-- **`chatDiffCardLineNumbers` shows true file positions for live-session edits only.**
-  Cards replayed from history (reload, resume), failed edits, and `replace_all` edits number from 1 (Claude Code re-emits conversation history without the absolute line numbers).
-- **`chatHistoryBoldWeight` applies to bold runs, not headings.**
-  Headings keep their own size-based hierarchy.
-  A font with no cut at the weight you pick falls back to its nearest one, so which step changes anything depends on the family: Charter, for instance, goes from 700 straight to its 900 Black.
-- **`chatHistoryFontSize` / `chatHistoryFontFamily` restyle the agent transcript only** (by design).
-  The input box, interface, and other chat extensions follow the native `chat.fontSize` / `chat.fontFamily`.
-  Your own sent messages are styled by `chatInputHistoryFontSize` / `chatInputHistoryFontFamily`.
-- **`chatMathRendering` bundles KaTeX into the chat webview** (MIT code, SIL OFL 1.1 fonts; licenses ship in `assets/katex/`) and removes it fully when the toggle turns off.
-  Rendering covers the chat only, not the Plan Mode preview.
-  Claude Code 2.1.301 and later render math themselves, and there it bundles nothing while `chatMathFontSizeEm` still sizes their math.
-- **`chatRawMarkdownButton` reveals the source of agent responses only.**
-  Thinking blocks, tool output, compact summaries, and slash-command results get no button.
-  The button sits in the left gutter and shows while the pointer is anywhere at the response's height, staying within reach down a long response.
-  Each response switches on its own, and all of them are back to rendered after a webview reload.
-- **`chatFindBar` replaces native `Cmd`/`Ctrl`+`F` widget inside the chat webview** (tab and sidebar alike).
-  It searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, such as `Thinking`, a tool's name, `IN` and `OUT`, or a timestamp.
-  The Match Case, Match Whole Word, and Use Regular Expression toggles in its input work as in the editor's find widget, with JavaScript regular expression syntax.
-  Math in agent responses matches by its TeX source, as its raw markdown reads, so `\frac{a}{b}` finds that fraction while the symbols it renders do not match.
-  Matches count from the latest message, so `1 of n` is the one nearest the end of the conversation, and `Enter` or the up arrow steps back toward its start, while `Shift`+`Enter` or the down arrow steps forward again.
-  The block buttons skip in the same directions, each landing on a block's lowest match.
-  A query lands on the first match back from where you were reading when you began typing it, the lowest one in view when there is one, then wraps to the latest in the conversation.
-  Stepping to a match, or scrolling or clicking in the chat, moves that starting place.
-  After a session switch the count reads `? of n` until you step to a match or change the query.
-- **`chatSessionCards` shows local sessions in the sidebar chat only.**
-  Sessions you left with an unsent message in the sidebar's input box come first, in the order you left them, then the rest from the session where you last sent a message or answered a permission or question prompt, not counting a model or effort change or a slash command.
-  A new session gets its card once you send it a message or Claude starts working in it, or once you leave it with an unsent message in its input box.
-- **A reopened conversation shows its turns from before each compaction.**
-  Claude Code reopens a compacted conversation from its last summary, and this patch puts the earlier turns back, with a "Compacted chat" row at each compaction, as the chat showed them before the reload.
-  The chat keeps its own limit of about 600 rows, so a very long conversation still drops its oldest tool calls first, and the longest drop their oldest turns.
-  With `chatPromptHistoryButton` on, each compaction is an entry holding its summary, and these entries, `/compact`, `/model` and `/effort` echoes, and messages with no text, such as an attachment sent alone, start folded, while opening their fold keeps them in view for that conversation.
-- **Last turn delete reaches the last turn only, within its first 30 seconds.**
-  With `chatPromptHistoryButton` on, only the last prompt history entry's delete button works, and only until Claude uses a tool that can leave changes behind, such as editing a file, running a command, or starting a subagent.
-  A first click turns it into "sure?", and a second stops the turn and removes it, its reply, and what it left in the conversation's transcript, as if the prompt had never been sent.
-- **Bookmark notes are kept with Claude Code's own bookmarks.**
-  A notepad button on each Bookmarks pane row adds a note of your own, which the row shows in place of the response's opening line.
-  Without this patch Claude Code ignores the notes, and the next bookmark change in that conversation discards them.
+- Claude Code updates arrive unpatched: the patch is applied to the new version again and takes effect after the restart the banner offers.
+- `chatDiffCardLineNumbers` numbers lines from the file only for edits made in the live session: cards replayed from history, failed edits, and `replace_all` edits count from 1.
+- `chatHistoryBoldWeight` restyles bold text, not headings, and a font without a cut at the chosen weight falls back to its nearest one.
+- `chatMathRendering` bundles KaTeX (MIT code, fonts under SIL OFL 1.1, licenses in `assets/katex/`) for the chat only, not the Plan Mode preview.
+- `chatRawMarkdownButton` shows the source of agent responses only, not of thinking, tool output, compact summaries, or command results.
+  A webview reload shows every response rendered again.
+- `chatFindBar` searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, and finds math by its TeX source.
+  Matches count from the latest message, so `Enter` steps back toward the start of the conversation and `Shift`+`Enter` forward.
+- `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
+- A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
+- Last turn delete in the prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
+- Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.

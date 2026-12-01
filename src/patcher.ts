@@ -1858,10 +1858,27 @@ function permNoWrapSet(c: string, on: boolean): string {
 // editable again: its own colors would otherwise beat the foreground it
 // inherits. The mark goes on the selection's subtree rather than on <html>, so
 // a focus change re-resolves that subtree's highlights alone.
+// The new look (see NEW_LOOK_CSS) colors selections itself: its accent behind
+// an ink of its own on <body>, a lighter accent over images, and in the
+// composer's editable a mix of its own under an ink picked for that mix (white
+// over a dark accent in light themes). A rule on an element beats what the
+// element inherits, so in a sheet carrying those rules the line overrides each
+// one on the element it names, with !important, since the look's selectors
+// run as specific as (0,3,2): <body>'s background in every theme (the look's
+// high-contrast rule gives the active color alone) and, outside high
+// contrast, <body>'s color, set to currentcolor so each run keeps its own
+// (measured on Chromium 150: currentcolor, revert, unset and inherit all keep
+// it, initial paints black), images at half strength, and for the composer's
+// editable, under every class the look's rule or the mirror pair gives it,
+// the background and, outside high contrast, the ink the look gives the
+// mirror (left to the look's rule, the light themes' white read faint on the
+// editor's light color). Without the mirror pair the composer keeps the
+// look's own two colors, which go together. The look's blank selection in
+// disabled and read-only form fields stays, as a choice about those fields
+// rather than a color. A sheet without the look's rules (index.css) takes none
+// of this, so its line keeps its bytes.
 // An always-on fix rather than a knob: the native highlight is the browser's,
 // tied to no theme, so there is no native behavior worth keeping as an option.
-// The new look (see NEW_LOOK_CSS) is the exception: it colors selections
-// itself, so the line stays out of that look's sheet.
 // No anchor: both halves read only what VS Code provides, so every build takes
 // them, each as one marked line (see ALWAYS_POINTS).
 const SELECTION_MARKER = "/*ccup:selectionColors*/";
@@ -1877,13 +1894,22 @@ const SELECTION_MIRROR_RE =
   /\.mentionMirror_([-\w]+)\{(?:[^}]*;)?color:([^;}]+)/;
 const selectionEditableRe = (hash: string): RegExp =>
   new RegExp(`\\.messageInput_${hash}\\{(?:[^}]*;)?color:#0000[;}]`);
+// The new look's own selection rules, the composer editables they name, and
+// the text color that look gives the mirror.
+const SELECTION_LOOK_RE = /\[data-look=new\][^{}]*::selection/;
+const SELECTION_LOOK_EDITABLE_RE =
+  /\[data-look=new\][^{},]*\.messageInput_([-\w]+)::selection/g;
+const SELECTION_LOOK_MIRROR_RE =
+  /\[data-look=new\][^{},]*\.mentionMirror_[-\w]+\{(?:[^}]*;)?color:([^;}]+)/;
 
 function selectionCssBuild(css: string): string {
   const v = "--ccup-selection";
   const hc = "var(--vscode-editor-selectionForeground,currentcolor)";
-  const mirror = css.match(SELECTION_MIRROR_RE);
+  // The sheet as the bundle ships it, so the line never reads its own rules.
+  const sheet = cssRemoveLine(css, SELECTION_CSS_MARKER);
+  const mirror = sheet.match(SELECTION_MIRROR_RE);
   const editable =
-    mirror && selectionEditableRe(mirror[1]).test(css)
+    mirror && selectionEditableRe(mirror[1]).test(sheet)
       ? `.messageInput_${mirror[1]}`
       : "";
   const composer = editable
@@ -1896,7 +1922,47 @@ function selectionCssBuild(css: string): string {
     `:root::selection,[${SELECTION_INACTIVE_ATTR}]::selection{background-color:var(${v})}` +
     `img::selection{background-color:color-mix(in srgb,var(${v}) 50%,transparent)}` +
     composer +
+    selectionLookBuild(sheet, v, editable && mirror![2], editable) +
     `.vscode-high-contrast::selection${editable ? `,.vscode-high-contrast ${editable}::selection` : ""}{color:${hc};-webkit-text-fill-color:${hc}}`
+  );
+}
+
+// The overrides of the new look's selection colors, for a sheet carrying them
+// (see the comment above SELECTION_MARKER). The composer's editable is
+// overridden only where the mirror pair is found, its ink the look's own
+// mirror color, else the pair's.
+function selectionLookBuild(
+  sheet: string,
+  v: string,
+  ink: string,
+  editable: string,
+): string {
+  const rules = cssRulesNaming(sheet, "::selection");
+  if (!SELECTION_LOOK_RE.test(rules)) return "";
+  const look = `[data-look=${NEW_LOOK_ATTR}]`;
+  const page =
+    `${look}::selection{background-color:var(${v})!important}` +
+    `${look}:not(.vscode-high-contrast)::selection{color:currentcolor!important}` +
+    `${look} img::selection{background-color:color-mix(in srgb,var(${v}) 50%,transparent)!important}`;
+  if (!editable) return page;
+  const lookInk =
+    cssRulesNaming(sheet, ".mentionMirror_").match(
+      SELECTION_LOOK_MIRROR_RE,
+    )?.[1] ?? ink;
+  const editables = [
+    ...new Set([
+      editable,
+      ...[...rules.matchAll(SELECTION_LOOK_EDITABLE_RE)].map(
+        (m) => `.messageInput_${m[1]}`,
+      ),
+    ]),
+  ];
+  const own = (scope: string): string =>
+    editables.map((e) => `${scope} ${e}::selection`).join(",");
+  return (
+    page +
+    `${own(look)}{background-color:var(${v})!important}` +
+    `${own(`${look}:not(.vscode-high-contrast)`)}{color:${lookInk}!important;-webkit-text-fill-color:${lookInk}!important}`
   );
 }
 
@@ -19347,9 +19413,6 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: "webview/index.css",
     marker: SELECTION_CSS_MARKER,
     build: selectionCssBuild,
-    // The new look colors selections itself (its accent behind a contrasting
-    // ink, the composer's and images' included), so its sheet keeps them.
-    notInNewLook: true,
   },
   {
     kind: "line",
@@ -19720,6 +19783,25 @@ function cssApplyLine(css: string, marker: string, line: string): string {
   if (cssMarkedLine(css, marker) === line) return css;
   const stripped = cssRemoveLine(css, marker);
   return `${stripped}\n${line}`;
+}
+// The rules whose selectors name a token, in sheet order and joined as the
+// sheet writes them, for patterns that would otherwise be tried all through a
+// large sheet: the new look's 1.2 MB holds 7,108 [data-look=new], and the
+// selection line's three patterns anchored there took about 3 ms over the
+// whole sheet, against about 1 ms for this scan and the patterns together.
+function cssRulesNaming(css: string, token: string): string {
+  let out = "";
+  let taken = -1;
+  for (let i = css.indexOf(token); i >= 0; i = css.indexOf(token, i + 1)) {
+    const open = css.indexOf("{", i);
+    const close = css.indexOf("}", i);
+    // In a declaration block, or in the rule just taken.
+    if (open < 0 || close < open || i < taken) continue;
+    const from = Math.max(css.lastIndexOf("}", i), css.lastIndexOf("{", i));
+    out += css.slice(from + 1, close + 1);
+    taken = close;
+  }
+  return out;
 }
 function cssRemoveLine(css: string, marker: string): string {
   const i = css.indexOf(marker);

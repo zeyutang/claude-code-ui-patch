@@ -21,7 +21,13 @@
 //             the translucent highlight let the mirror show through)
 //   contrast  under the high-contrast body class the selected text takes the
 //             theme's selection foreground
+//   light     under a light theme a selection paints the editor's color,
+//             runs keep their colors, and the composer's selected text stays
+//             legible
 //   native    the unpatched bundle installs nothing and paints its own color
+//   look      where the install ships the new look's stylesheet (Claude Code
+//             2.1.333 on), every check above runs again in that look, whose
+//             own rules natively paint its accent instead
 //
 //   node scripts/cdp-driver.mjs scripts/repro/selection-colors.mjs 460 640
 //
@@ -74,6 +80,19 @@ const GAP = "\u00a0".repeat(10);
 // it as a thumbnail, the one <img> a transcript selection crosses (the
 // markdown layer drops data: images from agent text).
 const IMG_COLOR = "#ff8800";
+// Hex colors as channels, a match within a rounding step, and one color
+// painted at half alpha over another.
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const near = (a, b) => rgb(a).every((v, i) => Math.abs(v - rgb(b)[i]) <= 2);
+const halfOver = (top, under) =>
+  "#" +
+  rgb(top)
+    .map((v, i) =>
+      Math.round((v + rgb(under)[i]) / 2)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
 const CRC = new Int32Array(256).map((_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -120,9 +139,18 @@ const REPLY = [
     ":end.",
 ].join("\n\n");
 
-// The editor colors a theme hands the webview: Dark Modern's, and a
-// high-contrast set with the selection foreground HC themes define.
+// The editor colors a theme hands the webview: Dark Modern's, Light Modern's,
+// and a high-contrast set with the selection foreground HC themes define.
 const THEMES = {
+  light: {
+    cls: "vscode-light",
+    vars:
+      "--vscode-editor-selectionBackground:#add6ff;--vscode-editor-inactiveSelectionBackground:#e5ebf1;" +
+      "--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;" +
+      "--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-foreground:#3b3b3b;" +
+      "color-scheme:light",
+    sel: "#add6ff",
+  },
   dark: {
     cls: "vscode-dark",
     vars:
@@ -146,6 +174,7 @@ const THEMES = {
 const frame = (
   mode,
   theme,
+  look,
   w,
   frameH,
   h,
@@ -153,16 +182,21 @@ const frame = (
 body{margin:0;background:#000}
 #f{position:absolute;left:0;top:0;width:${w}px;height:${frameH}px;border:0}
 #pi{position:absolute;left:10px;top:${h - 45}px;width:120px}
-</style></head><body><iframe id="f" src="/app?mode=${mode}&theme=${theme}"></iframe><input id="pi" aria-label="page input"></body></html>`;
+</style></head><body><iframe id="f" src="/app?mode=${mode}&theme=${theme}&look=${look}"></iframe><input id="pi" aria-label="page input"></body></html>`;
 
 // The stub host: just enough of the init state for the chat to mount (see the
 // real-webview-mock notes), one session on disk and its transcript in SDK
 // message form. The root names the session, so the view opens it at boot, and
 // the host reports no plugins, without which every row stays hidden as
 // "Waiting for your plugins". Responses go out synchronously, or the first
-// render races ahead of get_claude_state.
-const app = (mode, theme) => `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/wv/index.css?mode=${mode}">
+// render races ahead of get_claude_state. The new look is the host's choice of
+// stylesheet plus the body attribute the bundle reads it by.
+const app = (
+  mode,
+  theme,
+  look,
+) => `<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="/wv/index.css?mode=${mode}&look=${look}">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -174,7 +208,7 @@ const app = (mode, theme) => `<!doctype html><html><head><meta charset="utf-8">
 --vscode-toolbar-hoverBackground:#5a5d5e50;--vscode-icon-foreground:#cccccc;color-scheme:dark;
 ${theme.vars}}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="${theme.cls}">
+</style></head><body class="${theme.cls}"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script>
@@ -283,11 +317,24 @@ export async function run(ctx) {
     readFileSync(join(dir, "index.js"), "utf8"),
     "/*ccup:selectionColors*/",
   );
-  const nativeCss = strip(
-    readFileSync(join(dir, "index.css"), "utf8"),
-    "/*ccup:selectionColorsCss*/",
-  );
-  const patched = P.selectionColorsWebview(nativeJs, nativeCss);
+  // Each look's stylesheet, native and as the patcher writes it.
+  const sheet = (file) => {
+    let css;
+    try {
+      css = readFileSync(join(dir, file), "utf8");
+    } catch {
+      return null;
+    }
+    const native = strip(css, "/*ccup:selectionColorsCss*/");
+    return {
+      native,
+      patched: P.selectionColorsWebview(nativeJs, native).css,
+    };
+  };
+  const sheets = { old: sheet("index.css") };
+  const lookSheet = sheet("newLook.css");
+  if (lookSheet) sheets.new = lookSheet;
+  const patchedJs = P.selectionColorsWebview(nativeJs, sheets.old.native).js;
   const cls = (key) =>
     nativeJs.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1];
   const SC = `.${cls("messagesContainer")}`;
@@ -303,14 +350,27 @@ export async function run(ctx) {
   };
   check(
     "the patcher writes both marked lines",
-    patched.js.includes("\n/*ccup:selectionColors*/") &&
-      patched.css.includes("\n/*ccup:selectionColorsCss*/"),
+    patchedJs.includes("\n/*ccup:selectionColors*/") &&
+      Object.values(sheets).every((s) =>
+        s.patched.includes("\n/*ccup:selectionColorsCss*/"),
+      ),
   );
-  const again = P.selectionColorsWebview(patched.js, patched.css);
   check(
     "a second apply changes nothing",
-    again.js === patched.js && again.css === patched.css,
+    Object.values(sheets).every((s) => {
+      const again = P.selectionColorsWebview(patchedJs, s.patched);
+      return again.js === patchedJs && again.css === s.patched;
+    }),
   );
+  if (sheets.new) {
+    // The overrides of the look's own rules go into its sheet alone.
+    const LOOK_RULE = "[data-look=new]::selection{";
+    check(
+      "new look: its sheet takes the overrides, index.css none",
+      sheets.new.patched.includes(LOOK_RULE) &&
+        !sheets.old.patched.includes(LOOK_RULE),
+    );
+  } else console.log("SKIP  new look: the install ships no newLook.css");
 
   const { width: W, height: H } = ctx.viewport;
   const FRAME_H = H - 60;
@@ -318,24 +378,33 @@ export async function run(ctx) {
     const u = new URL(req.url, "http://x");
     const mode = u.searchParams.get("mode") === "native" ? "native" : "patched";
     const theme = THEMES[u.searchParams.get("theme")] ?? THEMES.dark;
+    const look = u.searchParams.get("look") === "new" ? "new" : "old";
     const html = { "content-type": "text/html", "cache-control": "no-store" };
     if (u.pathname === "/") {
       res
         .writeHead(200, html)
-        .end(frame(mode, u.searchParams.get("theme") ?? "dark", W, FRAME_H, H));
+        .end(
+          frame(
+            mode,
+            u.searchParams.get("theme") ?? "dark",
+            look,
+            W,
+            FRAME_H,
+            H,
+          ),
+        );
     } else if (u.pathname === "/app") {
-      res.writeHead(200, html).end(app(mode, theme));
+      res.writeHead(200, html).end(app(mode, theme, look));
     } else if (
       u.pathname === "/wv/index.js" ||
       u.pathname === "/wv/index.css"
     ) {
       const js = u.pathname.endsWith(".js");
-      const body =
-        mode === "native"
-          ? js
-            ? nativeJs
-            : nativeCss
-          : patched[js ? "js" : "css"];
+      const body = js
+        ? mode === "native"
+          ? nativeJs
+          : patchedJs
+        : sheets[look][mode];
       res
         .writeHead(200, {
           "content-type": TYPES[js ? ".js" : ".css"],
@@ -373,7 +442,11 @@ export async function run(ctx) {
     `function mid(b){return[b.x+b.w/2,b.y+b.h/2]}` +
     `function textRects(n){var r=d.createRange();r.selectNodeContents(n);return Array.prototype.map.call(r.getClientRects(),function(b){return{x:b.x,y:b.y,w:b.width,h:b.height}})}` +
     `function hex(c){var m;if((m=c.match(/^rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/)))return"#"+[m[1],m[2],m[3]].map(function(v){return(+v).toString(16).padStart(2,"0")}).join("");` +
-    `if((m=c.match(/^color\\(srgb ([\\d.]+) ([\\d.]+) ([\\d.]+)/)))return"#"+[m[1],m[2],m[3]].map(function(v){return Math.round(+v*255).toString(16).padStart(2,"0")}).join("");return c}` +
+    `if((m=c.match(/^color\\(srgb ([\\d.]+) ([\\d.]+) ([\\d.]+)/)))return"#"+[m[1],m[2],m[3]].map(function(v){return Math.round(+v*255).toString(16).padStart(2,"0")}).join("");` +
+    // Any other space (the new look computes its inks in oklab) is painted on
+    // a canvas and read back in sRGB, the way the page paints it.
+    `var x=d.createElement("canvas").getContext("2d");x.fillStyle=c;x.fillRect(0,0,1,1);var p=x.getImageData(0,0,1,1).data;` +
+    `return"#"+[p[0],p[1],p[2]].map(function(v){return v.toString(16).padStart(2,"0")}).join("")}` +
     `function marks(){return Array.prototype.map.call(d.querySelectorAll(${JSON.stringify(MARK)}),function(e){return e===SC?"SC":e.tagName})}` +
     `function editable(){var e=d.querySelector(${JSON.stringify(INPUT)});return e&&(e.matches("[contenteditable]")?e:e.querySelector("[contenteditable]")||e.closest("[contenteditable]"))}`;
   const inner = (body) =>
@@ -388,8 +461,8 @@ export async function run(ctx) {
     }
     return null;
   };
-  const boot = async (mode, theme) => {
-    await ctx.navigate(`${base}/?mode=${mode}&theme=${theme}`);
+  const boot = async (mode, theme, look) => {
+    await ctx.navigate(`${base}/?mode=${mode}&theme=${theme}&look=${look}`);
     const up = await until(
       `(function(){var f=document.getElementById("f"),w=f&&f.contentWindow;if(!w)return false;var d=w.document;${PRELUDE}return !!SC&&gaps().length===2})()`,
     );
@@ -447,224 +520,295 @@ export async function run(ctx) {
     await inner(`w.getSelection().selectAllChildren(SC)`);
     await ctx.sleep(150);
   };
-
-  // --- patched, dark theme ---
-  const DARK = THEMES.dark;
-  await boot("patched", "dark");
-  await focusFrame();
-  await selectAll();
-  const g = await inner(
-    `var a=gaps();return{g0:mid(a[0]),g1:mid(a[1]),hasFocus:d.hasFocus(),flag:w.__ccupSelectionColors===1,marks:marks()}`,
-  );
-  check("patched: the watch is installed", g.flag && g.hasFocus);
-  const runs = await inner(
+  // The runs a selection crosses, each with its box and its own text color.
+  const RUNS =
     `var link=d.querySelector('a[href="https://example.com"]'),code=Array.prototype.find.call(d.querySelectorAll("code"),function(c){return!c.closest("pre")}),n=gapNodes()[1],img=d.querySelector('img[src^="data:"]');` +
-      `return{link:link?{box:box(link),color:hex(getComputedStyle(link).color)}:null,code:code?{box:box(code),color:hex(getComputedStyle(code).color)}:null,` +
-      `para:{rect:textRects(n)[0],color:hex(getComputedStyle(n.parentElement).color)},img:img?mid(box(img)):null}`,
-  );
-  const px = await sample({
-    g0: g.g0,
-    g1: g.g1,
+    `return{link:link?{box:box(link),color:hex(getComputedStyle(link).color)}:null,code:code?{box:box(code),color:hex(getComputedStyle(code).color)}:null,` +
+    `para:{rect:textRects(n)[0],color:hex(getComputedStyle(n.parentElement).color)},img:img?mid(box(img)):null}`;
+  const runProbes = (runs) => ({
     para: { ...runs.para.rect, want: runs.para.color },
     link: runs.link && { ...runs.link.box, want: runs.link.color },
     code: runs.code && { ...runs.code.box, want: runs.code.color },
-    img: runs.img,
   });
-  check(
-    "focused: a selection paints in the editor's selection color",
-    px.g0 === DARK.sel && px.g1 === DARK.sel && g.marks.length === 0,
-    `${px.g0} ${px.g1}`,
-  );
-  check(
-    "runs: selected plain text keeps its color",
-    px.para > 0,
-    `${px.para} px of ${runs.para.color}`,
-  );
-  check(
-    "runs: a selected link keeps its color",
-    !!runs.link && px.link > 0,
-    runs.link ? `${px.link} px of ${runs.link.color}` : "no link rendered",
-  );
-  check(
-    "runs: selected inline code keeps its color",
-    !!runs.code && px.code > 0,
-    runs.code
-      ? `${px.code} px of ${runs.code.color}`
-      : "no inline code rendered",
-  );
-  if (runs.img) {
-    // Half strength: the tile's red channel stays above half, where a plain
-    // rule's veil would pull it under a quarter (0x33 of 0xff measured).
-    check(
-      "image: a selected image takes the color at half strength",
-      px.img !== IMG_COLOR && parseInt(px.img.slice(1, 3), 16) >= 0x80,
-      px.img,
-    );
-  } else console.log("SKIP  image: the attachment rendered no thumbnail");
 
-  // Focus leaves the frame: the inactive color, the mark on the selection's
-  // common ancestor (the container itself for a select-all).
-  await blurFrame();
-  await ctx.sleep(150);
-  const b = await inner(`return{hasFocus:d.hasFocus(),marks:marks()}`);
-  const pb = await sample({ g0: g.g0, g1: g.g1 });
-  check(
-    "blur: the selection swaps to the editor's inactive color",
-    !b.hasFocus &&
-      pb.g0 === DARK.inactive &&
-      pb.g1 === DARK.inactive &&
-      b.marks.join() === "SC",
-    `${pb.g0} ${pb.g1} marks=${b.marks.join()}`,
-  );
-  // The native find moves the selection by script while the frame stays
-  // unfocused: the mark follows to the new ancestor.
-  await inner(
-    `var n=gapNodes()[1],r=d.createRange();r.selectNodeContents(n);var s=w.getSelection();s.removeAllRanges();s.addRange(r)`,
-  );
-  await ctx.sleep(150);
-  const m2 = await inner(
-    `var m=d.querySelector(${JSON.stringify(MARK)});return{count:marks().length,onPara:!!m&&m===gapNodes()[1].parentElement}`,
-  );
-  const pm = await sample({ g0: g.g0, g1: g.g1 });
-  check(
-    "blur: a selection moved while unfocused is re-marked where it lands",
-    m2.count === 1 && m2.onPara && pm.g1 === DARK.inactive,
-    `${pm.g0} ${pm.g1} count=${m2.count}`,
-  );
-  // Focus comes back the way VS Code hands it back, through window.focus().
-  // The chat then focuses its composer, which takes the document selection
-  // with it, so the active color is read off a selection made again.
-  await inner(`w.focus()`);
-  await ctx.sleep(150);
-  const f2 = await inner(
-    `var a=d.activeElement,s=w.getSelection();return{hasFocus:d.hasFocus(),marks:marks(),active:a?a.tagName+"["+(a.getAttribute("aria-label")||"")+"]":null,kept:!s.isCollapsed&&!!s.anchorNode&&SC.contains(s.anchorNode)}`,
-  );
-  await inner(
-    `var n=gapNodes()[1],r=d.createRange();r.selectNodeContents(n);var s=w.getSelection();s.removeAllRanges();s.addRange(r)`,
-  );
-  await ctx.sleep(150);
-  const pf = await sample({ g1: g.g1 });
-  check(
-    "focus back: the mark is gone and a selection paints the active color",
-    f2.hasFocus && f2.marks.length === 0 && pf.g1 === DARK.sel,
-    `${pf.g1} marks=${f2.marks.join()} focus=${f2.active} kept=${f2.kept}`,
-  );
-  // A selection inside the composer. Its editable draws its own text
-  // transparent over a mirror sibling, the construction the line's composer
-  // rule is for: the selected glyphs have to stay legible over the editor
-  // color, focused and unfocused alike, and the mark goes on the editable's
-  // parent, never into the editor's own DOM.
-  const COMPOSER_SEL =
-    `var e=editable(),t=e.firstChild,r=d.createRange();r.setStart(t,0);r.setEnd(t,15);` +
-    `var s=w.getSelection();s.removeAllRanges();s.addRange(r);var b=r.getBoundingClientRect();` +
-    `return{rect:{x:b.x,y:b.y,w:b.width,h:b.height},transparent:getComputedStyle(e).color==="rgba(0, 0, 0, 0)",` +
-    `mirror:!!d.querySelector("[class*=mentionMirror_]"),fg:hex(getComputedStyle(d.querySelector("[class*=mentionMirror_]")||e.parentElement).color)}`;
-  const ib = await inner(`var e=editable();return e?box(e):null`);
-  if (check("the composer's editable is up", !!ib)) {
-    await click(ib.x + ib.w / 2, ib.y + ib.h / 2);
-    await ctx.insertText("hello selection colors");
-    const cs = await inner(COMPOSER_SEL);
-    await ctx.sleep(150);
-    check(
-      "composer: the editable draws its text transparent over a mirror",
-      cs.transparent && cs.mirror,
-      `transparent=${cs.transparent} mirror=${cs.mirror}`,
+  // Every check, in one look: the class map and the bundle are the same, the
+  // stylesheet and the body attribute differ.
+  const pass = async (look) => {
+    const T = (name) => (look === "new" ? `new look, ${name}` : name);
+    // --- patched, dark theme ---
+    const DARK = THEMES.dark;
+    await boot("patched", "dark", look);
+    await focusFrame();
+    await selectAll();
+    const g = await inner(
+      `var a=gaps();return{g0:mid(a[0]),g1:mid(a[1]),hasFocus:d.hasFocus(),flag:w.__ccupSelectionColors===1,marks:marks()}`,
     );
-    const pc = await sample({
-      fg: { ...cs.rect, want: cs.fg },
-      bg: { ...cs.rect, want: DARK.sel },
+    check(T("patched: the watch is installed"), g.flag && g.hasFocus);
+    const runs = await inner(RUNS);
+    const px = await sample({
+      g0: g.g0,
+      g1: g.g1,
+      ...runProbes(runs),
+      img: runs.img,
     });
     check(
-      "composer: selected text stays legible over the editor color",
-      pc.fg > 0 && pc.bg > 0,
-      `${pc.fg} px of ${cs.fg}, ${pc.bg} px of ${DARK.sel}`,
+      T("focused: a selection paints in the editor's selection color"),
+      px.g0 === DARK.sel && px.g1 === DARK.sel && g.marks.length === 0,
+      `${px.g0} ${px.g1}`,
     );
+    check(
+      T("runs: selected plain text keeps its color"),
+      px.para > 0,
+      `${px.para} px of ${runs.para.color}`,
+    );
+    check(
+      T("runs: a selected link keeps its color"),
+      !!runs.link && px.link > 0,
+      runs.link ? `${px.link} px of ${runs.link.color}` : "no link rendered",
+    );
+    check(
+      T("runs: selected inline code keeps its color"),
+      !!runs.code && px.code > 0,
+      runs.code
+        ? `${px.code} px of ${runs.code.color}`
+        : "no inline code rendered",
+    );
+    if (runs.img) {
+      // Half strength: the editor color and the tile mixed half and half,
+      // where a plain rule's veil pulls the tile's red under a quarter (0x33
+      // of 0xff measured) and the new look's own rule mixes in its accent.
+      const half = halfOver(DARK.sel, IMG_COLOR);
+      check(
+        T("image: a selected image takes the color at half strength"),
+        near(px.img, half),
+        `${px.img}, ${half} wanted`,
+      );
+    } else
+      console.log(`SKIP  ${T("image: the attachment rendered no thumbnail")}`);
+
+    // Focus leaves the frame: the inactive color, the mark on the selection's
+    // common ancestor (the container itself for a select-all).
     await blurFrame();
     await ctx.sleep(150);
-    const c = await inner(
-      `var e=editable(),m=d.querySelector(${JSON.stringify(MARK)});return{count:marks().length,inside:!!e.querySelector(${JSON.stringify(MARK)}),self:e.hasAttribute("data-ccup-sel-inactive"),onParent:!!m&&m===e.parentElement,collapsed:w.getSelection().isCollapsed}`,
-    );
+    const b = await inner(`return{hasFocus:d.hasFocus(),marks:marks()}`);
+    const pb = await sample({ g0: g.g0, g1: g.g1 });
     check(
-      "blur: a selection in the composer marks its wrapper, not the editable",
-      c.count === 1 && !c.inside && !c.self && c.onParent,
-      `count=${c.count} inside=${c.inside} self=${c.self} onParent=${c.onParent} collapsed=${c.collapsed}`,
+      T("blur: the selection swaps to the editor's inactive color"),
+      !b.hasFocus &&
+        pb.g0 === DARK.inactive &&
+        pb.g1 === DARK.inactive &&
+        b.marks.join() === "SC",
+      `${pb.g0} ${pb.g1} marks=${b.marks.join()}`,
     );
-    const pcb = await sample({
-      fg: { ...cs.rect, want: cs.fg },
-      bg: { ...cs.rect, want: DARK.inactive },
-    });
-    check(
-      "composer: unfocused, the inactive color keeps the text legible",
-      pcb.fg > 0 && pcb.bg > 0,
-      `${pcb.fg} px of ${cs.fg}, ${pcb.bg} px of ${DARK.inactive}`,
+    // The native find moves the selection by script while the frame stays
+    // unfocused: the mark follows to the new ancestor.
+    await inner(
+      `var n=gapNodes()[1],r=d.createRange();r.selectNodeContents(n);var s=w.getSelection();s.removeAllRanges();s.addRange(r)`,
     );
-  }
-
-  // --- patched, high contrast ---
-  const HC = THEMES.hc;
-  await boot("patched", "hc");
-  await focusFrame();
-  await selectAll();
-  const hc = await inner(
-    `var a=gaps(),n=gapNodes()[1];return{g1:mid(a[1]),rect:textRects(n)[0],hcClass:d.body.classList.contains("vscode-high-contrast")}`,
-  );
-  const ph = await sample({ g1: hc.g1, fg: { ...hc.rect, want: HC.fg } });
-  check(
-    "contrast: selected text takes the theme's selection foreground",
-    hc.hcClass && ph.g1 === HC.sel && ph.fg > 0,
-    `${ph.g1} ${ph.fg} px of ${HC.fg}`,
-  );
-  // The composer's own rule gives way to the selection foreground here, so
-  // its selected text reads in that color, not in the mirror's input white.
-  const hib = await inner(`var e=editable();return e?box(e):null`);
-  if (hib) {
-    await click(hib.x + hib.w / 2, hib.y + hib.h / 2);
-    await ctx.insertText("hello selection colors");
-    const hcs = await inner(COMPOSER_SEL);
     await ctx.sleep(150);
-    const hp = await sample({
-      fg: { ...hcs.rect, want: HC.fg },
-      bg: { ...hcs.rect, want: HC.sel },
-    });
-    check(
-      "contrast: the composer's selected text takes the selection foreground",
-      hp.fg > 0 && hp.bg > 0,
-      `${hp.fg} px of ${HC.fg}, ${hp.bg} px of ${HC.sel}`,
+    const m2 = await inner(
+      `var m=d.querySelector(${JSON.stringify(MARK)});return{count:marks().length,onPara:!!m&&m===gapNodes()[1].parentElement}`,
     );
-  }
-
-  // --- native, dark theme ---
-  await boot("native", "dark");
-  await focusFrame();
-  await selectAll();
-  const nv = await inner(
-    `var a=gaps();return{g0:mid(a[0]),flag:w.__ccupSelectionColors===void 0}`,
-  );
-  const pn = await sample({ g0: nv.g0 });
-  await blurFrame();
-  await ctx.sleep(150);
-  const nb = await inner(`return marks().length`);
-  check(
-    "native: the unpatched bundle installs nothing and paints its own color",
-    nv.flag && pn.g0 !== DARK.sel && nb === 0,
-    `${pn.g0} marks=${nb}`,
-  );
-  // Natively the composer's highlight is translucent, so the mirror's text
-  // shows through it and the selection is no single flat color: what the
-  // editor's opaque color took away, and the composer rule gives back.
-  const nib = await inner(`var e=editable();return e?box(e):null`);
-  if (nib) {
-    await click(nib.x + nib.w / 2, nib.y + nib.h / 2);
-    await ctx.insertText("hello selection colors");
-    const ncs = await inner(COMPOSER_SEL);
+    const pm = await sample({ g0: g.g0, g1: g.g1 });
+    check(
+      T("blur: a selection moved while unfocused is re-marked where it lands"),
+      m2.count === 1 && m2.onPara && pm.g1 === DARK.inactive,
+      `${pm.g0} ${pm.g1} count=${m2.count}`,
+    );
+    // Focus comes back the way VS Code hands it back, through window.focus().
+    // The chat then focuses its composer, which takes the document selection
+    // with it, so the active color is read off a selection made again.
+    await inner(`w.focus()`);
     await ctx.sleep(150);
-    const np = await sample({ colors: { ...ncs.rect, distinct: true } });
-    check(
-      "native: the composer's translucent highlight lets the mirror through",
-      np.colors > 1,
-      `${np.colors} colors in the selection`,
+    const f2 = await inner(
+      `var a=d.activeElement,s=w.getSelection();return{hasFocus:d.hasFocus(),marks:marks(),active:a?a.tagName+"["+(a.getAttribute("aria-label")||"")+"]":null,kept:!s.isCollapsed&&!!s.anchorNode&&SC.contains(s.anchorNode)}`,
     );
-  }
+    await inner(
+      `var n=gapNodes()[1],r=d.createRange();r.selectNodeContents(n);var s=w.getSelection();s.removeAllRanges();s.addRange(r)`,
+    );
+    await ctx.sleep(150);
+    const pf = await sample({ g1: g.g1 });
+    check(
+      T("focus back: the mark is gone and a selection paints the active color"),
+      f2.hasFocus && f2.marks.length === 0 && pf.g1 === DARK.sel,
+      `${pf.g1} marks=${f2.marks.join()} focus=${f2.active} kept=${f2.kept}`,
+    );
+    // A selection inside the composer. Its editable draws its own text
+    // transparent over a mirror sibling, the construction the line's composer
+    // rule is for: the selected glyphs have to stay legible over the editor
+    // color, focused and unfocused alike, and the mark goes on the editable's
+    // parent, never into the editor's own DOM.
+    const COMPOSER_SEL =
+      `var e=editable(),t=e.firstChild,r=d.createRange();r.setStart(t,0);r.setEnd(t,15);` +
+      `var s=w.getSelection();s.removeAllRanges();s.addRange(r);var b=r.getBoundingClientRect();` +
+      `return{rect:{x:b.x,y:b.y,w:b.width,h:b.height},transparent:getComputedStyle(e).color==="rgba(0, 0, 0, 0)",` +
+      `mirror:!!d.querySelector("[class*=mentionMirror_]"),fg:hex(getComputedStyle(d.querySelector("[class*=mentionMirror_]")||e.parentElement).color)}`;
+    const ib = await inner(`var e=editable();return e?box(e):null`);
+    if (check(T("the composer's editable is up"), !!ib)) {
+      await click(ib.x + ib.w / 2, ib.y + ib.h / 2);
+      await ctx.insertText("hello selection colors");
+      const cs = await inner(COMPOSER_SEL);
+      await ctx.sleep(150);
+      check(
+        T("composer: the editable draws its text transparent over a mirror"),
+        cs.transparent && cs.mirror,
+        `transparent=${cs.transparent} mirror=${cs.mirror}`,
+      );
+      const pc = await sample({
+        fg: { ...cs.rect, want: cs.fg },
+        bg: { ...cs.rect, want: DARK.sel },
+      });
+      check(
+        T("composer: selected text stays legible over the editor color"),
+        pc.fg > 0 && pc.bg > 0,
+        `${pc.fg} px of ${cs.fg}, ${pc.bg} px of ${DARK.sel}`,
+      );
+      await blurFrame();
+      await ctx.sleep(150);
+      const c = await inner(
+        `var e=editable(),m=d.querySelector(${JSON.stringify(MARK)});return{count:marks().length,inside:!!e.querySelector(${JSON.stringify(MARK)}),self:e.hasAttribute("data-ccup-sel-inactive"),onParent:!!m&&m===e.parentElement,collapsed:w.getSelection().isCollapsed}`,
+      );
+      check(
+        T(
+          "blur: a selection in the composer marks its wrapper, not the editable",
+        ),
+        c.count === 1 && !c.inside && !c.self && c.onParent,
+        `count=${c.count} inside=${c.inside} self=${c.self} onParent=${c.onParent} collapsed=${c.collapsed}`,
+      );
+      const pcb = await sample({
+        fg: { ...cs.rect, want: cs.fg },
+        bg: { ...cs.rect, want: DARK.inactive },
+      });
+      check(
+        T("composer: unfocused, the inactive color keeps the text legible"),
+        pcb.fg > 0 && pcb.bg > 0,
+        `${pcb.fg} px of ${cs.fg}, ${pcb.bg} px of ${DARK.inactive}`,
+      );
+    }
+
+    // --- patched, high contrast ---
+    const HC = THEMES.hc;
+    await boot("patched", "hc", look);
+    await focusFrame();
+    await selectAll();
+    const hc = await inner(
+      `var a=gaps(),n=gapNodes()[1];return{g1:mid(a[1]),rect:textRects(n)[0],hcClass:d.body.classList.contains("vscode-high-contrast")}`,
+    );
+    const ph = await sample({ g1: hc.g1, fg: { ...hc.rect, want: HC.fg } });
+    check(
+      T("contrast: selected text takes the theme's selection foreground"),
+      hc.hcClass && ph.g1 === HC.sel && ph.fg > 0,
+      `${ph.g1} ${ph.fg} px of ${HC.fg}`,
+    );
+    // The composer's own rule gives way to the selection foreground here, so
+    // its selected text reads in that color, not in the mirror's input white.
+    const hib = await inner(`var e=editable();return e?box(e):null`);
+    if (hib) {
+      await click(hib.x + hib.w / 2, hib.y + hib.h / 2);
+      await ctx.insertText("hello selection colors");
+      const hcs = await inner(COMPOSER_SEL);
+      await ctx.sleep(150);
+      const hp = await sample({
+        fg: { ...hcs.rect, want: HC.fg },
+        bg: { ...hcs.rect, want: HC.sel },
+      });
+      check(
+        T(
+          "contrast: the composer's selected text takes the selection foreground",
+        ),
+        hp.fg > 0 && hp.bg > 0,
+        `${hp.fg} px of ${HC.fg}, ${hp.bg} px of ${HC.sel}`,
+      );
+    }
+
+    // --- patched, light theme ---
+    // The new look picks its inks for its own backgrounds, white over its
+    // dark accent in light themes, which the editor's light color would leave
+    // unreadable: the line has to bring the inks along.
+    const LIGHT = THEMES.light;
+    await boot("patched", "light", look);
+    await focusFrame();
+    await selectAll();
+    const lg = await inner(`var a=gaps();return{g0:mid(a[0]),g1:mid(a[1])}`);
+    const lruns = await inner(RUNS);
+    const pl = await sample({ g0: lg.g0, g1: lg.g1, ...runProbes(lruns) });
+    check(
+      T("light: a selection paints in the editor's selection color"),
+      pl.g0 === LIGHT.sel && pl.g1 === LIGHT.sel,
+      `${pl.g0} ${pl.g1}`,
+    );
+    check(
+      T("light: selected text, links and inline code keep their colors"),
+      pl.para > 0 && pl.link > 0 && pl.code > 0,
+      `${pl.para} px of ${lruns.para.color}, ${pl.link} px of ${lruns.link?.color}, ${pl.code} px of ${lruns.code?.color}`,
+    );
+    const lib = await inner(`var e=editable();return e?box(e):null`);
+    if (lib) {
+      await click(lib.x + lib.w / 2, lib.y + lib.h / 2);
+      await ctx.insertText("hello selection colors");
+      const lcs = await inner(COMPOSER_SEL);
+      await ctx.sleep(150);
+      const lp = await sample({
+        fg: { ...lcs.rect, want: lcs.fg },
+        bg: { ...lcs.rect, want: LIGHT.sel },
+      });
+      check(
+        T("light: the composer's selected text stays legible"),
+        lp.fg > 0 && lp.bg > 0,
+        `${lp.fg} px of ${lcs.fg}, ${lp.bg} px of ${LIGHT.sel}`,
+      );
+    }
+
+    // --- native, dark theme ---
+    await boot("native", "dark", look);
+    await focusFrame();
+    await selectAll();
+    const nv = await inner(
+      `var a=gaps();return{g0:mid(a[0]),flag:w.__ccupSelectionColors===void 0}`,
+    );
+    const pn = await sample({ g0: nv.g0 });
+    await blurFrame();
+    await ctx.sleep(150);
+    const nb = await inner(`return marks().length`);
+    check(
+      T(
+        "native: the unpatched bundle installs nothing and paints its own color",
+      ),
+      nv.flag && pn.g0 !== DARK.sel && nb === 0,
+      `${pn.g0} marks=${nb}`,
+    );
+    // Natively the composer's highlight is translucent, so the mirror's text
+    // shows through it and the selection is no single flat color: what the
+    // editor's opaque color took away, and the composer rule gives back. The
+    // new look gives it an opaque mix of its accent and an ink of its own.
+    const nib = await inner(`var e=editable();return e?box(e):null`);
+    if (nib) {
+      await click(nib.x + nib.w / 2, nib.y + nib.h / 2);
+      await ctx.insertText("hello selection colors");
+      const ncs = await inner(COMPOSER_SEL);
+      await ctx.sleep(150);
+      const np = await sample({
+        colors: { ...ncs.rect, distinct: true },
+        editor: { ...ncs.rect, want: DARK.sel },
+      });
+      if (look === "new") {
+        check(
+          T("native: the composer's selection paints the look's own color"),
+          np.colors > 1 && np.editor === 0,
+          `${np.colors} colors, ${np.editor} px of ${DARK.sel}`,
+        );
+      } else {
+        check(
+          T(
+            "native: the composer's translucent highlight lets the mirror through",
+          ),
+          np.colors > 1,
+          `${np.colors} colors in the selection`,
+        );
+      }
+    }
+  };
+  for (const look of Object.keys(sheets)) await pass(look);
 
   server.close();
   return ok;

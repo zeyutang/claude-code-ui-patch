@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.9
+
+- Selected text in Claude Code's new look (`claudeCode.newLook`) now takes the editor's selection colors as well, the input box and images included (always applied).
+
 ## 1.7.8
 
 - Working again on Claude Code 2.1.333 and later:

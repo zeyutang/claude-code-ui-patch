@@ -158,7 +158,7 @@ This extension works with that setup and can itself stay in the default host.
 
 - Claude Code updates arrive unpatched: the patch is applied to the new version again and takes effect after the restart the banner offers.
 - `chatDiffCardLineNumbers` numbers lines from the file only for edits made in the live session: cards replayed from history, failed edits, and `replace_all` edits count from 1.
-- In Claude Code's new look (`claudeCode.newLook`), Edit cards number their lines themselves, and the look keeps its own selection colors, permission focus ring, and sticky copy button.
+- In Claude Code's new look (`claudeCode.newLook`), Edit cards number their lines themselves, and the look keeps its own permission focus ring and sticky copy button.
 - `chatHistoryBoldWeight` restyles bold text, not headings, and a font without a cut at the chosen weight falls back to its nearest one.
 - `chatMathRendering` bundles KaTeX (MIT code, fonts under SIL OFL 1.1, licenses in `assets/katex/`) for the chat only, not the Plan Mode preview.
 - `chatRawMarkdownButton` shows the source of agent responses only, not of thinking, tool output, compact summaries, or command results.

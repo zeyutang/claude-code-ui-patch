@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- In the new look:
+  - the buttons above the input box and the session cards below it sit closer to the box
+  - the buttons above a permission or question card move aside for the mascot on its top edge
+
 ## 1.8.0
 
 - Claude Code's new look (`claudeCode.newLook`) now takes a patch set of its own, with its own settings under `claudeCodeUiPatch.newLook.*`, and keeps the look's own typography.

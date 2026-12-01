@@ -10950,8 +10950,9 @@ export function mathSpansWebview(web: string): string | null {
 // manual scrolling. When ON we append a marked, self-contained IIFE at the end
 // of webview/index.js that mounts a small button just OUTSIDE the input box's
 // contour, above its top-right corner (anchored to the composer wrapper
-// .inputWrapper_<hash> at top:-34px/right:5px, so it clears the box border,
-// shares the send button's 5px right inset (the footer padding) and therefore
+// .inputWrapper_<hash> at top:-34px/right:5px, top:-31px in the new look, see
+// FLOAT_TOP, so it clears the box border, shares the send button's 5px right
+// inset (the footer padding) and therefore
 // its vertical column, and never shares a row with the send button, the source
 // of the earlier dot's shifting; the wrapper rather than the box itself so a
 // notice banner cannot end up underneath it, see btnHostSel below). It
@@ -11031,7 +11032,7 @@ const HOVER_TIP_JS =
 // sharing the wrapper class), its closest() wrapper. The card itself cannot
 // host (overflow:hidden clips anything above its border), so the wrapper gets a
 // ccup-btn-host marker class making it position:relative, and the buttons'
-// top:-34px/right offsets land in exactly the same spots as on the composer
+// top/right offsets land in exactly the same spots as on the composer
 // wrapper, both being unbordered, unpadded, centered blocks. The class add is
 // guarded by a contains() check so the body observers (class/style in
 // their filter) see at most one mutation per mount and settle; React never
@@ -11054,15 +11055,17 @@ const PERM_REQ_HASH_RE =
   /permissionRequestContainer:"permissionRequestContainer_([-\w]+)"/;
 const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 
-// Composer-side host selector. The buttons sit at top:-34px, so the host has to
-// be the element whose top edge is the top of the whole composer STACK, not the
+// Composer-side host selector. The buttons sit FLOAT_TOP above the host's top
+// edge (34px, or 31px in the new look), so the host has to be the element
+// whose top edge is the top of the whole composer STACK, not the
 // input box alone: the app drops notice banners (Remote Control, rate limit,
 // browser/debugger/Jupyter MCP, a settings-parse error, the review upsell) into
 // .inputWrapper_<hash>, the box's parent, each one tucked onto the box's top
 // edge by a margin-bottom:-8px. Anchored to the box, the buttons land squarely
 // inside a banner's box and cover its text and close button; anchored to the
-// wrapper they ride 8px above whatever is topmost, banner or box. The wrapper is
-// natively unpositioned, so the rule below makes it the containing block. It is
+// wrapper they ride 8px (5px in the new look) above whatever is topmost,
+// banner or box. The wrapper is natively unpositioned, so the rule below makes
+// it the containing block. It is
 // also unbordered and unpadded, unlike the box (a 1px border, and the box's
 // containing block is its PADDING box), so the move settles the buttons 1px
 // further out in both axes, exactly matching where they already sit on the
@@ -11076,10 +11079,16 @@ const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 // bordered and shadowed. The new look's keeps the size of the look's own
 // composer buttons with their 16px icons, and is drawn as the look draws
 // "Show more": its fill, its hairline (a shadow, so the size holds) and its
-// corner. Its offset also takes the step past the start screen's mascot (see
-// floatStepCss).
+// corner. Its offset also takes the step past the mascot, on the start
+// screen's composer and on a card (see floatStepCss).
+// The row stands FLOAT_TOP above the composer stack's top edge: the 26px
+// square and a band below it. The old look's focused box rings 3px out into
+// that band (its focus halo, the one permRingBuild gives the permission card),
+// so its 8px band shows 5px clear. The new look draws the box with no ring,
+// so there the band is those 5px.
 const FLOAT_STEP_VAR = "--ccup-float-step";
-const FLOAT_HEAD = "box-sizing:border-box;position:absolute;top:-34px;";
+const FLOAT_TOP: Record<Look, number> = { old: 34, new: 31 };
+const FLOAT_HEAD = "box-sizing:border-box;position:absolute;";
 const FLOAT_BODY =
   "display:flex;align-items:center;justify-content:center;width:26px;height:26px;margin:0;padding:0;";
 const FLOAT_SKIN: Record<Look, string> = {
@@ -11103,7 +11112,7 @@ function floatRight(right: number): string {
 // The square's rule, its offset in it when given.
 function floatBox(sel: string, right?: number): string {
   const at = right === undefined ? "" : `${floatRight(right)};`;
-  return `${sel}{${FLOAT_HEAD}${at}${FLOAT_BODY}${FLOAT_SKIN[settingsLook]}${FLOAT_MOTION}}`;
+  return `${sel}{${FLOAT_HEAD}top:-${FLOAT_TOP[settingsLook]}px;${at}${FLOAT_BODY}${FLOAT_SKIN[settingsLook]}${FLOAT_MOTION}}`;
 }
 // The lit hover's and a dimmed button's hover's declarations.
 function floatHover(): string {
@@ -11131,13 +11140,27 @@ export function floatButtonCss(sel: string, look: Look = "old"): string {
 // steps left past it. The perch is the composer's first child, so the step
 // is set where the buttons inherit it. Nothing in the old look, or in a
 // build whose class map has no perch.
+// A permission or question card perches the mascot too, as its wrapper's
+// first child (20px in, 12 cells wide), and the buttons ride that wrapper
+// while the card stands in for the composer (see btnHostsJs), so the row
+// steps there as well, except where the card's own rules leave the perch
+// out: a high-contrast theme, a view under 600px, a card grown tall.
 const FLOAT_PERCH_RE = /perch:"perch_([-\w]+)"/;
+const FLOAT_CARD_PERCH_RE = /perch:"perch_([-\w]+)",stage:"stage_\1"/;
 const FLOAT_PERCH_STEP = 56;
 function floatStepCss(c: string): string {
   if (settingsLook !== "new") return "";
+  const step = `{${FLOAT_STEP_VAR}:${FLOAT_PERCH_STEP}px}`;
   const h = c.match(FLOAT_PERCH_RE)?.[1];
-  if (!h || !c.includes(`inputContainer:"inputContainer_${h}"`)) return "";
-  return `.inputContainer_${h}:has(>.perch_${h}){${FLOAT_STEP_VAR}:${FLOAT_PERCH_STEP}px}`;
+  const start =
+    h && c.includes(`inputContainer:"inputContainer_${h}"`)
+      ? `.inputContainer_${h}:has(>.perch_${h})${step}`
+      : "";
+  const k = c.match(FLOAT_CARD_PERCH_RE)?.[1];
+  const card = k
+    ? `body:not(.vscode-high-contrast) .ccup-btn-host:has(>.perch_${k}+:not([data-view-under~="600"],[data-tall]))${step}`
+    : "";
+  return start + card;
 }
 
 function btnHostSel(input: string, wrap: string | undefined): string {
@@ -11154,8 +11177,8 @@ function btnHostCss(
   );
 }
 // Shared hide rule for the scroll-to-bottom and jump buttons: whatever native
-// element opens INSIDE the strip the buttons occupy (26px at top:-34px, so the
-// 8px band above the box) takes that strip back for as long as it is mounted.
+// element opens INSIDE the strip the buttons occupy (26px at FLOAT_TOP, so the
+// band above the box) takes that strip back for as long as it is mounted.
 // Two kinds do, both children of the composer fieldset rather than of the
 // wrapper the buttons host on, and neither carrying a z-index of its own:
 //   menuPopup_  the composer's own dropdowns (mention, mode, model, slash,
@@ -11164,9 +11187,9 @@ function btnHostCss(
 //               ("How is Claude doing this session?", Bad/Fine/Good) and the
 //               marketplace review upsell, both position:absolute;bottom:100%
 //               with margin-bottom:8px, which is exactly the gap the buttons
-//               leave above the box: each banner's box IS the buttons' strip,
-//               so the buttons land on its rightmost choice button and its
-//               dismiss control.
+//               leave above the box (the new look's sit 3px lower, still on
+//               it): each banner's box IS the buttons' strip, so the buttons
+//               land on its rightmost choice button and its dismiss control.
 // Wrapper, popups, banners, and buttons all flatten into the composer's z:20
 // stacking context, where the buttons' z:21 paints THROUGH whatever opened, so
 // hiding is the remedy rather than a z-index below every overlay (one popup is
@@ -11720,7 +11743,7 @@ function scrollDotSet(c: string, on: boolean): string {
 // headers. When ON we append a marked, self-contained IIFE at the end of
 // webview/index.js that mounts two neutral 26px squares above the input box's
 // top-right corner (anchored to .inputWrapper_<hash>, see btnHostSel), in the
-// same row (top:-34px) as the scroll-to-bottom button and to its left: with that button
+// same row (FLOAT_TOP) as the scroll-to-bottom button and to its left: with that button
 // ON the trio reads up/down/bottom at right:65/35/5px (a 30px pitch off the
 // send button's 5px inset); with it OFF the pair slides into right:35/5px. The
 // slot choice is baked at patch time by checking the bundle for the scrollDot
@@ -11968,7 +11991,8 @@ function jumpMsgSet(c: string, on: boolean): string {
 //   place   position:absolute;right:0 on the host, which is the composer
 //           wrapper, unbordered and unpadded, so its right edge is the input
 //           box's right edge. Its bottom sits 6px above the button row
-//           (bottom:calc(100% + 40px), the row being top:-34px and 26px tall).
+//           (bottom:calc(100% + 40px), the row being top:-34px and 26px tall,
+//           and 37px over the new look's top:-31px, see promptHistGap).
 //   width   shrink-to-fit between min-width:min(260px,100%) and
 //           max-width:100%, the host's own width: a list of short messages
 //           stays a compact right-aligned popover, long ones widen it up to
@@ -11977,7 +12001,7 @@ function jumpMsgSet(c: string, on: boolean): string {
 //           the same way.
 //   height  JS-set max-height so the list, the 6px gap, the button row and
 //           the composer stack together stay within two thirds of the
-//           viewport (2/3 innerHeight - 40px - host height), floored at 120px
+//           viewport (2/3 innerHeight - gap - host height), floored at 120px
 //           for a composer grown tall, and never past 8px below the viewport
 //           top. Re-fit on every pass, so a growing composer or a resize
 //           shrinks it. overflow-y:auto with overscroll-behavior:contain, so
@@ -12123,9 +12147,13 @@ function jumpMsgSet(c: string, on: boolean): string {
 // it in place or strips it.
 const PROMPT_HIST_MARKER = "/*ccup:promptHist*/";
 const PROMPT_HIST_LINE_RE = /\n?\/\*ccup:promptHist\*\/[^\n]*/g;
-// Width floor of the list, and the pane's gap above the button row.
+// Width floor of the list, and the pane's air above the button row.
 const PROMPT_HIST_MIN_W = 260;
-const PROMPT_HIST_GAP = 40; // the row's 34px offset plus 6px of air
+const PROMPT_HIST_AIR = 6;
+// The pane's gap above the host: the row's offset in this look plus its air.
+function promptHistGap(): number {
+  return FLOAT_TOP[settingsLook] + PROMPT_HIST_AIR;
+}
 // The localStorage item holding hidden entries, and how many conversations
 // it keeps (most recently touched first).
 const PROMPT_HIST_STORE = "ccup-prompt-history-hidden";
@@ -12183,6 +12211,7 @@ function promptHistBuild(c: string): string | undefined {
     30 *
       ((c.includes(JUMP_MSG_MARKER) ? 2 : 0) +
         (c.includes(SCROLL_DOT_MARKER) ? 1 : 0));
+  const gap = promptHistGap();
   const css =
     floatBox(".ccup-hist-btn", right) +
     ".ccup-hist-btn[data-show]{opacity:1;transform:none;pointer-events:auto}" +
@@ -12191,7 +12220,7 @@ function promptHistBuild(c: string): string | undefined {
     `.ccup-hist-btn[data-off]${HOVER}{${floatOffHover()}}` +
     ".ccup-hist-btn:not([data-off]):active{filter:brightness(.85)}" +
     floatIcon(".ccup-hist-btn") +
-    `.ccup-hist-pane{box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + ${PROMPT_HIST_GAP}px);z-index:22;width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);max-width:100%;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);border-radius:var(--corner-radius-large,8px);background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
+    `.ccup-hist-pane{box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + ${gap}px);z-index:22;width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);max-width:100%;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);border-radius:var(--corner-radius-large,8px);background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
     // Entries, folds and dividers alike: the row box, its shape, and the
     // dividing lines.
     ".ccup-hist-row{position:relative;border-radius:var(--app-list-border-radius,4px);cursor:pointer;outline:none}" +
@@ -12399,7 +12428,7 @@ function promptHistBuild(c: string): string | undefined {
     `if(el){el.setAttribute("data-cur","");el.setAttribute("aria-current","true")}curEl=el}` +
     // Two thirds of the viewport for list, gap, row and composer together.
     `function fit(){var r=pBox.getBoundingClientRect(),H=window.innerHeight||0,` +
-    `m=Math.max(0,Math.min(r.top-${PROMPT_HIST_GAP + 8},Math.max(120,Math.floor(H*2/3-${PROMPT_HIST_GAP}-r.height))))+"px";` +
+    `m=Math.max(0,Math.min(r.top-${gap + 8},Math.max(120,Math.floor(H*2/3-${gap}-r.height))))+"px";` +
     `if(P.style.maxHeight!==m)P.style.maxHeight=m}` +
     `function focRow(r){if(!r)return;r.focus({preventScroll:!0});` +
     `var y=r.offsetTop,b=y+r.offsetHeight;if(y<P.scrollTop)P.scrollTop=y-4;else if(b>P.scrollTop+P.clientHeight)P.scrollTop=b-P.clientHeight+4}` +
@@ -13874,9 +13903,12 @@ const SCARD_CARD_MAX = 300;
 // (an image or a file above the text): the chat's font size and 11px more,
 // so the cards follow chat.fontSize as those do (24px at the default 13px).
 // The strip spans the sidebar's whole width and sits on its bottom edge,
-// SCARD_GAP below the input box.
+// SCARD_GAP below the input box. That is the band the buttons above the box
+// keep (see FLOAT_TOP): 8px in the old look, whose focused box rings 3px out
+// into it, and the 5px left clear there in the new look, whose box has no
+// ring.
 const SCARD_CARD_H = "calc(var(--vscode-chat-font-size,13px) + 11px)";
-const SCARD_GAP = 8;
+const SCARD_GAP: Record<Look, number> = { old: 8, new: 5 };
 // The strip's two buttons take the jump buttons' geometry (.ccup-nav-btn): a
 // square of SCARD_BTN with SCARD_BTN_R corners, which their hover tint shows,
 // around an icon of SCARD_BTN_ICON.
@@ -15186,7 +15218,7 @@ function scardCss(chat: string, look: ScardLook): string {
     `.ccup-card[data-active]::after{left:100%;-webkit-mask:${shoulder("100% 100%")};mask:${shoulder("100% 100%")}}` +
     ".ccup-card[data-active][data-away]::before,.ccup-card[data-active][data-away]::after{display:none}" +
     ".ccup-card:focus-visible,.ccup-cards-btn:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}" +
-    `[data-ccup-cards] .inputContainer_${chat}{bottom:${SCARD_GAP}px}` +
+    `[data-ccup-cards] .inputContainer_${chat}{bottom:${SCARD_GAP[settingsLook]}px}` +
     HOVER_TIP_CSS
   );
 }

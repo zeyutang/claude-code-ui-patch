@@ -3493,12 +3493,40 @@ function sheetClassOf(c: string, map: string, key: string): string | null {
 const SDEL_LOOK_ICON =
   '[data-look=new] [title="Delete session"]>svg{width:var(--app-icon,16px);height:var(--app-icon,16px)}' +
   '[data-look=new] [title="Delete session"]>svg>*{stroke-width:calc(var(--icon-line,1.25)*24/16)}';
-function sdelCss(group: string | null): string {
+// The new look takes a row's highlight away while one of its buttons is under
+// the pointer, that button showing its own, and gives it back over the 2px
+// gaps between them, so a pointer sweeping across the group flashes the row,
+// once more for the delete button's gap. Hovering the group itself keeps it
+// away across the gaps. The active and the selected row keep theirs, as they
+// do natively. The row's classes come from the map the group's does.
+interface SdelRowClasses {
+  item: string;
+  active: string;
+  selected: string;
+}
+function sdelRowClasses(c: string, map: string): SdelRowClasses | null {
+  const item = sheetClassOf(c, map, "sessionItem");
+  const active = sheetClassOf(c, map, "active");
+  const selected = sheetClassOf(c, map, "selected");
+  return item && active && selected ? { item, active, selected } : null;
+}
+function sdelLookHoverCss(
+  group: string | null,
+  row: SdelRowClasses | null,
+): string {
+  if (settingsLook !== "new" || !group || !row) return "";
+  return `[data-look=new] .${row.item}:not(.${row.active},.${row.selected}):has(.${group}${HOVER}){background:none}`;
+}
+function sdelCss(
+  group: string | null,
+  row: SdelRowClasses | null = null,
+): string {
   return (
     (group
       ? `.${group}{margin-right:${SDEL_GROUP_INSET - SDEL_ROW_PAD}px}`
       : "") +
     (settingsLook === "new" ? SDEL_LOOK_ICON : "") +
+    sdelLookHoverCss(group, row) +
     "[data-ccup-sdel-bar]{position:relative}" +
     "[data-ccup-sdel-bar]>:not([data-ccup-sdel-arm]){visibility:hidden}" +
     "[data-ccup-sdel-arm]>svg{visibility:hidden}" +
@@ -3680,9 +3708,14 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     groupProps && hasKeys(groupProps, ["className", "children"])
       ? propOf(groupProps, "className")!.value
       : null;
-  const group = isSheetMember(groupCls)
-    ? sheetClassOf(c, idName(groupCls.object)!, memberProp(groupCls)!)
+  const groupMap = isSheetMember(groupCls) ? idName(groupCls.object)! : null;
+  const group = groupMap
+    ? sheetClassOf(c, groupMap, memberProp(groupCls)!)
     : null;
+  const rowCls =
+    group && groupMap && settingsLook === "new"
+      ? sdelRowClasses(c, groupMap)
+      : null;
 
   const del = "ccupDel";
   const ev = "ccupEv";
@@ -3705,7 +3738,7 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `title:"Delete session",children:${svg}})`;
   const helper =
     `(${ccupSessionDeleteWeb.toString()})` +
-    `(${JSON.stringify(sdelCss(group))},${JSON.stringify(SDEL_RESTART_NOTE)})`;
+    `(${JSON.stringify(sdelCss(group, rowCls))},${JSON.stringify(SDEL_RESTART_NOTE)})`;
   const text =
     `,(${archive}||${unarchive})&&!${active}&&${sess}.sessionId.value&&` +
     `((${del})=>${button})(window.${SDEL_HELPER_PROP}||` +
@@ -11085,7 +11118,8 @@ const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 // square and a band below it. The old look's focused box rings 3px out into
 // that band (its focus halo, the one permRingBuild gives the permission card),
 // so its 8px band shows 5px clear. The new look draws the box with no ring,
-// so there the band is those 5px.
+// so there the band is those 5px, and over a card it counts from the card's
+// own top edge (see floatCardCss).
 const FLOAT_STEP_VAR = "--ccup-float-step";
 const FLOAT_TOP: Record<Look, number> = { old: 34, new: 31 };
 const FLOAT_HEAD = "box-sizing:border-box;position:absolute;";
@@ -11161,6 +11195,26 @@ function floatStepCss(c: string): string {
     ? `body:not(.vscode-high-contrast) .ccup-btn-host:has(>.perch_${k}+:not([data-view-under~="600"],[data-tall]))${step}`
     : "";
   return start + card;
+}
+// Over a card the row keeps its band above the card itself rather than above
+// the wrapper, since in the new look the card's perch comes first there, a
+// box that stands above the card by as much as its own rules leave (7px on
+// 2.1.333 when its stack holds nothing before it, none where they hide it).
+// So there the buttons take the card's top edge through an anchor, which each
+// wrapper scopes to its own card. Nothing in the old look, whose card starts
+// its wrapper, or without the card's class.
+const FLOAT_CARD_ANCHOR = "--ccup-card";
+// The card's top edge as an inset of a box in its wrapper, else the fallback.
+function floatCardTop(fallback: string): string {
+  return `anchor(${FLOAT_CARD_ANCHOR} top,${fallback})`;
+}
+function floatCardCss(preq: string | undefined, sel: string): string {
+  if (settingsLook !== "new" || !preq) return "";
+  return (
+    `.ccup-btn-host{anchor-scope:${FLOAT_CARD_ANCHOR}}` +
+    `.ccup-btn-host>.permissionRequestContainer_${preq}{anchor-name:${FLOAT_CARD_ANCHOR}}` +
+    `.ccup-btn-host>${sel}{top:calc(${floatCardTop("0px")} - ${FLOAT_TOP[settingsLook]}px)}`
+  );
 }
 
 function btnHostSel(input: string, wrap: string | undefined): string {
@@ -11644,6 +11698,7 @@ function scrollDotBuild(c: string): string | undefined {
     btnHideCss(input, wrap, ".ccup-scroll-btn") +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
+    floatCardCss(preq, ".ccup-scroll-btn") +
     dimCss(chat, preq) +
     HOVER_TIP_CSS;
   // Down arrow, drawn with currentColor strokes; single-quoted attributes so the
@@ -11870,6 +11925,7 @@ function jumpMsgBuild(c: string): string | undefined {
     btnHideCss(input, wrap, ".ccup-nav-btn") +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
+    floatCardCss(preq, ".ccup-nav-btn") +
     dimCss(chat, preq) +
     HOVER_TIP_CSS;
   // Chevron up / down (no stem), distinct from the scroll button's stemmed arrow;
@@ -11992,7 +12048,9 @@ function jumpMsgSet(c: string, on: boolean): string {
 //           wrapper, unbordered and unpadded, so its right edge is the input
 //           box's right edge. Its bottom sits 6px above the button row
 //           (bottom:calc(100% + 40px), the row being top:-34px and 26px tall,
-//           and 37px over the new look's top:-31px, see promptHistGap).
+//           and 37px over the new look's top:-31px, see promptHistGap, which
+//           over a card in the new look count from the card's top edge, see
+//           floatCardCss).
 //   width   shrink-to-fit between min-width:min(260px,100%) and
 //           max-width:100%, the host's own width: a list of short messages
 //           stays a compact right-aligned popover, long ones widen it up to
@@ -12281,6 +12339,11 @@ function promptHistBuild(c: string): string | undefined {
     btnHideCss(input, wrap, ".ccup-hist-btn") +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
+    floatCardCss(preq, ".ccup-hist-btn") +
+    // The list follows the row down to the card (see floatCardCss).
+    (settingsLook === "new" && preq
+      ? `.ccup-btn-host>.ccup-hist-pane{bottom:calc(${floatCardTop("100%")} + ${gap}px)}`
+      : "") +
     HOVER_TIP_CSS;
   // Three bars in currentColor, stroked like the chevrons. Single-quoted
   // attributes embed in the double-quoted JS string below unescaped.

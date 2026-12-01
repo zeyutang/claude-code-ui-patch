@@ -15,7 +15,10 @@
 //   undo       stripping the fragment gives back the native bytes, and a
 //              second build changes nothing
 // The native pass has to reproduce the growth: once it stops, Claude Code
-// itself has fixed it, and the point can be retired.
+// itself has fixed it, and the point can be retired. From 2.1.333 the cards'
+// cleanup frees the editor itself, the patcher reads the point inert
+// (diffEdFreeInert) and writes nothing, and the run checks the native bundle
+// alone: one diff editor per card, and a round trip keeps nothing.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/diff-editor-free.mjs 940 900
 //
@@ -178,7 +181,8 @@ export async function run(ctx) {
       ? read("monaco.js")
       : null;
   const site = chunk ?? native;
-  const fixedOnly = P.diffEdFreeWebview(site);
+  const inert = P.diffEdFreeInert(native);
+  const fixedOnly = inert ? null : P.diffEdFreeWebview(site);
   const cards = P.sessionCardsWebview(native, "line");
   const serve = chunk
     ? { stock: { js: cards, chunk }, fixed: { js: cards, chunk: fixedOnly } }
@@ -200,18 +204,25 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (
-    !check(
-      "build: the patcher writes the release into this bundle, with the cards to switch by",
-      !!fixedOnly && !!serve.stock.js && !!serve.fixed.js,
+  if (inert) {
+    console.log(
+      "the cards' cleanup frees the editor itself here, so the point reads inert: native pass only",
+    );
+    if (!check("build: the cards to switch by", !!serve.stock.js)) return false;
+  } else {
+    if (
+      !check(
+        "build: the patcher writes the release into this bundle, with the cards to switch by",
+        !!fixedOnly && !!serve.stock.js && !!serve.fixed.js,
+      )
     )
-  )
-    return false;
-  check(
-    "undo: stripping the fragment gives back the native bytes, and a second build changes nothing",
-    fixedOnly.replace(FRAG_RE, "") === site &&
-      P.diffEdFreeWebview(fixedOnly) === fixedOnly,
-  );
+      return false;
+    check(
+      "undo: stripping the fragment gives back the native bytes, and a second build changes nothing",
+      fixedOnly.replace(FRAG_RE, "") === site &&
+        P.diffEdFreeWebview(fixedOnly) === fixedOnly,
+    );
+  }
 
   const server = createServer((req, res) => {
     const rel = req.url.split("?")[0];
@@ -305,7 +316,7 @@ export async function run(ctx) {
     await ctx.cdp("Performance.enable");
     await ctx.cdp("HeapProfiler.enable");
     const runs = {};
-    for (const v of ["stock", "fixed"]) {
+    for (const v of inert ? ["stock"] : ["stock", "fixed"]) {
       variant = v;
       await ctx.navigate(base);
       if (
@@ -335,6 +346,20 @@ export async function run(ctx) {
         nodes: r.left.map((x) => x.nodes),
         listeners: r.left.map((x) => x.listeners),
       });
+    if (inert) {
+      check(
+        "render: the diff session mounts one diff editor per card",
+        st.first === EDITS && st.drawn === EDITS,
+        detail(st),
+      );
+      check(
+        "native: Claude Code's own release keeps nothing of a round trip after a GC",
+        Math.abs(growth(st, "nodes")) < 40 &&
+          Math.abs(growth(st, "listeners")) < 4,
+        detail(st),
+      );
+      return ok;
+    }
     check(
       "render: the diff session mounts one diff editor per card, on both bundles",
       st.first === EDITS &&

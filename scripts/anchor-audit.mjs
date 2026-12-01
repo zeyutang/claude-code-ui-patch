@@ -51,8 +51,13 @@ const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
 // The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
-// index.css; older builds have no such files.
-const OPTIONAL = ["webview/monaco.js", "webview/monaco.css"];
+// index.css, and the new look's stylesheet (2.1.333), which takes every
+// index.css edit as well; older builds have no such files.
+const OPTIONAL = [
+  "webview/monaco.js",
+  "webview/monaco.css",
+  "webview/newLook.css",
+];
 // The chunk's markers count with the file it came out of in the version diff,
 // so an edit that followed Monaco into the chunk reads as kept, not lost.
 const ORIGIN = {
@@ -310,6 +315,16 @@ const INERT_MARKERS = {
     "/*ccup:cdisEnd*/",
   ],
 };
+// The markers a point's per-file entries share (see MONACO_JS in the
+// patcher): owed while one entry has them to write, and exempt only once
+// every entry reads inert (from 2.1.333 Claude Code frees its diff editors
+// itself).
+const INERT_GROUPS = [
+  {
+    ids: ["diffEdFree", "diffEdFreeMonaco"],
+    markers: ["/*ccup:diffEdFree*/", "/*ccup:diffEdFreeEnd*/"],
+  },
+];
 
 // Markers a size point emits only through its alternate form (see AltForm in
 // the patcher), which serves a build whose native value is no longer the
@@ -369,8 +384,17 @@ function mathFontsOnDisk(dir) {
 // count fell from 232 to 230 with nothing missed. It is checked against the
 // native stylesheet of its own install instead of against the previous build.
 const HOVER_KEY = "webview/index.css /*ccup:nohover*/";
-// The same gate over each stylesheet the build ships, the Monaco one included.
-const HOVER_SHEETS = ["webview/index.css", "webview/monaco.css"];
+// The copies of native rules the patch writes into the new look's stylesheet
+// (the raw markdown view's host), whose markers that stylesheet alone owes.
+const LOOK_COPY_RE = /\/\*ccup:rawMdLook\*\/[\s\S]*?\/\*ccup:rawMdLookEnd\*\//g;
+const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
+// The same gate over each stylesheet the build ships, the Monaco one and the
+// new look's included.
+const HOVER_SHEETS = [
+  "webview/index.css",
+  "webview/monaco.css",
+  "webview/newLook.css",
+];
 const hoverKey = (rel) => `${rel} /*ccup:nohover*/`;
 
 // The :hover pseudo-classes a native stylesheet holds in its selectors, counted
@@ -448,6 +472,10 @@ function auditInstall(P, install, expected) {
     const exempt = new Set([
       ...native.flatMap((s) => NATIVE_MARKERS[s.id] ?? []),
       ...inert.flatMap((s) => INERT_MARKERS[s.id] ?? []),
+      ...INERT_GROUPS.filter((g) =>
+        g.ids.every((id) => inert.some((s) => s.id === id)),
+      ).flatMap((g) => g.markers),
+      ...(files.includes("webview/newLook.css") ? [] : LOOK_COPY_MARKERS),
     ]);
     // An alternate-form marker is owed once any point it belongs to is served
     // by that form here (planSizeEnd is shared by the five plan points).
@@ -494,10 +522,17 @@ function auditInstall(P, install, expected) {
       counts,
       broken,
       fonts: mathFontsOnDisk(work),
+      // A copy the patch makes of a native rule (the raw view's host in the
+      // new look, see LOOK_COPY_RE) carries the rule's gate too, which no
+      // native :hover owes.
       hovers: [...owedHovers].map(([rel, owed]) => ({
         rel,
         owed,
-        gated: counts.get(hoverKey(rel)) ?? 0,
+        gated:
+          (counts.get(hoverKey(rel)) ?? 0) -
+          [...readFileSync(join(work, rel), "utf8").matchAll(LOOK_COPY_RE)]
+            .map((m) => m[0].split(HOVER_KEY.split(" ")[1]).length - 1)
+            .reduce((a, b) => a + b, 0),
       })),
     };
   } finally {
@@ -527,8 +562,9 @@ function regressions(older, newer) {
     // Not drift when the newer build ships the feature itself: the marker is
     // absent because nothing needed injecting.
     if (newer.exempt.has(key.split(" ")[1])) continue;
-    // Owed per native :hover, so checked per install instead.
-    if (key === HOVER_KEY) continue;
+    // Owed per native :hover, so checked per install and sheet instead.
+    if (key === HOVER_KEY || key.endsWith(` ${HOVER_KEY.split(" ")[1]}`))
+      continue;
     if (after < before) lost.push({ key, was: before, now: after });
   }
   return lost;

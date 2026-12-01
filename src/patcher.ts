@@ -46,6 +46,26 @@ const MARKER_FILE = "extension.js"; // must exist for a dir to count as an insta
 const MONACO_JS = "webview/monaco.js";
 const MONACO_CSS = "webview/monaco.css";
 
+// The chat's stylesheet, and the one Claude Code's new look (2.1.333 on, the
+// claudeCode.newLook setting or an experiment) links in its place: index.css's
+// rules in their order, with the new look's own interleaved among them. Every
+// point's edits to index.css go into newLook.css as well where a build ships
+// it, each worked out from that file's own text, and a point is current only
+// once both carry them.
+const INDEX_CSS = "webview/index.css";
+const NEW_LOOK_CSS = "webview/newLook.css";
+// The <body data-look> the webview has in that look, which a fix that steps
+// aside there reads as the page renders.
+const NEW_LOOK_ATTR = "new";
+// The files the edits a point declares for `file` land in, and the file whose
+// points a file takes.
+function lookFiles(file: string): string[] {
+  return file === INDEX_CSS ? [INDEX_CSS, NEW_LOOK_CSS] : [file];
+}
+function pointFile(target: string): string {
+  return target === NEW_LOOK_CSS ? INDEX_CSS : target;
+}
+
 const CONFIG_NS = "claudeCodeUiPatch";
 
 // Stock-value capture: the real native font-size values are read from the
@@ -1840,6 +1860,8 @@ function permNoWrapSet(c: string, on: boolean): string {
 // a focus change re-resolves that subtree's highlights alone.
 // An always-on fix rather than a knob: the native highlight is the browser's,
 // tied to no theme, so there is no native behavior worth keeping as an option.
+// The new look (see NEW_LOOK_CSS) is the exception: it colors selections
+// itself, so the line stays out of that look's sheet.
 // No anchor: both halves read only what VS Code provides, so every build takes
 // them, each as one marked line (see ALWAYS_POINTS).
 const SELECTION_MARKER = "/*ccup:selectionColors*/";
@@ -1921,7 +1943,9 @@ export function selectionColorsWebview(
 // sits 16px inside the chat container, so the 3px ring has room to paint.
 // An always-on fix rather than a knob: native applies this treatment to every
 // other focused input, so the card's bare border is an oversight with no
-// behavior worth keeping as an option (see ALWAYS_POINTS).
+// behavior worth keeping as an option (see ALWAYS_POINTS). The new look (see
+// NEW_LOOK_CSS) gives the composer a bare border too, so its sheet goes
+// without the ring.
 const PERM_RING_MARKER = "/*cc-ui-patch:permRing*/";
 const PERM_REQ_CSS_HASH_RE = /\.permissionRequestContainer_([-\w]+)\{/;
 
@@ -6301,8 +6325,15 @@ export function mentionRedrawInert(web: string): boolean {
 // Monaco's own removeDiffEditor does upstream. Any error leaves the editor
 // registered, as natively.
 //
+// From 2.1.333 Claude Code frees the editor itself: the cards' cleanup hands
+// it to a helper that disposes it, deletes its entry and fires the event. So
+// there the point writes nothing and reads inert, since the fragment would
+// only fire the event a second time.
+//
 // Found by structure (src/derive.ts): the class method addDiffEditor(<p>)
-// whose body sets this._diffEditors[<p>.getId()] to <p>.
+// whose body sets this._diffEditors[<p>.getId()] to <p>, and Claude Code's
+// release a plain function, not a class's method, that calls <q>.dispose() on
+// its first parameter <q> and deletes <service>._diffEditors[<q>.getId()].
 // ---------------------------------------------------------------------------
 const DEFREE_MARKER = "/*ccup:diffEdFree*/";
 const DEFREE_END = "/*ccup:diffEdFreeEnd*/";
@@ -6312,6 +6343,10 @@ const DEFREE_FILE = "webview/index.js";
 // How far ahead of the method its class may start (about 1,100 chars on
 // 2.1.285 to 2.1.312).
 const DEFREE_REACH = 20000;
+// How far ahead of its `_diffEditors` read Claude Code's release may start
+// (about 140 chars on 2.1.333), which keeps Monaco's own classes, read
+// through index.js before 2.1.331, out of reach.
+const DEFREE_NATIVE_REACH = 2000;
 
 // The release the fragment adds, with <p> the method's parameter.
 function diffEdFreeHook(p: string): string {
@@ -6383,8 +6418,8 @@ const diffEdFreeBuild = sdelMemo((native) => {
   return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
 });
 
-function diffEdFreePatch(native: string): string | null {
-  return diffEdFreeBuild(native);
+function diffEdFreePatch(native: string, read: BundleReader): string | null {
+  return diffEdFreeNative(read) ? null : diffEdFreeBuild(native);
 }
 // Whether the editor service this point amends sits in the install's other
 // Monaco file rather than this one (see MONACO_JS), so this entry has nothing
@@ -6397,10 +6432,68 @@ function defreeElsewhere(native: string, other: string | undefined): boolean {
   );
 }
 
+// Whether the webview bundle (index.js, this point's fragments aside) frees
+// its diff editors itself, as Claude Code does from 2.1.333 (see above).
+function defreeNativeIn(web: string): boolean {
+  for (const fn of unitsWith(
+    web,
+    "._diffEditors",
+    "function",
+    isFn,
+    DEFREE_NATIVE_REACH,
+  )) {
+    const q = fn.params.length >= 1 ? idName(fn.params[0]) : null;
+    if (!q || fn.body.type !== "BlockStatement") continue;
+    let disposes = false;
+    let deletes = false;
+    walkOwn(fn, (n) => {
+      if (
+        n.type === "CallExpression" &&
+        n.arguments.length === 0 &&
+        isMember(n.callee, q, "dispose")
+      )
+        disposes = true;
+      if (n.type !== "UnaryExpression" || n.operator !== "delete") return;
+      const m =
+        n.argument.type === "ChainExpression"
+          ? n.argument.expression
+          : n.argument;
+      const key =
+        m.type === "MemberExpression" && m.computed ? m.property : null;
+      if (
+        memberProp(m.object) === "_diffEditors" &&
+        key?.type === "CallExpression" &&
+        key.arguments.length === 0 &&
+        isMember(key.callee, q, "getId")
+      )
+        deletes = true;
+    });
+    if (disposes && deletes) return true;
+  }
+  return false;
+}
+const defreeNativeMemo = (() => {
+  let last: { web: string; native: boolean } | undefined;
+  return (web: string): boolean => {
+    if (last?.web !== web)
+      last = { web, native: defreeNativeIn(web.replace(DEFREE_FRAG_RE, "")) };
+    return last.native;
+  };
+})();
+function diffEdFreeNative(read: BundleReader): boolean {
+  const web = read(DEFREE_FILE);
+  return web !== undefined && defreeNativeMemo(web);
+}
+
 // The webview bundle, patched or not, as an apply writes this point into it,
-// or null when its site is gone (for the scratch leak harness and the repro).
+// or null when its site is gone (for the scratch leak harness and the repro),
+// and whether a webview bundle (index.js) frees its diff editors itself, where
+// an apply writes nothing (the repro then checks the native release alone).
 export function diffEdFreeWebview(web: string): string | null {
   return diffEdFreeBuild(web.replace(DEFREE_FRAG_RE, ""));
+}
+export function diffEdFreeInert(web: string): boolean {
+  return defreeNativeMemo(web);
 }
 
 // ---------------------------------------------------------------------------
@@ -6594,6 +6687,11 @@ export function heredocWebview(web: string): string | null {
 // of its place right before the <pre>, which is how a native rule hides it in
 // the question preview pane, so the JS half alone would show it there.
 //
+// The new look (2.1.333, see NEW_LOOK_CSS) pins the copy button itself: on
+// hover it goes sticky under the pinned prompt, a grid item of the block. So
+// in that look the rail is left out, read off <body data-look> as the block
+// renders, and the look's sheet carries none of the CSS half.
+//
 // webview/index.js, three fragments /*ccup:copyPin:<site>*/.../*ccup:copyPinEnd*/
 // in the code block component:
 //   open, close  wrap the copy button in a rail, an absolutely positioned,
@@ -6601,7 +6699,8 @@ export function heredocWebview(web: string): string | null {
 //                the button is position:sticky. A sticky box keeps its room in
 //                its parent's flow, so the rail is what lets the button ride
 //                the block's height while the block lays out as natively, and
-//                the rail's end is where the ride stops.
+//                the rail's end is where the ride stops. The new look keeps
+//                the button as it renders it.
 //   boot         the watch (ccupCopyPinWeb), started once per webview by the
 //                first code block that renders.
 //
@@ -6907,9 +7006,11 @@ function copyPinFind(c: string): CopyPinSite | null {
       },
       {
         pos: btn.start,
-        text: `${COPYPIN_OPEN}${jsx}("div",{className:"${COPYPIN_RAIL}",children:${COPYPIN_END}`,
+        text:
+          `${COPYPIN_OPEN}((ccupB)=>document.body.dataset.look==="${NEW_LOOK_ATTR}"?ccupB:` +
+          `${jsx}("div",{className:"${COPYPIN_RAIL}",children:ccupB}))(${COPYPIN_END}`,
       },
-      { pos: btn.end, text: `${COPYPIN_CLOSE}})${COPYPIN_END}` },
+      { pos: btn.end, text: `${COPYPIN_CLOSE})${COPYPIN_END}` },
     ],
   };
 }
@@ -18084,9 +18185,19 @@ const RAWMD_DIM = 0.4;
 // (left + width/2 is the column the dots share, since :before centers on it
 // too). The button rides that column, so both are read at build time rather
 // than hardcoded, and a build that drops either falls back to the content edge.
-const RAWMD_TL_RE = /\.timelineMessage_([-\w]+)\{([^}]*)\}/;
+// In the new look's sheet (see NEW_LOOK_CSS) that look's own rules win: a
+// narrower padding-left, and its dot's left, the dot keeping the classic
+// :before's width, while the line is a background drawn through the dot's
+// middle. The classic rule is the one a rule of its own selects.
+const RAWMD_TL_RE = /(?:^|\})\.timelineMessage_([-\w]+)\{([^}]*)\}/;
 const RAWMD_TL_AFTER_RE = (h: string): RegExp =>
   new RegExp(`\\.timelineMessage_${h}:after\\{([^}]*)\\}`);
+const RAWMD_TL_BEFORE_RE = (h: string): RegExp =>
+  new RegExp(`(?:^|\\})\\.timelineMessage_${h}:before\\{([^}]*)\\}`);
+const RAWMD_LOOK_TL_RE =
+  /\[data-look=new\] \.timelineMessage_([-\w]+)\{([^}]*)\}/;
+const RAWMD_LOOK_BEFORE_RE = (h: string): RegExp =>
+  new RegExp(`\\[data-look=new\\] \\.timelineMessage_${h}:before\\{([^}]*)\\}`);
 // The pin line's once-only guard on window, and the attribute numbering each
 // chat scroller for its rule.
 const RAWMD_PIN_FLAG = "__ccupRawMdPin";
@@ -18353,6 +18464,17 @@ function rawMdCssPx(body: string, prop: string): number | undefined {
 function rawMdRailLeft(css: string): number {
   const tl = css.match(RAWMD_TL_RE);
   if (!tl) return 0;
+  const look = css.match(RAWMD_LOOK_TL_RE);
+  if (look) {
+    const pad = rawMdCssPx(look[2], "padding-left");
+    const dot = css.match(RAWMD_LOOK_BEFORE_RE(look[1]));
+    const left = dot ? rawMdCssPx(dot[1], "left") : undefined;
+    const classic = css.match(RAWMD_TL_BEFORE_RE(tl[1]));
+    const width = classic ? rawMdCssPx(classic[1], "width") : undefined;
+    if (pad === undefined || left === undefined || width === undefined)
+      return 0;
+    return left + width / 2 - pad - RAWMD_BTN_SIZE / 2;
+  }
   const after = css.match(RAWMD_TL_AFTER_RE(tl[1]));
   if (!after) return 0;
   const pad = rawMdCssPx(tl[2], "padding-left");
@@ -18402,6 +18524,72 @@ function rawMdRailLeft(css: string): number {
 // clickable. z-index puts it in the
 // header's own layer, where tree order paints it on top: should an offset ever
 // go stale the button overlaps the header instead of vanishing under it.
+// The raw view's host wraps a markdown root, so a rule that selects the root
+// as its parent's direct child (`>.root_<hash>`) stops matching. The classic
+// stylesheet has none for a markdown root, while the new look's (see
+// NEW_LOOK_CSS) keys its replies on them: the variables a reply resets, the
+// code block's grid and its sticky copy button, the room above a leading
+// heading. So with the toggle on, each such rule of the new look gets a copy
+// right after it that reaches the root through the host, its own place in
+// the cascade and its specificity kept (the host under :where). A copy for a
+// root the host never wraps matches nothing. Each copy is marked
+// /*ccup:rawMdLook*/.../*ccup:rawMdLookEnd*/, so stripping them gives the
+// sheet back, and a copy carries the hover gate as its rule has it.
+const RAWMD_LOOK_MARK = "/*ccup:rawMdLook*/";
+const RAWMD_LOOK_END = "/*ccup:rawMdLookEnd*/";
+const RAWMD_LOOK_FRAG_RE =
+  /\/\*ccup:rawMdLook\*\/[\s\S]*?\/\*ccup:rawMdLookEnd\*\//g;
+const RAWMD_LOOK_CHILD = ">.root_";
+// The new look's rules naming a root as a direct child, each with the place
+// its copy goes and the copy, in a sheet free of the copies.
+function rawMdLookEdits(c: string): Edit[] {
+  const edits: Edit[] = [];
+  const tok = RAWMD_LOOK_CHILD;
+  for (let i = c.indexOf(tok); i >= 0; i = c.indexOf(tok, i + 1)) {
+    const open = c.indexOf("{", i);
+    const close = c.indexOf("}", i);
+    if (open < 0 || close < open) continue; // a body's, not a selector's
+    const from = Math.max(c.lastIndexOf("}", i), c.lastIndexOf("{", i)) + 1;
+    const items = splitTopLevel(c.slice(from, open)).filter(
+      (s) => s.includes(tok) && s.includes("[data-look="),
+    );
+    if (items.length) {
+      const host = `>:where(.${RAWMD_HOST_CLASS})${tok}`;
+      const sel = items.map((s) => s.split(tok).join(host)).join(",");
+      edits.push({
+        pos: close + 1,
+        text: `${RAWMD_LOOK_MARK}${sel}{${c.slice(open + 1, close)}}${RAWMD_LOOK_END}`,
+      });
+    }
+    i = close;
+  }
+  return edits;
+}
+function rawMdLookPresent(c: string): boolean {
+  return rawMdLookEdits(c.replace(RAWMD_LOOK_FRAG_RE, "")).length > 0;
+}
+function rawMdLookSet(c: string, on: boolean): string {
+  const s = c.replace(RAWMD_LOOK_FRAG_RE, "");
+  return on ? applyEdits(s, rawMdLookEdits(s)) : s;
+}
+// A selector list's items, split at its top-level commas.
+function splitTopLevel(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    else if (ch === "," && depth === 0) {
+      out.push(list.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  out.push(list.slice(from).trim());
+  return out;
+}
+
 function rawMdCssBuild(css: string): string | undefined {
   const railLeft = rawMdRailLeft(css);
   const rail =
@@ -18471,10 +18659,10 @@ interface TogglePoint {
   // install's files as bytes (a font the rule derives glyphs from).
   cssBuild?: (css: string, bytes: BytesReader) => string | undefined;
   // Optional edits in a file only some builds ship (the Monaco chunk, see
-  // MONACO_JS), written with the main edits: present() says the file holds
-  // their sites, in either form, and set() writes the form for on or off. A
-  // build without the file, or a file without the sites, leaves the state to
-  // the main file.
+  // MONACO_JS, or the new look's stylesheet, see NEW_LOOK_CSS), written with
+  // the main edits: present() says the file holds their sites, in either
+  // form, and set() writes the form for on or off. A build without the file,
+  // or a file without the sites, leaves the state to the main file.
   chunk?: {
     file: string;
     present: (c: string) => boolean;
@@ -18638,6 +18826,12 @@ const TOGGLE_POINTS: TogglePoint[] = [
     cssFile: "webview/index.css",
     cssMarker: RAWMD_CSS_MARKER,
     cssBuild: rawMdCssBuild,
+    // The new look's rules that the host would cut off a reply's root.
+    chunk: {
+      file: NEW_LOOK_CSS,
+      present: rawMdLookPresent,
+      set: rawMdLookSet,
+    },
   },
   {
     id: "histKeys",
@@ -18846,20 +19040,29 @@ function toggleStateStr(
   if (js === undefined || !togglePresent(js, t)) return undefined;
   const jsOn = toggleCurrentOn(js, t) ? "on" : "off";
   const chunk = toggleChunkState(read, t);
-  if (!t.cssFile || !t.cssMarker) return `${jsOn}${chunk}`;
-  const css = read(t.cssFile);
+  // The new look's copy of the main file, where the build ships one: "none"
+  // where it lacks the anchor.
+  const look = lookTwins(read, t.file)
+    .map(
+      (c) =>
+        `+look:${togglePresent(c, t) ? (toggleCurrentOn(c, t) ? "on" : "off") : "none"}`,
+    )
+    .join("");
+  if (!t.cssFile || !t.cssMarker) return `${jsOn}${look}${chunk}`;
   // "css" only when the EXACT current rule matches what we'd build now. A missing
   // rule is "nocss"; a rule that differs from the current build (e.g. a newer
   // patch version) is "stale" — both differ from "css" so they get re-applied.
-  let cssState = "nocss";
-  if (css !== undefined && css.includes(t.cssMarker)) {
+  const cssState = (css: string | undefined): string => {
+    if (css === undefined || !css.includes(t.cssMarker!)) return "nocss";
     const want = t.cssBuild ? t.cssBuild(css, bytesReader(dir)) : undefined;
-    cssState =
-      want !== undefined && cssMarkedLine(css, t.cssMarker) === want
-        ? "css"
-        : "stale";
-  }
-  return `${jsOn}+${cssState}${chunk}`;
+    return want !== undefined && cssMarkedLine(css, t.cssMarker!) === want
+      ? "css"
+      : "stale";
+  };
+  const lookCss = lookTwins(read, t.cssFile)
+    .map((c) => `+look${cssState(c)}`)
+    .join("");
+  return `${jsOn}${look}+${cssState(read(t.cssFile))}${lookCss}${chunk}`;
 }
 // The chunk's part of that string: "+chunk" or "+nochunk" when its file
 // holds exactly the on or the off form, "+chunkstale" for anything else, and
@@ -18881,8 +19084,55 @@ function toggleWantStr(
   const c = t.chunk ? read(t.chunk.file) : undefined;
   const chunk =
     c !== undefined && t.chunk!.present(c) ? (on ? "+chunk" : "+nochunk") : "";
-  if (!t.cssFile || !t.cssMarker) return `${js}${chunk}`;
-  return `${js}+${on ? "css" : "nocss"}${chunk}`;
+  const look = lookTwins(read, t.file)
+    .map(() => `+look:${js}`)
+    .join("");
+  if (!t.cssFile || !t.cssMarker) return `${js}${look}${chunk}`;
+  const css = on ? "css" : "nocss";
+  const lookCss = lookTwins(read, t.cssFile)
+    .map(() => `+look${css}`)
+    .join("");
+  return `${js}${look}+${css}${lookCss}${chunk}`;
+}
+// The new look's copies of `file` the build ships (see lookFiles), as the
+// pass has them.
+function lookTwins(read: BundleReader, file: string): string[] {
+  return lookFiles(file)
+    .slice(1)
+    .map(read)
+    .filter((c): c is string => c !== undefined);
+}
+// A point's file and the new look's copy where the build ships one, as the
+// pass has them: the first undefined where the file itself is absent.
+function lookContents(
+  read: BundleReader,
+  file: string,
+): (string | undefined)[] {
+  return [read(file), ...lookTwins(read, file)];
+}
+// The files an always-on fix is owed in, as the pass has them.
+function alwaysContents(
+  read: BundleReader,
+  a: AlwaysPoint,
+): (string | undefined)[] {
+  return a.notInNewLook ? [read(a.file)] : lookContents(read, a.file);
+}
+// Per-file states joined into one, for the reload cue: the file's own alone
+// where the build ships no copy, so an install without the new look keeps
+// the strings it had.
+function joinLook(states: (string | undefined)[]): string | undefined {
+  return states.length === 1
+    ? states[0]
+    : states.map((s) => s ?? "-").join("|");
+}
+// The furthest from current of a point's per-file states, by rank.
+function worstState<T extends { status: string }>(
+  states: T[],
+  rank: readonly string[],
+): T {
+  return states.reduce((a, b) =>
+    rank.indexOf(b.status) > rank.indexOf(a.status) ? b : a,
+  );
 }
 // Whether the install's build ships the toggle's feature itself (nativeOn).
 function toggleNative(read: BundleReader, t: TogglePoint): boolean {
@@ -18899,11 +19149,12 @@ function toggleLeftover(
   t: TogglePoint,
   dir: string,
 ): boolean {
-  const js = read(t.file);
-  if (js !== undefined && togglePresent(js, t) && toggleCurrentOn(js, t))
-    return true;
-  const css = t.cssFile && t.cssMarker ? read(t.cssFile) : undefined;
-  if (css !== undefined && css.includes(t.cssMarker!)) return true;
+  for (const js of lookContents(read, t.file))
+    if (js !== undefined && togglePresent(js, t) && toggleCurrentOn(js, t))
+      return true;
+  if (t.cssFile && t.cssMarker)
+    for (const css of lookContents(read, t.cssFile))
+      if (css !== undefined && css.includes(t.cssMarker)) return true;
   const chunk = t.chunk ? read(t.chunk.file) : undefined;
   if (chunk !== undefined && chunk !== t.chunk!.set(chunk, false)) return true;
   return t.nativeOwed?.(dir, read) ?? false;
@@ -18948,6 +19199,9 @@ interface AlwaysBase {
   // A file only some builds ship (the Monaco chunk, see MONACO_JS): a build
   // without it gives the point nothing to change, so it reads inert.
   optional?: true;
+  // A stylesheet fix the new look's sheet (see NEW_LOOK_CSS) goes without,
+  // since that look styles the same thing its own way.
+  notInNewLook?: true;
 }
 // One marked line appended to the file.
 interface AlwaysLine extends AlwaysBase {
@@ -18990,6 +19244,9 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: "webview/index.css",
     marker: PERM_RING_MARKER,
     build: permRingBuild,
+    // The new look takes the halo off the composer as well, so the card's
+    // bare border matches it there.
+    notInNewLook: true,
   },
   {
     kind: "line",
@@ -19090,6 +19347,9 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: "webview/index.css",
     marker: SELECTION_CSS_MARKER,
     build: selectionCssBuild,
+    // The new look colors selections itself (its accent behind a contrasting
+    // ink, the composer's and images' included), so its sheet keeps them.
+    notInNewLook: true,
   },
   {
     kind: "line",
@@ -19115,7 +19375,8 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: DEFREE_FILE,
     frags: DEFREE_FRAG_RE,
     patch: diffEdFreePatch,
-    inert: (native, read) => defreeElsewhere(native, read(MONACO_JS)),
+    inert: (native, read) =>
+      defreeElsewhere(native, read(MONACO_JS)) || diffEdFreeNative(read),
   },
   {
     kind: "inline",
@@ -19125,7 +19386,8 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     optional: true,
     frags: DEFREE_FRAG_RE,
     patch: diffEdFreePatch,
-    inert: (native, read) => defreeElsewhere(native, read(DEFREE_FILE)),
+    inert: (native, read) =>
+      defreeElsewhere(native, read(DEFREE_FILE)) || diffEdFreeNative(read),
   },
   {
     kind: "inline",
@@ -19311,6 +19573,8 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: COPYPIN_CSS_FILE,
     frags: COPYPIN_FRAG_RE,
     patch: copyPinCssPatch,
+    // The new look pins the button itself (see the sticky copy button notes).
+    notInNewLook: true,
   },
   {
     kind: "inline",
@@ -20258,10 +20522,14 @@ const INJECT_POINTS: InjectPoint[] = [
         v === "right"
           ? "position:static !important;margin-left:auto !important"
           : "position:static !important;margin-right:auto !important";
+      // Scoped to the prompt's own expandable: the new look (2.1.333) also
+      // puts the expand class on the chevron of the one-line preview a pinned
+      // prompt shows, which that look places itself.
+      const box = `.expandableContainer_${hash}`;
       return cssApplyLine(
         c,
         SHOW_MORE_MARKER,
-        `${SHOW_MORE_MARKER}.expandButton_${hash}{${expand}}.collapseButton_${hash}{${collapse}}`,
+        `${SHOW_MORE_MARKER}${box} .expandButton_${hash}{${expand}}${box} .collapseButton_${hash}{${collapse}}`,
       );
     },
     remove: (c) => cssRemoveLine(c, SHOW_MORE_MARKER),
@@ -20929,17 +21197,21 @@ function digestOf(s: string | undefined): string | undefined {
 function diskStates(ext: ClaudeExt, read: BundleReader): DiskStates {
   const m: DiskStates = new Map();
   for (const p of PATCH_POINTS) {
-    const content = read(p.file);
-    m.set(p.id, content ? pointCurrentPx(content, p) : undefined);
+    const px = lookContents(read, p.file).map((c) =>
+      c ? pointCurrentPx(c, p) : undefined,
+    );
+    m.set(p.id, joinLook(px));
   }
   for (const t of TOGGLE_POINTS) {
     m.set(t.id, toggleStateStr(read, t, ext.dir));
   }
   for (const ip of INJECT_POINTS) {
-    m.set(ip.id, injectStateStr(read(ip.file), ip));
+    const s = lookContents(read, ip.file).map((c) => injectStateStr(c, ip));
+    m.set(ip.id, joinLook(s));
   }
   for (const a of ALWAYS_POINTS) {
-    m.set(a.id, digestOf(alwaysStateStr(read(a.file), a)));
+    const s = alwaysContents(read, a).map((c) => alwaysStateStr(c, a));
+    m.set(a.id, digestOf(joinLook(s)));
   }
   return m;
 }
@@ -20951,48 +21223,59 @@ export function analyze(
   cache?: ReadCache,
 ): PointState[] {
   const read = cacheReader(ext, cache);
-  return PATCH_POINTS.map((p): PointState => {
-    const content = read(p.file);
-    const form = content === undefined ? undefined : pointForm(content, p);
-    const base = {
-      id: p.id,
-      label: p.label,
-      section: p.section,
-      ...(form === "alt" ? { alt: true as const } : {}),
-    };
-    if (content === undefined || !form) {
-      return { ...base, status: "missing" };
-    }
-    const stockNum = stockPxFor(p, capture, form);
-    // undefined = native (the setting is 0); any px is pinned, stock or not.
-    const want = sizes[p.id] > 0 ? formatPx(sizes[p.id]) : undefined;
-    const cur = pointCurrentPx(content, p, form);
-    // A bare-number own slot reads its stock number at native, the same bytes
-    // a pin at that number writes, so either setting finds it current. Every
-    // other form, the alternate one included, reads native as undefined.
-    const isStock =
-      p.style === "number" && form === "own"
-        ? cur === formatPx(stockNum)
-        : cur === undefined;
+  // Over the point's file and the new look's copy (see lookFiles).
+  return PATCH_POINTS.map((p) =>
+    worstState(
+      lookContents(read, p.file).map((c) => pointStateIn(c, p, sizes, capture)),
+      ["current", "stock", "custom", "missing"],
+    ),
+  );
+}
+function pointStateIn(
+  content: string | undefined,
+  p: PatchPoint,
+  sizes: SizeMap,
+  capture: StockCapture,
+): PointState {
+  const form = content === undefined ? undefined : pointForm(content, p);
+  const base = {
+    id: p.id,
+    label: p.label,
+    section: p.section,
+    ...(form === "alt" ? { alt: true as const } : {}),
+  };
+  if (content === undefined || !form) {
+    return { ...base, status: "missing" };
+  }
+  const stockNum = stockPxFor(p, capture, form);
+  // undefined = native (the setting is 0); any px is pinned, stock or not.
+  const want = sizes[p.id] > 0 ? formatPx(sizes[p.id]) : undefined;
+  const cur = pointCurrentPx(content, p, form);
+  // A bare-number own slot reads its stock number at native, the same bytes
+  // a pin at that number writes, so either setting finds it current. Every
+  // other form, the alternate one included, reads native as undefined.
+  const isStock =
+    p.style === "number" && form === "own"
+      ? cur === formatPx(stockNum)
+      : cur === undefined;
 
-    if (want === undefined && isStock)
-      return { ...base, status: "current", px: `${stockNum}` };
-    if (want !== undefined && cur === want)
-      return { ...base, status: "current", px: cur };
-    if (isStock)
-      return {
-        ...base,
-        status: "stock",
-        px: `${stockNum}`,
-        want: want ?? "native",
-      };
+  if (want === undefined && isStock)
+    return { ...base, status: "current", px: `${stockNum}` };
+  if (want !== undefined && cur === want)
+    return { ...base, status: "current", px: cur };
+  if (isStock)
     return {
       ...base,
-      status: "custom",
-      px: cur ?? `${stockNum}`,
+      status: "stock",
+      px: `${stockNum}`,
       want: want ?? "native",
     };
-  });
+  return {
+    ...base,
+    status: "custom",
+    px: cur ?? `${stockNum}`,
+    want: want ?? "native",
+  };
 }
 
 // "native" = this build ships the feature itself (see nativeOn), so the point is
@@ -21058,31 +21341,40 @@ export function analyzeAlways(
   cache?: ReadCache,
 ): AlwaysState[] {
   const read = cacheReader(ext, cache);
-  return ALWAYS_POINTS.map((a): AlwaysState => {
-    const base = { id: a.id, label: a.label };
-    const c = read(a.file);
-    if (c === undefined)
-      return { ...base, status: a.optional ? "inert" : "missing" };
-    if (a.kind === "line") {
-      const want = a.build(c);
-      const cur = cssMarkedLine(c, a.marker);
-      if (want === undefined) {
-        if (cur !== undefined) return { ...base, status: "stock" };
-        return { ...base, status: a.inert?.(c, read) ? "inert" : "missing" };
-      }
-      return { ...base, status: cur === want ? "current" : "stock" };
+  // Over the point's file and the new look's copy (see lookFiles).
+  return ALWAYS_POINTS.map((a): AlwaysState =>
+    worstState(
+      alwaysContents(read, a).map((c) => ({
+        id: a.id,
+        label: a.label,
+        status: alwaysStatusIn(c, a, read),
+      })),
+      ["inert", "current", "stock", "missing"],
+    ),
+  );
+}
+function alwaysStatusIn(
+  c: string | undefined,
+  a: AlwaysPoint,
+  read: BundleReader,
+): AlwaysStatus {
+  if (c === undefined) return a.optional ? "inert" : "missing";
+  if (a.kind === "line") {
+    const want = a.build(c);
+    const cur = cssMarkedLine(c, a.marker);
+    if (want === undefined) {
+      if (cur !== undefined) return "stock";
+      return a.inert?.(c, read) ? "inert" : "missing";
     }
-    const native = c.replace(a.frags, "");
-    const want = a.patch(native, read);
-    if (want === null) {
-      if (c !== native) return { ...base, status: "stock" };
-      return {
-        ...base,
-        status: a.inert?.(native, read) ? "inert" : "missing",
-      };
-    }
-    return { ...base, status: c === want ? "current" : "stock" };
-  });
+    return cur === want ? "current" : "stock";
+  }
+  const native = c.replace(a.frags, "");
+  const want = a.patch(native, read);
+  if (want === null) {
+    if (c !== native) return "stock";
+    return a.inert?.(native, read) ? "inert" : "missing";
+  }
+  return c === want ? "current" : "stock";
 }
 
 export type InjectStatus = "current" | "stock" | "custom" | "missing" | "inert";
@@ -21106,17 +21398,22 @@ export function analyzeInjects(
   return INJECT_POINTS.map((ip): InjectState => {
     const base = { id: ip.id, label: ip.label, section: ip.section };
     const want = readInject(ip);
-    const content = read(ip.file);
-    if (content !== undefined && ip.inert?.(content)) {
-      return { ...base, status: "inert", value: want };
-    }
-    if (content === undefined || !ip.present(content)) {
-      return { ...base, status: "missing", value: want };
-    }
-    const cur = ip.current(content);
-    if (injectEq(cur, want)) return { ...base, status: "current", value: want };
-    if (cur === undefined) return { ...base, status: "stock", value: want };
-    return { ...base, status: "custom", value: want };
+    // Over the point's file and the new look's copy (see lookFiles).
+    const status = (content: string | undefined): InjectStatus => {
+      if (content !== undefined && ip.inert?.(content)) return "inert";
+      if (content === undefined || !ip.present(content)) return "missing";
+      const cur = ip.current(content);
+      if (injectEq(cur, want)) return "current";
+      return cur === undefined ? "stock" : "custom";
+    };
+    return worstState(
+      lookContents(read, ip.file).map((c) => ({
+        ...base,
+        status: status(c),
+        value: want,
+      })),
+      ["inert", "current", "stock", "custom", "missing"],
+    );
   });
 }
 
@@ -21215,8 +21512,11 @@ export function applyPatch(
       seed(file, undefined);
       continue;
     }
+    // The file whose points this one takes (the new look's stylesheet takes
+    // index.css's, see lookFiles).
+    const src = pointFile(file);
     let out = content;
-    for (const p of pointsByFile.get(file) ?? []) {
+    for (const p of pointsByFile.get(src) ?? []) {
       const form = pointForm(out, p);
       if (!form) continue;
       // undefined = native (the setting is 0); any px is pinned, stock or not.
@@ -21235,7 +21535,7 @@ export function applyPatch(
         );
       }
     }
-    for (const ip of injectsByFile.get(file) ?? []) {
+    for (const ip of injectsByFile.get(src) ?? []) {
       if (!ip.present(out)) continue;
       const want = readInject(ip);
       const cur = ip.current(out);
@@ -21249,7 +21549,7 @@ export function applyPatch(
         );
       }
     }
-    for (const t of togglesByFile.get(file) ?? []) {
+    for (const t of togglesByFile.get(src) ?? []) {
       if (!togglePresent(out, t)) continue;
       // A build that ships the feature is owed none of it (see nativeOn).
       const wantOn = toggles[t.id] && !t.nativeOn?.(out);
@@ -21263,7 +21563,7 @@ export function applyPatch(
       }
     }
     for (const t of TOGGLE_POINTS) {
-      if (t.cssFile !== file || !t.cssMarker || !t.cssBuild) continue;
+      if (t.cssFile !== src || !t.cssMarker || !t.cssBuild) continue;
       const wantOn = toggles[t.id] && !toggleNative(read, t);
       const rule = wantOn ? t.cssBuild(out, bytesReader(ext.dir)) : undefined;
       const next = rule
@@ -21290,8 +21590,11 @@ export function applyPatch(
     // rest as this pass has them.
     const readHere: BundleReader = (rel) => (rel === file ? out : read(rel));
     for (const a of ALWAYS_POINTS) {
-      if (a.file !== file) continue;
-      const next = alwaysApply(out, a, readHere);
+      if (a.file !== src) continue;
+      const next =
+        file !== src && a.notInNewLook
+          ? { out: alwaysRestore(out, a), on: false }
+          : alwaysApply(out, a, readHere);
       if (next.out === out) continue;
       out = next.out;
       changed.push(`${a.label} ${next.on ? "applied" : "native"}`);
@@ -21316,17 +21619,18 @@ export function applyPatch(
 }
 
 // Every file any point, toggle (including a toggle's CSS side-effect), or
-// injection touches.
+// injection touches, the new look's stylesheet included (see lookFiles).
 function allPatchedFiles(): Set<string> {
   const files = new Set<string>();
-  for (const p of PATCH_POINTS) files.add(p.file);
+  const add = (f: string) => lookFiles(f).forEach((x) => files.add(x));
+  for (const p of PATCH_POINTS) add(p.file);
   for (const t of TOGGLE_POINTS) {
-    files.add(t.file);
-    if (t.cssFile) files.add(t.cssFile);
-    if (t.chunk) files.add(t.chunk.file);
+    add(t.file);
+    if (t.cssFile) add(t.cssFile);
+    if (t.chunk) add(t.chunk.file);
   }
-  for (const ip of INJECT_POINTS) files.add(ip.file);
-  for (const a of ALWAYS_POINTS) files.add(a.file);
+  for (const ip of INJECT_POINTS) add(ip.file);
+  for (const a of ALWAYS_POINTS) add(a.file);
   return files;
 }
 
@@ -21347,8 +21651,9 @@ export function restorePatch(
     } catch {
       continue;
     }
+    const src = pointFile(file);
     let out = content;
-    for (const p of pointsByFile.get(file) ?? []) {
+    for (const p of pointsByFile.get(src) ?? []) {
       const form = pointForm(out, p);
       if (!form) continue;
       const next = pointRestore(out, p, stockValueFor(p, capture), form);
@@ -21357,7 +21662,7 @@ export function restorePatch(
         changed.push(`${p.label} restored`);
       }
     }
-    for (const ip of injectsByFile.get(file) ?? []) {
+    for (const ip of injectsByFile.get(src) ?? []) {
       if (!ip.present(out)) continue;
       const next = ip.remove(out);
       if (next !== out) {
@@ -21365,7 +21670,7 @@ export function restorePatch(
         changed.push(`${ip.label} restored`);
       }
     }
-    for (const t of togglesByFile.get(file) ?? []) {
+    for (const t of togglesByFile.get(src) ?? []) {
       if (!togglePresent(out, t)) continue;
       const next = toggleSet(out, t, t.defaultOn);
       if (next !== out) {
@@ -21374,7 +21679,7 @@ export function restorePatch(
       }
     }
     for (const t of TOGGLE_POINTS) {
-      if (t.cssFile !== file || !t.cssMarker) continue;
+      if (t.cssFile !== src || !t.cssMarker) continue;
       const next = cssRemoveLine(out, t.cssMarker);
       if (next !== out) {
         out = next;
@@ -21390,7 +21695,7 @@ export function restorePatch(
       }
     }
     for (const a of ALWAYS_POINTS) {
-      if (a.file !== file) continue;
+      if (a.file !== src) continue;
       const next = alwaysRestore(out, a);
       if (next !== out) {
         out = next;
@@ -21424,7 +21729,7 @@ const POINT_FILES: ReadonlyMap<string, readonly string[]> = (() => {
   const add = (id: string, ...files: (string | undefined)[]) =>
     m.set(
       id,
-      files.filter((f): f is string => f !== undefined),
+      files.filter((f): f is string => f !== undefined).flatMap(lookFiles),
     );
   for (const p of PATCH_POINTS) add(p.id, p.file);
   for (const t of TOGGLE_POINTS) add(t.id, t.file, t.cssFile, t.chunk?.file);

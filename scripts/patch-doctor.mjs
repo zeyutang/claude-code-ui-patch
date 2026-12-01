@@ -49,8 +49,13 @@ const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
 // The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
-// index.css; older builds have no such files.
-const OPTIONAL = ["webview/monaco.js", "webview/monaco.css"];
+// index.css, and the new look's stylesheet (2.1.333); older builds have no
+// such files.
+const OPTIONAL = [
+  "webview/monaco.js",
+  "webview/monaco.css",
+  "webview/newLook.css",
+];
 const filesOf = (dir) => [
   ...REQUIRED,
   ...OPTIONAL.filter((rel) => existsSync(join(dir, rel))),

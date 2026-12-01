@@ -10,6 +10,8 @@
   - a dismissed banner staying away in the window's other Claude Code views and after a view reload
   - the session list's buttons sitting clear of the list's scrollbar
 - In a reopened conversation, each `Compacted chat` row now sits where the summarized turns end, ahead of the messages that compaction kept.
+- Claude Code's new look (`claudeCode.newLook`, 2.1.333 and later) now takes the patch's chat styles too, from fonts and sizes to the find bar and the raw markdown button.
+  The look keeps its own selection colors, permission focus ring, and sticky copy button, and `chatRawMarkdownButton` no longer upsets the layout of its replies.
 
 ## 1.7.7
 

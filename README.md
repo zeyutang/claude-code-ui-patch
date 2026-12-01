@@ -31,7 +31,7 @@ Patch Claude Code VS Code extension UI to provide finegrained settings for vario
 
 Claude Code 2.1.333 and later can show a new look of the chat (`claudeCode.newLook`), and this extension keeps a set of patches for each look, applied in the look Claude Code shows.
 Settings live under the `claudeCodeUiPatch.*` namespace (prefix omitted below), the new look's under `claudeCodeUiPatch.newLook.*`, and each defaults to Claude Code's native value.
-The new look keeps Claude Code's own typography, so its set holds behavior and fixes alone.
+The new look keeps Claude Code's own typography, sized off `chat.fontSize`, so its set sizes only the agent response, in em of `chat.fontSize`, and otherwise holds behavior and fixes.
 Each tree shows every knob, what it targets, and what scales with what: an indented child follows its parent until you give it a value.
 The exception is each tree's "Always applied" group, which has no setting: it fills in what the native interface leaves out, so installing the patch is the opt-in and uninstalling it is the undo.
 
@@ -40,6 +40,12 @@ The exception is each tree's "Always applied" group, which has no setting: it fi
 ```text
 chat.fontSize & chat.fontFamily        # native VS Code settings, which the new look's text follows
 chat.editor.fontSize                   # native VS Code setting, which the new look's code follows
+
+Chat Panel and Tab                     # settings under newLook.*, chat history only
+   ├── chatHistoryFontSizeEm           # agent response, em of chat.fontSize, 0 -> native (1em)
+   ├── chatHistoryFontFamily           # agent response font, empty -> native
+   └── chatInputHistoryMarkdown        # sent messages: code, bold, italic as Markdown, if On
+                                       #   (Claude Code 2.1.334+ draws the code itself)
 
 Behavior                               # settings under newLook.*, e.g. newLook.chatFindBar
    ├── chatFindBar                     # working Cmd/Ctrl+F find bar in the chat, if On

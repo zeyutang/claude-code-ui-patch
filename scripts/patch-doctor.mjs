@@ -87,6 +87,11 @@ const PROBES = [
     "window.__ccupThemeObs",
     "only after a diff card renders",
   ],
+  [
+    "chatInputHistoryMarkdown",
+    "window.__ccupUserMd",
+    "new look only, once a sent message renders",
+  ],
 ];
 
 function userDir() {

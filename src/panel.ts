@@ -179,21 +179,42 @@ export class PatchPanel {
       </div>`;
   }
 
+  // The size a look's em knobs count in (1em), chat.fontSize, on a line of
+  // its own: a box to type a size into, which sets it on Enter or on leaving
+  // the box (Escape puts the size back), and no arrows, since every em knob
+  // moves with it.
+  private baseHtml(k: Knob): string {
+    const { cls: dotClass, title: dotTitle } = dotInfo(k);
+    const id = `em-base-${k.look}`;
+    return `      <div class="knob em-base" data-id="${k.id}" data-min="${k.min}" data-max="${k.max}" data-unit="${k.unit}">
+        <span class="dot-slot"><span class="dot ${dotClass}" title="${dotTitle}">●</span></span>
+        <label class="label" for="${id}"><b>1em</b> = <code>chat.fontSize</code></label>
+        <span class="controls"><span class="em-field"><input id="${id}" class="em-box" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="${k.px}" data-value="${k.px}" title="Type a size and press Enter"><span class="em-unit">${k.unit}</span></span></span>
+      </div>`;
+  }
+
   // One look's rows, by section, with a divider between sections (above every
   // group after the first), not under each title, so section headings read as
   // headings, not underlines. Each section's rows get their own box, so the row
-  // stripes restart under every heading.
+  // stripes restart under every heading. A section's 1em line comes first,
+  // outside the stripes.
   private sectionsHtml(view: LookView): string {
-    const groups = SECTION_ORDER.map((sec) => ({
-      sec,
-      knobs: view.knobs.filter(
+    const groups = SECTION_ORDER.map((sec) => {
+      const knobs = view.knobs.filter(
         (k) => k.section === sec && !HIDDEN_KNOBS.has(k.id),
-      ),
-    })).filter((g) => g.knobs.length);
+      );
+      return {
+        sec,
+        base: knobs.filter((k) => k.base),
+        knobs: knobs.filter((k) => !k.base),
+      };
+    }).filter((g) => g.knobs.length || g.base.length);
     return groups
       .map(
         (g, i) =>
-          `${i > 0 ? '    <hr class="divider">\n' : ""}    <h2>${g.sec}</h2>\n    <div class="knob-group">\n${g.knobs
+          `${i > 0 ? '    <hr class="divider">\n' : ""}    <h2>${g.sec}</h2>\n${g.base
+            .map((k) => `${this.baseHtml(k)}\n`)
+            .join("")}    <div class="knob-group">\n${g.knobs
             .map((k) => this.knobHtml(k))
             .join("\n")}\n    </div>`,
       )
@@ -335,12 +356,22 @@ ${previews}  </div>
       if (!pane) return;
       const c = p.chat, pl = p.plan;
       if (p.look === 'new') {
-        // The new look's own sizes: chat.fontSize for the chat, and code at
-        // chat.editor.fontSize, or 0.9 of the chat text at its default.
-        const code = p.chosenCodePx != null ? p.chosenCodePx : 0.9 * c.inputSizePx;
+        // The new look's own sizes: chat.fontSize (1em) for the chat, the
+        // response at its em of it in its family, and code at
+        // chat.editor.fontSize, or 0.9 of the response's text at its default.
+        // A code block's label stays chrome, at 0.85 of the chat text.
+        const reply = c.agentSizePx;
+        const code = p.chosenCodePx != null ? p.chosenCodePx : 0.9 * reply;
         pvStyle(pane, '.pv-new-chat', c.inputSizePx, null);
+        pvStyle(pane, '.pv-new-reply', reply, c.agentFamily);
         pvStyle(pane, '.pv-new-code', code, null);
-        pvSetVal(pane, 'newChat', pvPx(c.inputSizePx) + ' · native');
+        pvStyle(pane, '.pv-new-lang', 0.85 * c.inputSizePx, null);
+        // The prompt as typed, with its code drawn where the look draws it
+        // itself, or in Markdown.
+        const md = c.userMarkdown ? 'all' : p.nativePromptCode ? 'code' : 'plain';
+        pane.querySelectorAll('.pv-md').forEach(function (el) { el.hidden = el.dataset.md !== md; });
+        pvSetVal(pane, 'newUser', pvPx(c.inputSizePx) + ' · native' + (c.userMarkdown ? ' · Markdown' : ''));
+        pvSetVal(pane, 'newReply', pvPx(reply) + ' (' + fmt(c.agentEm) + 'em) · ' + pvLabel(c.agentFamily));
         pvSetVal(pane, 'newCode', pvPx(code) + ' · native');
         return;
       }
@@ -434,6 +465,39 @@ ${previews}  </div>
       vscode.postMessage({ command: cmd, key: el.dataset.key, look: look });
     });
 
+    // The 1em line's box: a typed size goes out on Enter or when the box loses
+    // focus, clamped to the row's range. Anything not a number, and Escape,
+    // put back the size in place. Only a box typed into sends, so a size that
+    // changed elsewhere while the box had focus is not sent back.
+    function isBox(el) { return !!(el && el.classList && el.classList.contains('em-box')); }
+    function baseCommit(box) {
+      const cur = box.dataset.value;
+      if (!box.dataset.typed) { box.value = cur; return; }
+      delete box.dataset.typed;
+      const knob = box.closest('.knob');
+      const n = parseFloat(box.value.replace(',', '.'));
+      if (!isFinite(n)) { box.value = cur; return; }
+      const next = Math.round(Math.min(parseFloat(knob.dataset.max), Math.max(parseFloat(knob.dataset.min), n)) * 100) / 100;
+      box.value = fmt(next);
+      if (fmt(next) === cur) return;
+      const look = lookOf(knob);
+      box.dataset.value = fmt(next);
+      pending[look + ':' + knob.dataset.id] = fmt(next);
+      vscode.postMessage({ command: 'nativeSet', target: knob.dataset.id, value: next, look: look });
+    }
+    document.addEventListener('input', function (e) {
+      if (isBox(e.target)) e.target.dataset.typed = '1';
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!isBox(e.target)) return;
+      const box = e.target;
+      if (e.key === 'Enter') { e.preventDefault(); baseCommit(box); box.select(); }
+      else if (e.key === 'Escape') { e.preventDefault(); delete box.dataset.typed; box.value = box.dataset.value; box.select(); }
+    });
+    document.addEventListener('focusout', function (e) {
+      if (isBox(e.target)) baseCommit(e.target);
+    });
+
     window.addEventListener('message', function (e) {
       const m = e.data;
       if (!m || m.type !== 'sync') return;
@@ -448,6 +512,13 @@ ${previews}  </div>
           const unit = knob.dataset.unit || '';
           if (pending[key] === undefined) { pxEl.textContent = k.px + unit; }
           else if (pending[key] === k.px) { pxEl.textContent = k.px + unit; delete pending[key]; }
+        }
+        // The 1em box keeps what is being typed into it.
+        const box = knob.querySelector('.em-box');
+        if (box && (pending[key] === undefined || pending[key] === k.px)) {
+          delete pending[key];
+          box.dataset.value = k.px;
+          if (!box.dataset.typed) box.value = k.px;
         }
         const tg = knob.querySelector('.btn-toggle');
         if (tg && typeof k.on === 'boolean') {
@@ -643,18 +714,23 @@ ${chat}${plan}`;
 
 // The new look's live preview: Claude Code's own typography in that look, as
 // its native sizes set it (chat.fontSize for the chat, chat.editor.fontSize
-// for code, 0.9 of the chat text at that setting's default), drawn in the
-// look's shapes: a prompt in a full-width bubble, a reply on the thread with
-// its dot, inline code, and a code block under its language label.
+// for code, 0.9 of the text around it at that setting's default), with the
+// response at its own em of chat.fontSize and in its own family, drawn in the
+// look's shapes: a prompt in a full-width bubble (as typed, with its code drawn
+// where the look draws it itself, or in Markdown), a reply on the thread with
+// its dot, inline code, and a code block under its language label. The prompt
+// as typed writes its backticks as &#96;, which this template literal would
+// otherwise take for its own end.
 function previewNewHtml(): string {
   return `      <h2 class="pv-title">Live Preview</h2>
-      <div class="pv-note">The new look keeps Claude Code's own typography, which follows VS Code's chat.fontSize and chat.editor.fontSize. Its behaviors are not in this preview.</div>
+      <div class="pv-note">The new look keeps Claude Code's own typography, sized off VS Code's chat.fontSize (1em) and chat.editor.fontSize, and the agent response can take a size in em and a family of its own. Its behaviors are not in this preview.</div>
       <hr class="divider">
       <h2>Chat Panel or Tab</h2>
-      <div class="pv-cap">Chat text <span class="pv-cap-val" data-val="newChat"></span> | Code <span class="pv-cap-val" data-val="newCode"></span></div>
+      <div class="pv-cap">User message <span class="pv-cap-val" data-val="newUser"></span></div>
+      <div class="pv-cap">Agent response <span class="pv-cap-val" data-val="newReply"></span> | Code <span class="pv-cap-val" data-val="newCode"></span></div>
       <div class="pv-new">
-        <div class="pv-new-prompt pv-new-chat">This is the message you sent.</div>
-        <div class="pv-new-reply pv-new-chat">
+        <div class="pv-new-prompt pv-new-chat"><span class="pv-md" data-md="plain">This is the message you sent, with &#96;code&#96; and **bold**.</span><span class="pv-md" data-md="code" hidden>This is the message you sent, with <code class="pv-md-code">code</code> and **bold**.</span><span class="pv-md" data-md="all" hidden>This is the message you sent, with <code class="pv-md-code">code</code> and <strong>bold</strong>.</span></div>
+        <div class="pv-new-reply">
           <p>This is paragraph 1 of a reply, with <code class="pv-new-inline">helloWorld()</code> inline.</p>
           <p>This is paragraph 2: the new look draws <strong>bold</strong> at 600.</p>
           <div class="pv-new-block"><div class="pv-new-lang">TypeScript</div><pre class="pv-new-code"><code>function greet(name) {\n  return "Hello, " + name;\n}</code></pre></div>
@@ -719,6 +795,15 @@ const baseCss = `
   .knob .btn-toggle.on:hover { background: var(--vscode-button-hoverBackground); }
   .knob .btn-toggle.off:hover { background: var(--vscode-button-secondaryHoverBackground); }
   .knob .btn-native { display: block; width: 100%; text-align: center; border-radius: 2px; padding: 3px 0; font-size: inherit; font-weight: 600; cursor: default; background: transparent; color: var(--vscode-descriptionForeground); border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
+  /* The 1em line: chat.fontSize above a section's rows and outside their
+     stripes, its size in a box (as wide as a row's value) that takes a typed
+     number. */
+  .em-base { margin-bottom: 4px; }
+  .em-base .label code { font-family: var(--vscode-editor-font-family); font-size: .92em; }
+  .em-field { display: inline-flex; align-items: baseline; box-sizing: border-box; width: 72px; padding: 1px 6px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); cursor: text; }
+  .em-field:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  .em-box { flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 0; border: none; outline: none; background: transparent; color: inherit; font: inherit; font-family: var(--vscode-editor-font-family); font-variant-numeric: tabular-nums; text-align: right; }
+  .em-unit { flex: none; margin-left: 1px; font-family: var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground); }
   .actions { margin-top: 12px; display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; }
   .divider { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 9px 0; }
   /* Every header status is a full-width banner so the strip never changes height
@@ -813,7 +898,11 @@ const baseCss = `
   .pv-new-reply strong { font-weight: 600; }
   .pv-new-inline { font-family: var(--vscode-editor-font-family); font-size: .9em; padding: 0 3px; border-radius: 4px; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.15)); }
   .pv-new-block { border: 1px solid var(--vscode-panel-border); border-radius: 8px; overflow: hidden; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.08)); }
-  .pv-new-lang { padding: 4px 12px 0; font-size: .85em; color: var(--vscode-descriptionForeground); }
+  .pv-new-lang { padding: 4px 12px 0; font-family: var(--vscode-font-family); font-size: .85em; color: var(--vscode-descriptionForeground); }
+  /* A sent message in Markdown: inline code and bold as the look draws them
+     in a response. */
+  .pv-md-code { font-family: var(--vscode-editor-font-family); font-size: .9em; padding: 0 3px; border-radius: 4px; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.15)); }
+  .pv-new-prompt strong { font-weight: 600; }
   .pv-new-code { margin: 0; padding: 4px 12px 10px; white-space: pre; overflow-x: auto; font-family: var(--vscode-editor-font-family); }
   .pv-new-code code { font-family: inherit; }
   .pv-new-input { padding: 10px 12px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 12px; color: var(--vscode-input-placeholderForeground, var(--vscode-descriptionForeground)); }

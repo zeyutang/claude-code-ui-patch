@@ -1,7 +1,11 @@
 # Changelog
 
-## 1.7.9
+## Unreleased
 
+- Working again on Claude Code 2.1.333 and later:
+  - the plan preview's text, comment quote, and comment box sizes
+  - the plan preview's Add Comment button keeping the interface font with `planPreviewFontFamily` set
+- In Claude Code's new look (`claudeCode.newLook`), the plan preview's comment quote, comment box, and comment badge sizes now apply too, and inline code there follows `planPreviewCodeBlockFontSize`.
 - Selected text in Claude Code's new look (`claudeCode.newLook`) now takes the editor's selection colors as well, the input box and images included (always applied).
 
 ## 1.7.8

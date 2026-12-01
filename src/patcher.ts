@@ -392,33 +392,165 @@ const DIFF_FONT_ALT: AltForm = {
   },
 };
 
+// The plan preview is one page in extension.js, a template whose own
+// stylesheet is the <style> element ahead of the comment popup's markup.
+// Claude Code 2.1.333 gave it a second look: a stylesheet of its own, a CSS
+// template literal elsewhere in the bundle that the host splices into the
+// page's head after the page's own rules, in that look only. It restyles the
+// page's elements under the same selectors, so a selector is no longer unique
+// in the bundle, and the first match can be the look's rule, which the old
+// look never loads. Every plan point therefore finds its rules inside the
+// page's own sheet, and a size pin goes into the look's sheet as well.
+type Span = { s: number; e: number };
+type PlanSheets = { c: string; own?: Span; look?: Span };
+const PLAN_POPUP_ID = "comment-input";
+// The sheets of the last few bundle texts asked about, most recent first: one
+// pass asks many times, over the bundle and over the copies its edits make.
+const planSheetsMemo: PlanSheets[] = [];
+
+function planSheets(c: string): PlanSheets {
+  const k = planSheetsMemo.findIndex((m) => m.c === c);
+  if (k >= 0) {
+    const [hit] = planSheetsMemo.splice(k, 1);
+    planSheetsMemo.unshift(hit);
+    return hit;
+  }
+  // One pass over the bundle finds both landmarks: the popup's markup
+  // (id="comment-input"), which must be unique, and each rule for its box
+  // (#comment-input {), which names the look's sheet.
+  let markup = -1;
+  let twice = false;
+  const boxRules: number[] = [];
+  const n = PLAN_POPUP_ID.length;
+  for (let i = c.indexOf(PLAN_POPUP_ID); i >= 0;) {
+    if (c.startsWith('id="', i - 4) && c[i + n] === '"') {
+      if (markup >= 0) twice = true;
+      else markup = i;
+    } else if (c[i - 1] === "#" && /^\s*\{/.test(c.slice(i + n, i + n + 8))) {
+      boxRules.push(i - 1);
+    }
+    i = c.indexOf(PLAN_POPUP_ID, i + n);
+  }
+  let own: Span | undefined;
+  if (markup >= 0 && !twice) {
+    const s = c.lastIndexOf("<style>", markup);
+    const e = s < 0 ? -1 : c.indexOf("</style>", s);
+    if (e > s && e < markup) own = { s, e };
+  }
+  const entry = { c, own, look: own && planLookSheet(c, own, boxRules) };
+  planSheetsMemo.unshift(entry);
+  planSheetsMemo.length = Math.min(planSheetsMemo.length, 3);
+  return entry;
+}
+
+// The look's sheet: the template literal around the one rule for the popup's
+// box outside the page's own sheet, a literal of plain CSS (no substitution).
+function planLookSheet(
+  c: string,
+  own: Span,
+  boxRules: number[],
+): Span | undefined {
+  const at = boxRules.filter((i) => i < own.s || i >= own.e);
+  if (at.length !== 1) return undefined;
+  const tick = (from: number, step: 1 | -1) => {
+    for (let i = from; i >= 0 && i < c.length; i += step) {
+      if (c[i] !== "`") continue;
+      let k = i - 1;
+      while (c[k] === "\\") k--;
+      if ((i - 1 - k) % 2 === 0) return i;
+    }
+    return -1;
+  };
+  const s = tick(at[0], -1);
+  const e = tick(at[0], 1);
+  if (s < 0 || e < 0 || c.slice(s, e).includes("${")) return undefined;
+  return { s: s + 1, e };
+}
+
+// The page's own sheet, or the whole bundle where its markup is not found
+// once (every build 2.1.241 through 2.1.333 has it), as before the second look.
+function planOwnSheet(c: string): Span {
+  return planSheets(c).own ?? { s: 0, e: c.length };
+}
+function planSheetText(c: string): string {
+  const sp = planOwnSheet(c);
+  return c.slice(sp.s, sp.e);
+}
+// Edit the page's own sheet in place.
+function inPlanSheet(c: string, edit: (css: string) => string): string {
+  const sp = planOwnSheet(c);
+  return c.slice(0, sp.s) + edit(c.slice(sp.s, sp.e)) + c.slice(sp.e);
+}
+
 // Claude Code 2.1.300 and later size the plan preview off chat.fontSize: prose
 // is var(--plan-font-size) (1px above the chat text), the comment popup's sizes
 // are calc(var(--plan-font-size) - Npx), code is
 // var(--claude-chat-editor-font-size, 13px), and the host pushes both values
 // live. With no px left to swap, a knob pins its element by adding its own
 // declaration right after the native one in the same rule (the later one wins).
-// The rule is found by its selector and its font-size declaration, whatever
-// that declaration's value, and must be unique.
+// The rule is found by its selector and its first font declaration, whatever
+// that declaration's value, and must be unique in the page's own sheet. The
+// look's sheet takes the same pin after its own rule for the element (`look`,
+// the same selector unless given), where it holds exactly one: the look writes
+// some sizes in the font shorthand, which a font-size after it overrides, and
+// inline code there is a rule of its own (0.9em), which the block knob pins so
+// that inline code still follows it.
 const PLAN_PIN_END = "/*ccup:planSizeEnd*/";
 
-function planPin(mark: string, selector: string): AltForm {
-  const decl = `${selector}[^}]*?font-size:[^;}]*;`;
-  const ruleRe = new RegExp(decl, "g");
+function planPin(mark: string, selector: string, look = selector): AltForm {
+  // A declaration of the font or its size, not a custom property that ends
+  // in font-size (the look's body sets --vscode-chat-font-size).
+  const rule = (sel: string) =>
+    new RegExp(`${sel}[^}]*?(?<![\\w-])font(?:-size)?\\s*:[^;}]*;`, "g");
+  const ownRe = rule(selector);
+  const lookRe = rule(look);
   const frag = (px: string) =>
     `${reLiteral(mark)}font-size:${px}px;${reLiteral(PLAN_PIN_END)}`;
   const fragRe = new RegExp(frag("[\\d.]+"), "g");
-  const pxRe = new RegExp(decl + frag("(\\d+(?:\\.\\d+)?)"));
+  const pinRe = new RegExp(frag("(\\d+(?:\\.\\d+)?)"), "y");
+  // Where each pin goes, right after its rule's font declaration, in order:
+  // undefined unless the page's own sheet holds the rule exactly once.
+  const sites = (c: string): number[] | undefined => {
+    const ends = (re: RegExp, sp: Span) =>
+      [...c.slice(sp.s, sp.e).matchAll(re)].map(
+        (m) => sp.s + (m.index ?? 0) + m[0].length,
+      );
+    const own = ends(ownRe, planOwnSheet(c));
+    if (own.length !== 1) return undefined;
+    const sheet = planSheets(c).look;
+    const theirs = sheet ? ends(lookRe, sheet) : [];
+    return theirs.length === 1
+      ? [...theirs, ...own].sort((a, b) => a - b)
+      : own;
+  };
   return {
     marked: (c) => c.includes(mark),
     strip: (c) => (c.includes(mark) ? c.replace(fragRe, "") : c),
-    present: (c) => (c.match(ruleRe)?.length ?? 0) === 1,
-    // A fragment off its rule reads as neither pinned nor native, so the next
+    present: (c) => !!sites(c),
+    // A pin is one px at every site and nowhere else. A fragment off its rule,
+    // or a site without one, reads as neither pinned nor native, so the next
     // apply rebuilds it.
-    currentPx: (c) =>
-      c.match(pxRe)?.[1] ?? (c.includes(mark) ? "mixed" : undefined),
+    currentPx: (c) => {
+      if (!c.includes(mark)) return undefined;
+      const at = sites(c);
+      const px = (at ?? []).map((i) => {
+        pinRe.lastIndex = i;
+        return pinRe.exec(c)?.[1];
+      });
+      const all = c.match(fragRe)?.length ?? 0;
+      const one = px[0];
+      return one !== undefined &&
+        all === px.length &&
+        px.every((v) => v === one)
+        ? one
+        : "mixed";
+    },
     apply: (c, px) =>
-      c.replace(ruleRe, (w) => `${w}${mark}font-size:${px}px;${PLAN_PIN_END}`),
+      (sites(c) ?? []).reduceRight(
+        (out, i) =>
+          `${out.slice(0, i)}${mark}font-size:${px}px;${PLAN_PIN_END}${out.slice(i)}`,
+        c,
+      ),
   };
 }
 
@@ -505,6 +637,7 @@ const PATCH_POINTS: PatchPoint[] = [
     alt: planPin(
       "/*ccup:planCode*/",
       "code \\{\\s*font-family: var\\(--vscode-editor-font-family\\);",
+      ":not\\(pre\\) > code\\s*\\{",
     ),
   },
   {
@@ -20016,8 +20149,10 @@ const PERM_CODE_FAMILY_VAL_RE =
 const PLAN_BTN_MARKER = "/*cc-ui-patch:planCommentBtn*/";
 const PLAN_FAMILY_STOCK =
   "var(--vscode-markdown-font-family, var(--vscode-font-family))";
-// The whole plan-preview <body> rule (unique in the bundle): the splice anchor
-// for the button override.
+// The whole plan-preview <body> rule (unique in the page's own sheet, see
+// planSheets): the splice anchor for the button override. The new look's
+// stylesheet has a <body> rule of its own, first in the 2.1.333 bundle, which
+// the old look never loads.
 const PLAN_BODY_RULE_RE = /body \{[^}]*\}/;
 const PLAN_FAMILY_RE =
   /(body \{\s*font-family:\s*)(var\(--vscode-markdown-font-family, var\(--vscode-font-family\)\)|[^;]+?)(;\s*font-size:)/;
@@ -20025,33 +20160,51 @@ const PLAN_FAMILY_RE =
 const PLAN_BTN_RE =
   /\/\*cc-ui-patch:planCommentBtn\*\/#comment-btn\{font-family:.+? !important\}/;
 
+// Insert text right after the first match of re in the page's own sheet, or
+// undefined where the sheet holds none.
+function planSpliceAfter(
+  c: string,
+  re: RegExp,
+  text: string,
+): string | undefined {
+  const sp = planOwnSheet(c);
+  const m = re.exec(c.slice(sp.s, sp.e));
+  if (!m) return undefined;
+  const at = sp.s + m.index + m[0].length;
+  return c.slice(0, at) + text + c.slice(at);
+}
+
 // Reset any <body> swap back to stock and drop the button override, returning
 // the preview to native. Idempotent (a no-op when neither is present), so it
 // doubles as the reconcile/restore path and cleans a legacy swap-only bundle.
+// The override goes wherever it is, since 1.7.8 put it after the new look's
+// <body> rule on 2.1.333.
 function planRemoveFamily(c: string): string {
-  const body = c.replace(
-    PLAN_FAMILY_RE,
-    (_w, p, _v, s) => `${p}${PLAN_FAMILY_STOCK}${s}`,
+  let out = inPlanSheet(c, (css) =>
+    css.replace(
+      PLAN_FAMILY_RE,
+      (_w, p, _v, s) => `${p}${PLAN_FAMILY_STOCK}${s}`,
+    ),
   );
-  const i = body.indexOf(PLAN_BTN_MARKER);
-  if (i < 0) return body;
-  const end = body.indexOf("}", i);
-  return end < 0 ? body : body.slice(0, i) + body.slice(end + 1);
+  for (let i = out.indexOf(PLAN_BTN_MARKER); i >= 0;) {
+    const end = out.indexOf("}", i);
+    if (end < 0) break;
+    out = out.slice(0, i) + out.slice(end + 1);
+    i = out.indexOf(PLAN_BTN_MARKER);
+  }
+  return out;
 }
 
 // Swap the <body> font-family to the chosen family (so the rendered plan uses
 // it) and splice a rule pinning the floating "Add Comment" button back to the UI
 // font, right after the <body> rule.
 function planInjectFamily(c: string, v: InjectValue): string {
-  const swapped = planRemoveFamily(c).replace(
-    PLAN_FAMILY_RE,
-    (_w, p, _v, s) => `${p}${v}${s}`,
+  const swapped = inPlanSheet(planRemoveFamily(c), (css) =>
+    css.replace(PLAN_FAMILY_RE, (_w, p, _v, s) => `${p}${v}${s}`),
   );
-  const m = swapped.match(PLAN_BODY_RULE_RE);
-  if (!m) return swapped; // body rule gone: family swapped, no anchor for override
-  const idx = (m.index ?? 0) + m[0].length;
   const rule = `${PLAN_BTN_MARKER}#comment-btn{font-family:var(--vscode-font-family) !important}`;
-  return swapped.slice(0, idx) + rule + swapped.slice(idx);
+  // Body rule gone: family swapped, no anchor for the override.
+  return planSpliceAfter(swapped, PLAN_BODY_RULE_RE, rule) ?? swapped;
 }
 
 // planPreviewCommentInputRows: the select-and-comment textarea has no rows
@@ -20090,12 +20243,9 @@ function planRemoveCodeInline(c: string): string {
 }
 
 function planInjectCodeInline(c: string, v: InjectValue): string {
-  const cleaned = planRemoveCodeInline(c);
-  const m = cleaned.match(PLAN_CODE_RULE_RE);
-  if (!m) return c; // general code rule gone: leave native
-  const idx = (m.index ?? 0) + m[0].length;
   const rule = `${PLAN_CODE_INLINE_MARKER}:not(pre) > code{font-size:${v}px !important}`;
-  return cleaned.slice(0, idx) + rule + cleaned.slice(idx);
+  // General code rule gone: leave native.
+  return planSpliceAfter(planRemoveCodeInline(c), PLAN_CODE_RULE_RE, rule) ?? c;
 }
 
 // codeFontFamily (plan-preview side): the preview `code {}` rule reads
@@ -20118,12 +20268,9 @@ function planRemoveCodeFamily(c: string): string {
 }
 
 function planInjectCodeFamily(c: string, v: InjectValue): string {
-  const cleaned = planRemoveCodeFamily(c);
-  const m = cleaned.match(PLAN_PRE_CODE_RE);
-  if (!m) return c; // pre code rule gone: leave native
-  const idx = (m.index ?? 0) + m[0].length;
   const rule = `${PLAN_CODE_FAMILY_MARKER}code{font-family:${v} !important}`;
-  return cleaned.slice(0, idx) + rule + cleaned.slice(idx);
+  // Pre code rule gone: leave native.
+  return planSpliceAfter(planRemoveCodeFamily(c), PLAN_PRE_CODE_RE, rule) ?? c;
 }
 
 // chatInputMaxLines: the chat input box (.messageInput_<hash>, a contenteditable
@@ -20466,14 +20613,16 @@ const INJECT_POINTS: InjectPoint[] = [
     defaultRaw: "",
     effective: (raw) =>
       typeof raw === "string" && raw.trim() ? raw.trim() : undefined,
-    present: (c) => PLAN_FAMILY_RE.test(c),
-    // Report the applied family only when the button override is also in place:
-    // a legacy swap-only bundle (older builds set just the body font) then reads
-    // as native, so a saved family drifts on this build's first activation and
-    // applyPatch re-applies, adding the override.
+    present: (c) => PLAN_FAMILY_RE.test(planSheetText(c)),
+    // Report the applied family only when the button override is also in place
+    // in the page's own sheet: a legacy swap-only bundle (older builds set just
+    // the body font), or one whose override sits in the new look's sheet, then
+    // reads as native, so a saved family drifts on this build's first
+    // activation and applyPatch re-applies, putting the override in place.
     current: (c) => {
-      if (!PLAN_BTN_RE.test(c)) return undefined;
-      const m = c.match(PLAN_FAMILY_RE);
+      const css = planSheetText(c);
+      if (!PLAN_BTN_RE.test(css)) return undefined;
+      const m = css.match(PLAN_FAMILY_RE);
       return m && m[2] !== PLAN_FAMILY_STOCK ? m[2] : undefined;
     },
     apply: (c, v) => planInjectFamily(c, v),
@@ -20544,9 +20693,9 @@ const INJECT_POINTS: InjectPoint[] = [
     effective: (raw) =>
       typeof raw === "number" && raw > 0 ? clampSizePx(raw) : undefined,
     inheritFrom: "code",
-    present: (c) => PLAN_CODE_RULE_RE.test(c),
+    present: (c) => PLAN_CODE_RULE_RE.test(planSheetText(c)),
     current: (c) => {
-      const m = c.match(PLAN_CODE_INLINE_PX_RE);
+      const m = planSheetText(c).match(PLAN_CODE_INLINE_PX_RE);
       return m ? Number(m[1]) : undefined;
     },
     apply: (c, v) => planInjectCodeInline(c, v),
@@ -20564,8 +20713,8 @@ const INJECT_POINTS: InjectPoint[] = [
     defaultRaw: "",
     effective: (raw) =>
       typeof raw === "string" && raw.trim() ? raw.trim() : undefined,
-    present: (c) => PLAN_PRE_CODE_RE.test(c),
-    current: (c) => c.match(PLAN_CODE_FAMILY_VAL_RE)?.[1],
+    present: (c) => PLAN_PRE_CODE_RE.test(planSheetText(c)),
+    current: (c) => planSheetText(c).match(PLAN_CODE_FAMILY_VAL_RE)?.[1],
     apply: (c, v) => planInjectCodeFamily(c, v),
     remove: (c) => planRemoveCodeFamily(c),
   },

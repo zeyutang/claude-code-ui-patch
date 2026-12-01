@@ -212,13 +212,23 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
+  // One fragment starts the state, and one goes at each place the observer
+  // sets it (two since 2.1.333, one for each look).
+  const count = (tag) =>
+    (seeded?.match(FRAG_RE) || []).filter((f) =>
+      f.startsWith(`/*ccup:inputSeed:${tag}*/`),
+    ).length;
   if (
     !check(
-      "build: the patcher writes both fragments into this bundle, with the cards to switch by",
+      "build: the patcher writes its fragments into this bundle, with the cards to switch by",
       !!seeded &&
-        (seeded.match(FRAG_RE) || []).length === 2 &&
+        count("init") === 1 &&
+        count("measure") >= 1 &&
+        (seeded.match(FRAG_RE) || []).length ===
+          count("init") + count("measure") &&
         !!serve.stock &&
         !!serve.seeded,
+      seeded ? `init ${count("init")}, measure ${count("measure")}` : "null",
     )
   )
     return false;

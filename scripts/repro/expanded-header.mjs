@@ -143,15 +143,23 @@ export async function run(ctx) {
   console.log(
     `form: ${FORM === "bubble" ? "the build's bubble scroller" : "a capped content box"}`,
   );
-  const exp = js.match(EXPANDABLE_MAP_RE)?.[1];
-  const sticky = js.match(STICKY_RE)?.[1];
-  const cont = js.match(MSGS_RE)?.[1];
-  const mode = js.match(STICKY_MODE_RE)?.[1];
-  const turn = js.match(TURN_RE)?.[1];
-  const msg = js.match(TIMELINE_RE)?.[1];
-  const uMsg = js.match(USER_MSG_RE)?.[1];
-  const uCont = js.match(USER_CONT_RE)?.[1];
-  const attach = js.match(ATTACH_RE)?.[1]; // optional: the chip row
+  // Each key's hash from the module the served stylesheet styles: since
+  // 2.1.333 the new look's modules name many of the same keys (ahead of the
+  // chat's own for timelineMessage), with their rules in newLook.css alone.
+  const hashOf = (re) => {
+    const all = [...js.matchAll(new RegExp(re.source, "g"))].map((m) => m[1]);
+    const key = re.source.slice(0, re.source.indexOf(":"));
+    return all.find((h) => css.includes(`.${key}_${h}`)) ?? all[0];
+  };
+  const exp = hashOf(EXPANDABLE_MAP_RE);
+  const sticky = hashOf(STICKY_RE);
+  const cont = hashOf(MSGS_RE);
+  const mode = hashOf(STICKY_MODE_RE);
+  const turn = hashOf(TURN_RE);
+  const msg = hashOf(TIMELINE_RE);
+  const uMsg = hashOf(USER_MSG_RE);
+  const uCont = hashOf(USER_CONT_RE);
+  const attach = hashOf(ATTACH_RE); // optional: the chip row
   if (
     !check(
       "css-module hashes parse",

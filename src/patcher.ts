@@ -1081,9 +1081,19 @@ function absLnThread(c: string): string {
   const loop = loops[0];
 
   // The expand modal's models effect: a hook call with one dep, the modal state,
-  // whose callback reads that state's original and modified and ends in the
-  // same models push.
-  const modals: { unit: N; set: N; ref: string; state: string }[] = [];
+  // whose callback reads that state's original and modified and makes the
+  // same models push once, as a statement (its last through 2.1.332) or ahead
+  // of what a sequence goes on to do (2.1.333 goes on to the native numbers a
+  // card of the new look hands over, `if(<push>,<state>.lineNumbers){...}`).
+  // The modal fragment follows the push, as a statement of its own or as the
+  // sequence's next expression.
+  const modals: {
+    unit: N;
+    set: N;
+    ref: string;
+    state: string;
+    join: string;
+  }[] = [];
   const modalUnits: N[] = [];
   for (
     let i = c.indexOf(".current.setModel(");
@@ -1103,21 +1113,32 @@ function absLnThread(c: string): string {
           ? idName(deps.elements[0])
           : null;
       if (!state || !isFn(cb) || cb.body.type !== "BlockStatement") return;
-      const last = cb.body.body[cb.body.body.length - 1];
-      const set = last?.type === "ExpressionStatement" ? last.expression : null;
-      const ref = set ? absLnSetModelRef(set) : null;
-      if (!ref) return;
+      const sets: { set: N; ref: string }[] = [];
       const reads = { original: false, modified: false };
       walkOwn(cb, (x) => {
+        const ref = absLnSetModelRef(x);
+        if (ref) sets.push({ set: x, ref });
         if (isMember(x, state, "original")) reads.original = true;
         if (isMember(x, state, "modified")) reads.modified = true;
       });
+      if (sets.length !== 1) return;
+      const { set, ref } = sets[0];
+      const up = set.parent;
+      const join =
+        up?.type === "ExpressionStatement" &&
+        up.parent?.type === "BlockStatement"
+          ? ";"
+          : up?.type === "SequenceExpression" &&
+              up.expressions.indexOf(set) < up.expressions.length - 1
+            ? ","
+            : null;
       if (
+        join &&
         reads.original &&
         reads.modified &&
         bindingSite(set, state, u) === bindingSite(n, state, u)
       )
-        modals.push({ unit: u, set, ref, state });
+        modals.push({ unit: u, set, ref, state, join });
     });
   }
   if (modals.length !== 1) return c;
@@ -1159,7 +1180,7 @@ function absLnThread(c: string): string {
       pos: modal.set.end,
       text: absLnFrag(
         "modal",
-        `;window.__ccupAbsLn&&window.__ccupAbsLn(${modal.ref}.current,${modal.state}.ccupStart,${modal.state}.original,${modal.state}.modified)`,
+        `${modal.join}window.__ccupAbsLn&&window.__ccupAbsLn(${modal.ref}.current,${modal.state}.ccupStart,${modal.state}.original,${modal.state}.modified)`,
       ),
     },
   ];
@@ -2977,6 +2998,28 @@ const SDEL_RESTART_NOTE = "Reload the window to start using session delete.";
 const SDEL_GROUP_INSET = 20;
 const SDEL_ROW_PAD = 8;
 
+// The class `<map>.<key>` names: the "<key>_<hash>" value of the one CSS
+// module class map, an object literal of plain strings assigned to <map>,
+// that carries the key; null when not exactly one does. The map the code
+// reads tells the class apart where the key alone no longer does: since
+// 2.1.333 the new look's maps name many of the same keys (sessionActions in
+// two), with their rules in newLook.css alone.
+function sheetClassOf(c: string, map: string, key: string): string | null {
+  if (!/^\w+$/.test(key)) return null;
+  const found = new Set<string>();
+  const lit = `${key}:"${key}_`;
+  for (let i = c.indexOf(lit); i >= 0; i = c.indexOf(lit, i + 1)) {
+    const open = c.lastIndexOf("{", i);
+    if (open < 0 || !/^(?:"?[-\w]+"?:"[-\w]+",)*$/.test(c.slice(open + 1, i)))
+      continue;
+    const name = c.slice(Math.max(0, open - 64), open).match(/([\w$]+)=$/);
+    const end = c.indexOf('"', i + lit.length);
+    if (name?.[1] === map && end > 0)
+      found.add(c.slice(i + key.length + 2, end));
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
 // The sheet the helper adds: the inset, when the group's class is known, and
 // the button's states. While a button is armed, its group hides the other
 // buttons, keeping their room so the row does not reflow, and the button
@@ -3158,7 +3201,7 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     if (bindingSite(el, name, row) !== row) return null;
   }
   // The button group, the element whose children array holds the buttons,
-  // and its class from the bundle's class map, for the inset rule. A group
+  // and its class from the class map it reads, for the inset rule. A group
   // whose class cannot be told apart keeps the native inset.
   const kids = el.parent.parent;
   const groupProps: N | null =
@@ -3169,18 +3212,9 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     groupProps && hasKeys(groupProps, ["className", "children"])
       ? propOf(groupProps, "className")!.value
       : null;
-  const groupKey = isSheetMember(groupCls) ? memberProp(groupCls) : null;
-  const groups =
-    groupKey && /^\w+$/.test(groupKey)
-      ? new Set(
-          [
-            ...c.matchAll(
-              new RegExp(`[{,]${groupKey}:"(${groupKey}_[-\\w]+)"`, "g"),
-            ),
-          ].map((m) => m[1]),
-        )
-      : new Set<string>();
-  const group = groups.size === 1 ? [...groups][0] : null;
+  const group = isSheetMember(groupCls)
+    ? sheetClassOf(c, idName(groupCls.object)!, memberProp(groupCls)!)
+    : null;
 
   const del = "ccupDel";
   const ev = "ccupEv";
@@ -7046,13 +7080,14 @@ export function copyPinWebview(
 // fraction a delta leaves over carries to the next event of the turn, and a
 // smoothed wheel's or a trackpad's small steps add up as natively.
 //
-// Found by structure (src/derive.ts): in the one function reading the input
-// box module's attachedFilesContainer class, each <jsx>("div",{className})
-// call whose className reads it, with no ref and no spread among its props.
-// Through 2.1.310 there are two such rows, above and below the input box,
-// one rendered at a time, and from 2.1.318 there is one, above it. The ref is
-// an arrow function, so the fragment adds no `function` keyword for the
-// structural locators backing off through the input box component to try.
+// Found by structure (src/derive.ts): in the one function rendering a row off
+// a class map's attachedFilesContainer class, each <jsx>("div",{className})
+// call whose className reads it, with no ref among its props and no spread
+// that could bring one. Through 2.1.310 there are two such rows, above and
+// below the input box, one rendered at a time, and from 2.1.318 there is one,
+// above it. The ref is an arrow function, so the fragment adds no `function`
+// keyword for the structural locators backing off through the input box
+// component to try.
 // ---------------------------------------------------------------------------
 const CHIPWHEEL_MARKER = "/*ccup:chipWheel*/";
 const CHIPWHEEL_END = "/*ccup:chipWheelEnd*/";
@@ -7092,7 +7127,9 @@ function chipWheelMaps(c: string, key: string): string[] {
 // calls the ref with the row as the row mounts and with null as it goes. Per
 // row it keeps the direction of the turn under way and the fraction of its
 // travel the row's whole-pixel offset has yet to take. Only a rounding
-// remainder carries, not travel that an end stopped.
+// remainder carries, not travel that an end stopped. A row its stylesheet
+// does not scroll sideways is left alone: the new look of 2.1.333 wraps the
+// chips into rows that scroll up and down, with overflow-x hidden.
 const ccupChipWheelWeb = (): ((row: any) => void) => {
   const turns = new WeakMap<any, { dir: number; carry: number }>();
   const wheel = (e: any): void => {
@@ -7101,7 +7138,8 @@ const ccupChipWheelWeb = (): ((row: any) => void) => {
       !e.cancelable ||
       e.ctrlKey ||
       Math.abs(e.deltaY) <= Math.abs(e.deltaX) ||
-      row.scrollWidth - row.clientWidth < 1
+      row.scrollWidth - row.clientWidth < 1 ||
+      !/auto|scroll/.test((globalThis as any).getComputedStyle(row).overflowX)
     )
       return;
     e.preventDefault();
@@ -7124,57 +7162,83 @@ const ccupChipWheelWeb = (): ((row: any) => void) => {
   };
 };
 
-// The rows' insertions and their function, or null.
-function chipWheelFind(c: string): { unit: N; edits: Edit[] } | null {
-  const maps = chipWheelMaps(c, CHIPWHEEL_KEY);
-  if (maps.length !== 1) return null;
-  const map = maps[0];
-  const units = unitsWith(
-    c,
-    `${map}.${CHIPWHEEL_KEY}`,
-    "function",
-    isFn,
-    CHIPWHEEL_REACH,
-    CHIPWHEEL_TRIES,
-  );
-  if (units.length !== 1) return null;
-  const fn = units[0];
-  const rows: N[] = [];
-  let odd = false;
-  walk(fn, (n) => {
-    const props = n.type === "CallExpression" ? n.arguments[1] : null;
-    if (
-      props?.type !== "ObjectExpression" ||
-      !idName(n.callee) ||
-      !isStr(n.arguments[0], "div")
-    )
-      return;
-    const cls = propOf(props, "className")?.value;
-    let reads = false;
-    if (cls)
-      walk(cls, (m) => {
-        if (isMember(m, map, CHIPWHEEL_KEY)) reads = true;
-      });
-    if (!reads) return;
-    // A spread could bring a ref of its own, which the one appended last would
-    // replace, unless it spreads an object literal naming none (2.1.331 spreads
-    // an empty one).
-    const opaque = (p: N) =>
-      p.type === "SpreadElement" &&
-      !(
-        p.argument.type === "ObjectExpression" &&
-        !propOf(p.argument, "ref") &&
-        !p.argument.properties.some((q: N) => q.type === "SpreadElement")
+// Whether a spread in a row's props could bring a `ref` of its own, which the
+// one appended last would replace. A literal spreads no `ref`, nor does an
+// object literal naming none (by a plain key) whose own spreads bring none,
+// and a choice between such values brings none either: 2.1.331 spreads an
+// empty literal, 2.1.333 `<new look>()?{"data-attachments":""}:{}`. The
+// falsy side of an `&&` is a primitive, which spreads nothing. Anything else
+// could.
+function chipWheelSpreadsRef(a: N): boolean {
+  switch (a.type) {
+    case "Literal":
+    case "UnaryExpression":
+      return false;
+    case "Identifier":
+      return a.name !== "undefined";
+    case "ObjectExpression":
+      return a.properties.some((q: N) =>
+        q.type === "SpreadElement"
+          ? chipWheelSpreadsRef(q.argument)
+          : q.computed || keyName(q) === "ref",
       );
-    if (
-      bindingSite(n, map, fn) !== null ||
-      propOf(props, "ref") ||
-      props.properties.some(opaque)
-    )
-      odd = true;
-    else rows.push(props);
-  });
-  if (odd || !rows.length) return null;
+    case "ConditionalExpression":
+      return (
+        chipWheelSpreadsRef(a.consequent) || chipWheelSpreadsRef(a.alternate)
+      );
+    case "LogicalExpression":
+      return (
+        (a.operator !== "&&" && chipWheelSpreadsRef(a.left)) ||
+        chipWheelSpreadsRef(a.right)
+      );
+    case "SequenceExpression":
+      return chipWheelSpreadsRef(a.expressions[a.expressions.length - 1]);
+    default:
+      return true;
+  }
+}
+
+// The rows' insertions and their function, or null. Every class map carrying
+// the row's key counts, since the maps of a look of their own (2.1.333's new
+// look) may name the key too, and the rows must sit in one function.
+function chipWheelFind(c: string): { unit: N; edits: Edit[] } | null {
+  const sites: { fn: N; rows: N[] }[] = [];
+  for (const map of chipWheelMaps(c, CHIPWHEEL_KEY)) {
+    for (const fn of unitsWith(
+      c,
+      `${map}.${CHIPWHEEL_KEY}`,
+      "function",
+      isFn,
+      CHIPWHEEL_REACH,
+      CHIPWHEEL_TRIES,
+    )) {
+      const rows: N[] = [];
+      let odd = false;
+      walk(fn, (n) => {
+        const props = n.type === "CallExpression" ? n.arguments[1] : null;
+        if (
+          props?.type !== "ObjectExpression" ||
+          !idName(n.callee) ||
+          !isStr(n.arguments[0], "div")
+        )
+          return;
+        const cls = propOf(props, "className")?.value;
+        let reads = false;
+        if (cls)
+          walk(cls, (m) => {
+            if (isMember(m, map, CHIPWHEEL_KEY)) reads = true;
+          });
+        if (!reads) return;
+        if (bindingSite(n, map, fn) !== null || chipWheelSpreadsRef(props))
+          odd = true;
+        else rows.push(props);
+      });
+      if (odd) return null;
+      if (rows.length) sites.push({ fn, rows });
+    }
+  }
+  if (sites.length !== 1) return null;
+  const { fn, rows } = sites[0];
   const ref =
     `ref:globalThis.${CHIPWHEEL_GLOBAL}??=` +
     `(${ccupChipWheelWeb.toString()})()`;
@@ -7262,15 +7326,17 @@ export function chipWheelWebview(web: string): string | null {
 //          value while the store holds the banner's dismissal
 //   close  in the banner's dismiss method: records the dismissal in the
 //          store, which reports it to the host as ccup_banner_dismiss
-// The host half (bannerDismissHost) is two fragments in extension.js:
+// The host half (bannerDismissHost) is three fragments in extension.js:
 //   route  at the end of the comms base's request switch: ccup_banner_dismiss
 //          adds a level or a key to the extension host's own record, kept on
 //          globalThis, so every view of the window shares it and a host
 //          restart drops it
-//   send   at the head of the comms subclass's send, the one way a message
-//          reaches a webview: once the record holds anything, every message
-//          but a streamed one goes out stamped with it (ccupBanners), and of
-//          the streamed ones each rate_limit_event
+//   stamp  around the message the comms subclass's send posts to its webview
+//          (closed by stampTail), the one way a message reaches a webview,
+//          whatever the method made of the message first (2.1.333 trims a
+//          repeated state push): once the record holds anything, every
+//          message but a streamed one goes out stamped with it (ccupBanners),
+//          and of the streamed ones each rate_limit_event
 // So a view opened later, or reloaded on its own, takes the window's
 // dismissals from its first message, before anything shows, and an open view
 // takes one made elsewhere with its next message.
@@ -7338,7 +7404,8 @@ const WDIS_CLOSE = "/*ccup:wdis:close*/";
 const WDIS_END = "/*ccup:wdisEnd*/";
 const WDIS_FRAG_RE = /\/\*ccup:wdis:[-\w]+\*\/[\s\S]*?\/\*ccup:wdisEnd\*\//g;
 const BDIS_ROUTE = "/*ccup:bdis:route*/";
-const BDIS_SEND = "/*ccup:bdis:send*/";
+const BDIS_STAMP = "/*ccup:bdis:stamp*/";
+const BDIS_STAMP_TAIL = "/*ccup:bdis:stampTail*/";
 const BDIS_END = "/*ccup:bdisEnd*/";
 const BDIS_FRAG_RE =
   /\/\*ccup:(?:bdis|udis):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:bdis|udis)End\*\//g;
@@ -7779,8 +7846,9 @@ function bannerDismissHostFind(c: string): BannerSites | null {
   const sw = switches[0];
   if (bindingSite(sw, env, pr) !== pr || c[sw.end - 1] !== "}") return null;
 
-  // The comms subclass's send(<msg>), which posts
-  // {type:"from-extension",message:<msg>} through this.webview.
+  // The comms subclass's send, which posts {type:"from-extension",message:<m>}
+  // through this.webview once, <m> being the message it was handed or what it
+  // made of it.
   const subs = unitsWith(
     c,
     'type:"from-extension",message:',
@@ -7792,22 +7860,23 @@ function bannerDismissHostFind(c: string): BannerSites | null {
   );
   if (subs.length !== 1) return null;
   const send = sdelMethod(subs[0], "send")!.value;
-  const msg = send.params.length === 1 ? idName(send.params[0]) : null;
-  if (!msg || send.body.type !== "BlockStatement") return null;
-  let posts = false;
+  if (send.params.length !== 1 || send.body.type !== "BlockStatement")
+    return null;
+  const posts: N[] = [];
   walk(send, (n) => {
-    if (posts || (n !== send && n.type === "FunctionExpression")) return false;
+    if (n !== send && n.type === "FunctionExpression") return false;
     const o = n.type === "CallExpression" ? n.arguments[0] : null;
+    const m = o?.type === "ObjectExpression" ? propOf(o, "message") : null;
     if (
-      o?.type === "ObjectExpression" &&
+      m &&
       memberProp(n.callee) === "postMessage" &&
       bannerThisProp(n.callee.object) === "webview" &&
-      isStr(propOf(o, "type")?.value, "from-extension") &&
-      idName(propOf(o, "message")?.value) === msg
+      isStr(propOf(o, "type")?.value, "from-extension")
     )
-      posts = true;
+      posts.push(m);
   });
-  if (!posts) return null;
+  if (posts.length !== 1) return null;
+  const post = posts[0];
 
   const R = BANNER_HOST_RECORD;
   return {
@@ -7826,12 +7895,17 @@ function bannerDismissHostFind(c: string): BannerSites | null {
           `ccupR.k.length<${BANNER_KEYS}&&!ccupR.k.includes(ccupQ.key))ccupR.k.push(ccupQ.key);` +
           `return{type:"${BANNER_REQ}_response"}}`,
       }),
-      bannerEdit(BDIS_SEND, BDIS_END, {
-        pos: send.body.start + 1,
+      bannerEdit(BDIS_STAMP, BDIS_END, {
+        pos: post.value.start,
         text:
-          `let ccupBR=${R};` +
-          `if(ccupBR&&(ccupBR.u||ccupBR.k.length)&&${msg}&&(${msg}.type!=="io_message"||` +
-          `${msg}.message?.type==="rate_limit_event"))${msg}={...${msg},${BANNER_STAMP}:ccupBR};`,
+          (post.shorthand ? "message:" : "") +
+          `((ccupM)=>{let ccupBR=${R};` +
+          `return ccupBR&&(ccupBR.u||ccupBR.k.length)&&ccupM&&(ccupM.type!=="io_message"||` +
+          `ccupM.message?.type==="rate_limit_event")?{...ccupM,${BANNER_STAMP}:ccupBR}:ccupM})(`,
+      }),
+      bannerEdit(BDIS_STAMP_TAIL, BDIS_END, {
+        pos: post.value.end,
+        text: ")",
       }),
     ],
   };
@@ -8245,16 +8319,20 @@ export function agentRunClockWebview(web: string): string | null {
 // report re-rendering the whole chat) the spacer grows and the sticky scroll
 // jumps down to it.
 //
-// Two fragments, /*ccup:inputSeed:<tag>*/.../*ccup:inputSeedEnd*/, keep the
-// last height the observer reported on the window and start the state from
-// it, so the first paint already holds the spacer at its height and the
-// observer's first report sets the same value, which React skips. The first
-// chat a webview shows still starts at 0, as natively.
+// Fragments marked /*ccup:inputSeed:<tag>*/.../*ccup:inputSeedEnd*/ keep the
+// last height the observer set on the window and start the state from it, so
+// the first paint already holds the spacer at its height and the observer's
+// first report sets the same value, which React skips. The first chat a
+// webview shows still starts at 0, as natively. One fragment starts the state
+// (init), and one goes at each place the observer sets it (measure): since
+// 2.1.333 the new look sets it through React's flushSync, the old look as
+// before.
 //
 // Found by structure (src/derive.ts): in a function, a ResizeObserver whose
-// callback runs <s>(<e>.contentRect.height) for each entry and nothing else,
-// with <s> the setter of a [<v>,<s>]=useState(0) of that function's own, and
-// an element there styled {height:`${<v>}px`,minHeight:`${<v>}px`}.
+// callback loops over its entries and, wherever in that loop, hands an
+// entry's contentRect.height to <s>, the setter of a [<v>,<s>]=useState(0) of
+// that function's own, and an element there styled
+// {height:`${<v>}px`,minHeight:`${<v>}px`}.
 // ---------------------------------------------------------------------------
 const ISEED_INIT = "/*ccup:inputSeed:init*/";
 const ISEED_MEASURE = "/*ccup:inputSeed:measure*/";
@@ -8283,6 +8361,15 @@ function iseedIsPx(n: N | null | undefined, v: string): boolean {
   );
 }
 
+// `<x>.contentRect.height`.
+function iseedHeightOf(n: N | null | undefined, x: string): boolean {
+  return (
+    memberProp(n) === "height" &&
+    memberProp(n!.object) === "contentRect" &&
+    idName(n!.object.object) === x
+  );
+}
+
 function inputSeedFind(c: string): { unit: N; edits: Edit[] } | null {
   const sites: { unit: N; edits: Edit[] }[] = [];
   for (const fn of unitsWith(
@@ -8293,8 +8380,31 @@ function inputSeedFind(c: string): { unit: N; edits: Edit[] } | null {
     ISEED_REACH,
     ISEED_TRIES,
   )) {
+    // The function's own [V,S]=useState(0), by setter (null where two bind
+    // the same name).
+    const decls = new Map<string, N | null>();
+    walkOwn(fn, (m) => {
+      const z = m.init?.arguments?.[0];
+      const set =
+        m.type === "VariableDeclarator" &&
+        m.id.type === "ArrayPattern" &&
+        m.id.elements.length === 2
+          ? idName(m.id.elements[1])
+          : null;
+      if (
+        set &&
+        m.init?.type === "CallExpression" &&
+        m.init.arguments.length === 1 &&
+        z.type === "Literal" &&
+        z.value === 0
+      )
+        decls.set(set, decls.has(set) ? null : m);
+    });
+    // Each call of such a setter handed an entry's height, anywhere in a loop
+    // over a ResizeObserver callback's entries:
+    // new ResizeObserver((E)=>{for(let X of E){...S(X.contentRect.height)...}})
+    const sets = new Map<N, N[]>();
     walk(fn, (n) => {
-      // new ResizeObserver((E)=>{for(let X of E)S(X.contentRect.height)})
       if (
         n.type !== "NewExpression" ||
         idName(n.callee) !== "ResizeObserver" ||
@@ -8302,72 +8412,49 @@ function inputSeedFind(c: string): { unit: N; edits: Edit[] } | null {
       )
         return;
       const cb = n.arguments[0];
-      if (
-        cb.type !== "ArrowFunctionExpression" ||
-        cb.params.length !== 1 ||
-        cb.body.type !== "BlockStatement" ||
-        cb.body.body.length !== 1
-      )
-        return;
-      const loop = cb.body.body[0];
-      if (
-        loop.type !== "ForOfStatement" ||
-        idName(loop.right) !== idName(cb.params[0]) ||
-        loop.left.type !== "VariableDeclaration" ||
-        loop.left.declarations.length !== 1
-      )
-        return;
-      const x = idName(loop.left.declarations[0].id);
-      const st =
-        loop.body.type === "BlockStatement" && loop.body.body.length === 1
-          ? loop.body.body[0]
-          : loop.body;
-      const call = st?.type === "ExpressionStatement" ? st.expression : null;
-      const arg = call?.arguments?.[0];
-      const set =
-        call?.type === "CallExpression" && call.arguments.length === 1
-          ? idName(call.callee)
-          : null;
-      if (
-        !x ||
-        !set ||
-        memberProp(arg) !== "height" ||
-        memberProp(arg.object) !== "contentRect" ||
-        idName(arg.object.object) !== x
-      )
-        return;
-      // [V,S]=useState(0), the function's own.
-      const decls: N[] = [];
-      walkOwn(fn, (m) => {
-        const z = m.init?.arguments?.[0];
+      const list =
+        isFn(cb) && cb.params.length === 1 ? idName(cb.params[0]) : null;
+      if (!list) return;
+      walk(cb.body, (loop) => {
         if (
-          m.type === "VariableDeclarator" &&
-          m.id.type === "ArrayPattern" &&
-          m.id.elements.length === 2 &&
-          idName(m.id.elements[1]) === set &&
-          m.init.type === "CallExpression" &&
-          m.init.arguments.length === 1 &&
-          z.type === "Literal" &&
-          z.value === 0
+          loop.type !== "ForOfStatement" ||
+          idName(loop.right) !== list ||
+          loop.left.type !== "VariableDeclaration" ||
+          loop.left.declarations.length !== 1
         )
-          decls.push(m);
+          return;
+        const x = idName(loop.left.declarations[0].id);
+        if (!x) return;
+        walk(loop.body, (m) => {
+          const set =
+            m.type === "CallExpression" && m.arguments.length === 1
+              ? idName(m.callee)
+              : null;
+          const decl = set ? decls.get(set) : null;
+          if (
+            decl &&
+            iseedHeightOf(m.arguments[0], x) &&
+            bindingSite(m, set!, fn) === decl.parent?.parent
+          )
+            sets.set(decl, [...(sets.get(decl) ?? []), m]);
+        });
       });
-      if (decls.length !== 1) return;
-      const decl = decls[0];
-      if (bindingSite(call, set, fn) !== decl.parent?.parent) return;
-      const v = idName(decl.id.elements[0]);
+    });
+    for (const [decl, calls] of sets) {
       // The spacer, sized from V.
+      const v = idName(decl.id.elements[0]);
       let spacer = false;
-      walk(fn, (m) => {
-        if (spacer) return false;
-        if (
-          m.type === "ObjectExpression" &&
-          iseedIsPx(propOf(m, "height")?.value, v!) &&
-          iseedIsPx(propOf(m, "minHeight")?.value, v!)
-        )
-          spacer = true;
-      });
-      if (!v || !spacer) return;
+      if (v)
+        walk(fn, (m) => {
+          if (spacer) return false;
+          if (
+            m.type === "ObjectExpression" &&
+            iseedIsPx(propOf(m, "height")?.value, v) &&
+            iseedIsPx(propOf(m, "minHeight")?.value, v)
+          )
+            spacer = true;
+        });
+      if (!spacer) continue;
       sites.push({
         unit: fn,
         edits: [
@@ -8375,13 +8462,13 @@ function inputSeedFind(c: string): { unit: N; edits: Edit[] } | null {
             pos: decl.init.arguments[0].start,
             text: `${ISEED_INIT}globalThis.${ISEED_GLOBAL}||${ISEED_END}`,
           },
-          {
-            pos: arg.start,
+          ...calls.map((m) => ({
+            pos: m.arguments[0].start,
             text: `${ISEED_MEASURE}globalThis.${ISEED_GLOBAL}=${ISEED_END}`,
-          },
+          })),
         ],
       });
-    });
+    }
   }
   return sites.length === 1 ? sites[0] : null;
 }

@@ -4,6 +4,11 @@
 
 - Working again on Claude Code 2.1.333 and later:
   - a reopened conversation's turns from before each compaction
+  - `chatDiffCardLineNumbers`
+  - opening a session without a jump
+  - the mouse wheel scrolling the attachment chips sideways
+  - a dismissed banner staying away in the window's other Claude Code views and after a view reload
+  - the session list's buttons sitting clear of the list's scrollbar
 - In a reopened conversation, each `Compacted chat` row now sits where the summarized turns end, ahead of the messages that compaction kept.
 
 ## 1.7.7

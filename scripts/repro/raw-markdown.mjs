@@ -240,17 +240,25 @@ export async function run(ctx) {
   );
   check("assistant-message testid present", TESTID_RE.test(js));
 
+  // Each key's hash from the module the served stylesheet styles: since
+  // 2.1.333 the new look's modules name many of the same keys (ahead of the
+  // chat's own for timelineMessage), with their rules in newLook.css alone.
+  const hashOf = (re) => {
+    const all = [...js.matchAll(new RegExp(re.source, "g"))].map((m) => m[1]);
+    const key = re.source.slice(0, re.source.indexOf(":"));
+    return all.find((h) => css.includes(`.${key}_${h}`)) ?? all[0];
+  };
   const md = css.match(MD_ROOT_RE)?.[1];
-  const msg = js.match(TIMELINE_RE)?.[1];
-  const cont = js.match(MSGS_RE)?.[1];
-  const mode = js.match(STICKY_MODE_RE)?.[1];
-  const tool = js.match(TOOL_RESULT_RE)?.[1];
-  const think = js.match(THINKING_RE)?.[1];
-  const turn = js.match(TURN_RE)?.[1];
-  const sticky = js.match(STICKY_RE)?.[1];
-  const spacer = js.match(TOP_SPACER_RE)?.[1];
-  const uMsg = js.match(USER_MSG_RE)?.[1];
-  const uCont = js.match(USER_CONT_RE)?.[1];
+  const msg = hashOf(TIMELINE_RE);
+  const cont = hashOf(MSGS_RE);
+  const mode = hashOf(STICKY_MODE_RE);
+  const tool = hashOf(TOOL_RESULT_RE);
+  const think = hashOf(THINKING_RE);
+  const turn = hashOf(TURN_RE);
+  const sticky = hashOf(STICKY_RE);
+  const spacer = hashOf(TOP_SPACER_RE);
+  const uMsg = hashOf(USER_MSG_RE);
+  const uCont = hashOf(USER_CONT_RE);
   const mdMod = js.match(MD_MODULE_RE)?.[1];
   const copyMod = js.match(COPY_MODULE_RE)?.[1];
   const para = css.match(PARA_RE);

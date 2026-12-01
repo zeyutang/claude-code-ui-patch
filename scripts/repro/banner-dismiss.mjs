@@ -164,7 +164,23 @@ async function hostChecks(P, host, check) {
   };
   const route = method(patched, "/*ccup:bdis:route*/", "processRequest");
   const nativeRoute = method(native, 'case"rewind_code":', "processRequest");
-  const send = method(patched, "/*ccup:bdis:send*/", "send", loose);
+  const send = method(patched, "/*ccup:bdis:stamp*/", "send", loose);
+  // Since 2.1.333 send first trims a state push that repeats the last one, by
+  // a class of the bundle's own, built here as the bundle has it, so the
+  // stamp is checked on what actually goes out.
+  const [trimClass] = D.unitsWith(
+    native,
+    "configRepeated:!0",
+    "class ",
+    D.isClass,
+    400000,
+  );
+  const Trim = trimClass
+    ? new Function(
+        "scope",
+        `with(scope){return (${native.slice(trimClass.start, trimClass.end)})}`,
+      )(scope)
+    : null;
   const posted = [];
   const self = {
     sendQueue: Promise.resolve(),
@@ -176,6 +192,7 @@ async function hostChecks(P, host, check) {
     // outside a confined host.
     refuseHostRequest() {},
     experimentGates: {},
+    ...(Trim && { statePushTrim: new Trim() }),
   };
   const out = async (msg) => {
     send.call(self, msg);
@@ -257,6 +274,32 @@ async function hostChecks(P, host, check) {
       JSON.stringify((await out(response()))[STAMP]) ===
         JSON.stringify({ u: 2, k: [KEY.settings] }),
     );
+    if (Trim) {
+      const push = (n) => ({
+        type: "request",
+        channelId: "c1",
+        request: { type: "update_state", state: { n }, config: { m: 1 } },
+      });
+      const q1 = await out(push(1));
+      const q2 = await out(push(2));
+      const before = posted.length;
+      send.call(self, push(2));
+      await self.sendQueue;
+      check(
+        "host: a state push goes out stamped, and one repeating its config goes out trimmed and stamped",
+        q1?.request?.config?.m === 1 &&
+          q1[STAMP]?.u === 2 &&
+          q2?.request?.configRepeated === true &&
+          q2.request.config === undefined &&
+          q2[STAMP]?.u === 2,
+        JSON.stringify({ q1, q2 }),
+      );
+      check(
+        "host: a state push repeating the last one is not posted at all",
+        posted.length === before,
+        String(posted.length - before),
+      );
+    }
     const unknown = await ask({ type: "ccup_no_such_request" });
     check(
       "host: an unknown request still fails with the native error",

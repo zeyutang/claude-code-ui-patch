@@ -12,11 +12,12 @@
 //   native  every size at its native value in each look, which also shows
 //           that the new look's sheet took effect (Claude Code 2.1.300 and
 //           later, whose sizes follow the chat font size)
-//   pins    each size knob pins its element in both looks, inline code
+//   pins    each size knob pins its element in the old look, inline code
 //           follows the block size, the plan font leaves the Add Comment
 //           button on the interface font, the code font reaches code, and
-//           the comment box opens taller with its rows in the old look
-//   inline  the inline code size wins over the block size in both looks
+//           the comment box opens taller with its rows; the new look's page,
+//           which these settings are not for, stays native
+//   inline  the inline code size wins over the block size in the old look
 //
 //   node scripts/cdp-driver.mjs scripts/repro/plan-preview.mjs 900 900
 //
@@ -353,20 +354,22 @@ export async function run(ctx) {
           !got.errors.length,
           got.errors.join("; "),
         );
-        const want =
-          pass.name === "native"
-            ? native
-              ? nativeSizes(look)
-              : undefined
-            : {
-                body: 19,
-                h1: 19 * 1.6,
-                inline: pass.name === "inline" ? 13.5 : 15.5,
-                block: 15.5,
-                quote: 17,
-                input: 16.5,
-                badge: 11.5,
-              };
+        // The passes set the old look's settings, which leave the new look
+        // as Claude Code draws it.
+        const takes = pass.name !== "native" && look === "old";
+        const want = !takes
+          ? native
+            ? nativeSizes(look)
+            : undefined
+          : {
+              body: 19,
+              h1: 19 * 1.6,
+              inline: pass.name === "inline" ? 13.5 : 15.5,
+              block: 15.5,
+              quote: 17,
+              input: 16.5,
+              badge: 11.5,
+            };
         if (!want) {
           console.log(`note: ${tag}: no native sizes to compare on this build`);
         } else {
@@ -378,7 +381,14 @@ export async function run(ctx) {
             );
           }
         }
-        if (pass.name !== "native") {
+        if (pass.name !== "native" && !takes) {
+          check(
+            `${tag}: the look keeps its own plan and code fonts`,
+            !/^"?Georgia/.test(got.bodyFamily) &&
+              !/^"?Courier New/.test(got.codeFamily),
+            `${got.bodyFamily}; ${got.codeFamily}`,
+          );
+        } else if (pass.name !== "native") {
           check(
             `${tag}: the plan takes the plan font`,
             /^"?Georgia/.test(got.bodyFamily),

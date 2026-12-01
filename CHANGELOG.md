@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0
+
+- Claude Code's new look (`claudeCode.newLook`) now takes a patch set of its own, with its own settings under `claudeCodeUiPatch.newLook.*`, and keeps the look's own typography.
+  The existing settings make up the old look's set and leave the new look native.
+- The panel has a tab for each look, holding its settings and live preview, and a Use this look button that switches Claude Code's look after a window reload.
+- In the new look:
+  - the raw markdown button (`newLook.chatRawMarkdownButton`) is a Show raw Markdown button under each response, staying in view above the input box on a long response
+  - replies no longer open with a blank line while the raw markdown button is on
+  - the buttons above the input box, the session cards' buttons, and the session list's delete button match the look's own, and the buttons above the input box move aside for the start screen's mascot
+  - bookmark notes follow the look's Bookmarks pane, and an open prompt on top keeps the look's own Show less row (always applied)
+
 ## 1.7.9
 
 - Working again on Claude Code 2.1.333 and later:

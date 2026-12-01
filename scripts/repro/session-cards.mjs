@@ -484,16 +484,10 @@ export async function run(ctx) {
   const PIE_VAR = native.match(
     /stroke:"var\((--[\w-]+)\)",strokeWidth:"1\.5",strokeLinecap:"round"\}\)\]\}\)\}var [\w$]+=\{usage:"usage_[-\w]+",pie:"pie_[-\w]+"\}/,
   )?.[1];
-  const patcherJs = readFileSync(
-    join(
-      dirname(dirname(dirname(fileURLToPath(import.meta.url)))),
-      "out",
-      "patcher.js",
-    ),
-    "utf8",
-  );
+  // The jump buttons' square and icon as the patcher writes them.
+  const navCss = P.floatButtonCss(".ccup-nav-btn");
   const navRule = (sel) =>
-    patcherJs.match(
+    navCss.match(
       new RegExp(`${sel.replace(/[.]/g, "\\.")}\\{([^}"]*)\\}`),
     )?.[1] ?? "";
   const navPx = (rule, prop) =>

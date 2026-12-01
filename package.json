@@ -43,268 +43,360 @@
         "title": "Claude Code UI Patch: Open Panel"
       }
     ],
-    "configuration": {
-      "title": "Claude Code UI Patch",
-      "properties": {
-        "claudeCodeUiPatch.chatHistoryFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 48,
-          "markdownDescription": "Agent message text size in px, private to Claude Code (other chat extensions stay native). `0` follows `#chat.fontSize#`."
-        },
-        "claudeCodeUiPatch.chatHistoryFontFamily": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Font family for agent messages; the interface and input box stay native. Empty = native."
-        },
-        "claudeCodeUiPatch.chatHistoryBoldWeight": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 900,
-          "markdownDescription": "Weight of **bold** text in agent messages, for more contrast against the regular weight. Snaps to the nearest 100 in 400-900; a font with no such cut falls back to its nearest one. `0` = native (700)."
-        },
-        "claudeCodeUiPatch.chatHistoryParagraphSpacing": {
-          "type": "number",
-          "default": 1,
-          "minimum": 0,
-          "maximum": 5,
-          "markdownDescription": "Multiplier on the visible gap between agent-message paragraphs (the native `em` margins plus the line leading, so it tracks `#claudeCodeUiPatch.chatHistoryFontSize#`). `1` = native, `2` = twice the visible gap, `0` = a plain line break."
-        },
-        "claudeCodeUiPatch.chatInputHistoryFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 48,
-          "markdownDescription": "Text size in px for your sent messages in the chat history; attachment chips, slash-command echoes, and the input box stay native. `0` follows `#chat.fontSize#`."
-        },
-        "claudeCodeUiPatch.chatInputHistoryFontFamily": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Font family for your sent messages in the chat history; attachment chips, slash-command echoes, and the input box stay native. Empty = native."
-        },
-        "claudeCodeUiPatch.chatCodeBlockFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Chat fenced code block size in px. `0` = native."
-        },
-        "claudeCodeUiPatch.chatCodeInlineFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Chat inline code size in px. `0` follows `#claudeCodeUiPatch.chatCodeBlockFontSize#`."
-        },
-        "claudeCodeUiPatch.codeFontFamily": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Font family for code only: fenced and inline code in the chat and the Plan Mode preview, plus the permission command block. Prose, chrome, and diff cards stay native. Empty = native monospace; quote families with spaces, e.g. `\"Fira Code, JetBrains Mono\"`."
-        },
-        "claudeCodeUiPatch.chatInputMaxLines": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 40,
-          "markdownDescription": "Chat input box growth cap in lines before it scrolls, clamped to 70% of the window height; the caret reveal keeps the bottom padding in view. `0` = native (a fixed 200px cap)."
-        },
-        "claudeCodeUiPatch.chatPopupInputMaxLines": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 40,
-          "markdownDescription": "AskUserQuestion `Other` box and permission feedback box growth cap in lines before they scroll, clamped to 70% of the window height. `0` = native (a fixed 120px cap)."
-        },
-        "claudeCodeUiPatch.chatDiffCardFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Diff card code size in px (Edit/MultiEdit cards and the expand modal). `0` = native."
-        },
-        "claudeCodeUiPatch.chatDiffCardLineNumbers": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show line numbers in the diff card, with real `+`/`-` gutter signs. Live edits number lines by their true position in the file; replayed, failed, and `replace_all` edits number from 1."
-        },
-        "claudeCodeUiPatch.chatDiffCardThemeSync": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Sync the diff card theme to the VS Code light/dark theme instead of forcing dark. Claude Code 2.1.267 and later do this on their own, so this setting no longer applies there and the panel shows the row as `Native`."
-        },
-        "claudeCodeUiPatch.chatMathRendering": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Render TeX math in agent messages with a bundled KaTeX (`$...$`, `$$...$$`, `\\(...\\)`, `\\[...\\]`). Code blocks and inline code are left alone, and currency like `$5 and $10` stays literal. `$$...$$` alone on its line(s) is display math, inline otherwise. Off = native (raw TeX shown). Claude Code 2.1.301 and later render math themselves, so there this does nothing."
-        },
-        "claudeCodeUiPatch.chatMathFontSizeEm": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 3,
-          "markdownDescription": "Math size in `em` of the chat text, `1.0` matching the text, from `0.5` up. `0` = native: KaTeX's stock `1.21` on Claude Code 2.1.301 and later, which render math themselves, and the text size under `#claudeCodeUiPatch.chatMathRendering#` before that."
-        },
-        "claudeCodeUiPatch.chatPermissionCodeMatchChatCodeBlock": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Size the permission command block to match the tool input block (`0.85em` instead of `0.9em`)."
-        },
-        "claudeCodeUiPatch.chatPermissionCodeNoWrap": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Stop the permission command block from wrapping: each visual row is one logical line, and a long command scrolls sideways."
-        },
-        "claudeCodeUiPatch.chatScrollToBottomDot": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show a button above the chat input box's top-right corner that scrolls to the latest message; it dims when already at the bottom, and sits on the permission/question box when one replaces the input box. While on, an incoming permission or question box scrolls the history to the bottom only if it is already there, and follows the box as it settles; the box dims the history unless the find bar is open. With `#claudeCodeUiPatch.chatJumpToMessageButtons#` on, the jump buttons line up on its left."
-        },
-        "claudeCodeUiPatch.chatJumpToMessageButtons": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show previous/next buttons above the chat input box's top-right corner that jump between turns (each user message pins to the top as a sticky header). A direction with nowhere to go dims, and the pair sits on the permission/question box when one replaces the input box, which dims the history unless the find bar is open. With `#claudeCodeUiPatch.chatScrollToBottomDot#` on, the pair lines up on its left."
-        },
-        "claudeCodeUiPatch.chatPromptHistoryButton": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show a button above the chat input box's top-right corner that lists your messages in this conversation, numbered from 1, each in at most two lines with line breaks shown as `\\n`. Clicking one jumps to it like the jump buttons, and hiding one from its hover button leaves a fold that brings it back. It lines up left of `#claudeCodeUiPatch.chatJumpToMessageButtons#` and `#claudeCodeUiPatch.chatScrollToBottomDot#`."
-        },
-        "claudeCodeUiPatch.chatSessionCards": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show your local sessions as cards along the bottom of the sidebar chat, below its input box, scrolling sideways through every session that is not archived: first those you left with an unsent message, in the order you left them, then the rest from the one where you last sent a message or answered a prompt. Clicking one opens it as the Session history list does. Buttons at the strip's ends start a new session and hide the secondary side bar. A card's circle is a still dot while its input box holds an unsent message, breathes in orange while the session or a background task of its is working, turns amber with its title breathing while a permission or question prompt waits on you, and solid green while a finished turn is unseen. The open session's card follows `#window.density.layout#`."
-        },
-        "claudeCodeUiPatch.chatRawMarkdownButton": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show a button beside each agent response, on hover, that swaps the rendered markdown for its source. It rides the left gutter on the line through the message dots, appears with the pointer anywhere at that response's height, and pins under the user message stuck to the top of the chat on a long response. The raw view follows `#claudeCodeUiPatch.codeFontFamily#` and `#claudeCodeUiPatch.chatCodeBlockFontSize#`."
-        },
-        "claudeCodeUiPatch.chatInputCtrlUpDownToHistory": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Recall previous/next sent messages with `Cmd`/`Ctrl`+`Up`/`Down` from anywhere in the chat input, and keep plain `Up`/`Down` moving the caret only. On macOS, `Cmd`+`Ctrl`+`A`/`E` take over moving the caret to the input's very start/end. Off = native (plain `Up`/`Down` at the input's very start/end recalls)."
-        },
-        "claudeCodeUiPatch.useCtrlEnterToSendEverywhere": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Extend `#claudeCode.useCtrlEnterToSend#` beyond the chat input: AskUserQuestion cards with their `Other` answer and the permission feedback box follow it live, and the Plan Mode comment box follows its value from the last reload. Off = native (`Enter` submits in those boxes)."
-        },
-        "claudeCodeUiPatch.chatFindBar": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, and Use Regular Expression toggles sit in its input, as in the editor's find widget. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block (nothing auto-expands). Off = native."
-        },
-        "claudeCodeUiPatch.chatFindBarNextMatchKeys": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Extra key chords for the find bar's Next Match, comma-separated (e.g. `f6, cmd+j`). Empty = the defaults alone: `Enter`, `F3`, `Cmd`+`G` (macOS), plus your Find Next keybindings.",
-          "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
-          "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
-        },
-        "claudeCodeUiPatch.chatFindBarPreviousMatchKeys": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Extra key chords for the find bar's Previous Match, comma-separated. Empty = the defaults alone: `Shift`+`Enter`, `Shift`+`F3`, `Cmd`+`Shift`+`G` (macOS), plus your Find Previous keybindings.",
-          "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
-          "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
-        },
-        "claudeCodeUiPatch.chatFindBarNextMatchBlockKeys": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Extra key chords for the find bar's Next Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Enter`.",
-          "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
-          "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
-        },
-        "claudeCodeUiPatch.chatFindBarPreviousMatchBlockKeys": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Extra key chords for the find bar's Previous Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Shift`+`Enter`.",
-          "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
-          "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
-        },
-        "claudeCodeUiPatch.chatShowMoreAndLessAlign": {
-          "type": "string",
-          "enum": [
-            "",
-            "left",
-            "right"
-          ],
-          "enumDescriptions": [
-            "Native (drifting) position",
-            "Pin to the left",
-            "Pin to the right"
-          ],
-          "default": "",
-          "markdownDescription": "Pin the chat message \"Show more\"/\"Show less\" buttons to a side. Empty = native (drifting) position."
-        },
-        "claudeCodeUiPatch.effortSyncFix": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "On window reload, push the persisted effort level to the CLI so it does not silently run at the default."
-        },
-        "claudeCodeUiPatch.planPreviewFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Plan preview text size in px (headings scale with it). `0` = native."
-        },
-        "claudeCodeUiPatch.planPreviewFontFamily": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Font family for the Plan Mode preview panel. Empty = native."
-        },
-        "claudeCodeUiPatch.planPreviewCodeBlockFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Plan preview fenced code block size in px. `0` = native."
-        },
-        "claudeCodeUiPatch.planPreviewCodeInlineFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Plan preview inline code size in px. `0` follows `#claudeCodeUiPatch.planPreviewCodeBlockFontSize#`."
-        },
-        "claudeCodeUiPatch.planPreviewCommentInputFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Plan preview comment box text size in px. `0` = native."
-        },
-        "claudeCodeUiPatch.planPreviewCommentInputRows": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 40,
-          "markdownDescription": "Plan preview comment box height in rows. `0` = native (about 3)."
-        },
-        "claudeCodeUiPatch.planPreviewCommentInputCtrlEnterToSend": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "In the plan preview comment box, send on `Cmd`/`Ctrl`+`Enter` and let plain `Enter` insert a newline. Off = native (`Enter` sends, `Shift`+`Enter` newlines)."
-        },
-        "claudeCodeUiPatch.planPreviewCommentQuoteFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 24,
-          "markdownDescription": "Plan preview selected-quote size in px. `0` = native."
-        },
-        "claudeCodeUiPatch.planPreviewCommentBadgeFontSize": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 12,
-          "markdownDescription": "Plan preview comment badge size in px. `0` = native."
+    "configuration": [
+      {
+        "title": "Old Look",
+        "properties": {
+          "claudeCodeUiPatch.chatHistoryFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 48,
+            "markdownDescription": "Agent message text size in px, private to Claude Code (other chat extensions stay native). `0` follows `#chat.fontSize#`."
+          },
+          "claudeCodeUiPatch.chatHistoryFontFamily": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Font family for agent messages; the interface and input box stay native. Empty = native."
+          },
+          "claudeCodeUiPatch.chatHistoryBoldWeight": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 900,
+            "markdownDescription": "Weight of **bold** text in agent messages, for more contrast against the regular weight. Snaps to the nearest 100 in 400-900; a font with no such cut falls back to its nearest one. `0` = native (700)."
+          },
+          "claudeCodeUiPatch.chatHistoryParagraphSpacing": {
+            "type": "number",
+            "default": 1,
+            "minimum": 0,
+            "maximum": 5,
+            "markdownDescription": "Multiplier on the visible gap between agent-message paragraphs (the native `em` margins plus the line leading, so it tracks `#claudeCodeUiPatch.chatHistoryFontSize#`). `1` = native, `2` = twice the visible gap, `0` = a plain line break."
+          },
+          "claudeCodeUiPatch.chatInputHistoryFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 48,
+            "markdownDescription": "Text size in px for your sent messages in the chat history; attachment chips, slash-command echoes, and the input box stay native. `0` follows `#chat.fontSize#`."
+          },
+          "claudeCodeUiPatch.chatInputHistoryFontFamily": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Font family for your sent messages in the chat history; attachment chips, slash-command echoes, and the input box stay native. Empty = native."
+          },
+          "claudeCodeUiPatch.chatCodeBlockFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Chat fenced code block size in px. `0` = native."
+          },
+          "claudeCodeUiPatch.chatCodeInlineFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Chat inline code size in px. `0` follows `#claudeCodeUiPatch.chatCodeBlockFontSize#`."
+          },
+          "claudeCodeUiPatch.codeFontFamily": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Font family for code only: fenced and inline code in the chat and the Plan Mode preview, plus the permission command block. Prose, chrome, and diff cards stay native. Empty = native monospace; quote families with spaces, e.g. `\"Fira Code, JetBrains Mono\"`."
+          },
+          "claudeCodeUiPatch.chatInputMaxLines": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 40,
+            "markdownDescription": "Chat input box growth cap in lines before it scrolls, clamped to 70% of the window height; the caret reveal keeps the bottom padding in view. `0` = native (a fixed 200px cap)."
+          },
+          "claudeCodeUiPatch.chatPopupInputMaxLines": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 40,
+            "markdownDescription": "AskUserQuestion `Other` box and permission feedback box growth cap in lines before they scroll, clamped to 70% of the window height. `0` = native (a fixed 120px cap)."
+          },
+          "claudeCodeUiPatch.chatDiffCardFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Diff card code size in px (Edit/MultiEdit cards and the expand modal). `0` = native."
+          },
+          "claudeCodeUiPatch.chatDiffCardLineNumbers": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show line numbers in the diff card, with real `+`/`-` gutter signs. Live edits number lines by their true position in the file; replayed, failed, and `replace_all` edits number from 1."
+          },
+          "claudeCodeUiPatch.chatDiffCardThemeSync": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Sync the diff card theme to the VS Code light/dark theme instead of forcing dark. Claude Code 2.1.267 and later do this on their own, so this setting no longer applies there and the panel shows the row as `Native`."
+          },
+          "claudeCodeUiPatch.chatMathRendering": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Render TeX math in agent messages with a bundled KaTeX (`$...$`, `$$...$$`, `\\(...\\)`, `\\[...\\]`). Code blocks and inline code are left alone, and currency like `$5 and $10` stays literal. `$$...$$` alone on its line(s) is display math, inline otherwise. Off = native (raw TeX shown). Claude Code 2.1.301 and later render math themselves, so there this does nothing."
+          },
+          "claudeCodeUiPatch.chatMathFontSizeEm": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 3,
+            "markdownDescription": "Math size in `em` of the chat text, `1.0` matching the text, from `0.5` up. `0` = native: KaTeX's stock `1.21` on Claude Code 2.1.301 and later, which render math themselves, and the text size under `#claudeCodeUiPatch.chatMathRendering#` before that."
+          },
+          "claudeCodeUiPatch.chatPermissionCodeMatchChatCodeBlock": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Size the permission command block to match the tool input block (`0.85em` instead of `0.9em`)."
+          },
+          "claudeCodeUiPatch.chatPermissionCodeNoWrap": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Stop the permission command block from wrapping: each visual row is one logical line, and a long command scrolls sideways."
+          },
+          "claudeCodeUiPatch.chatScrollToBottomDot": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a button above the chat input box's top-right corner that scrolls to the latest message; it dims when already at the bottom, and sits on the permission/question box when one replaces the input box. While on, an incoming permission or question box scrolls the history to the bottom only if it is already there, and follows the box as it settles; the box dims the history unless the find bar is open. With `#claudeCodeUiPatch.chatJumpToMessageButtons#` on, the jump buttons line up on its left."
+          },
+          "claudeCodeUiPatch.chatJumpToMessageButtons": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show previous/next buttons above the chat input box's top-right corner that jump between turns (each user message pins to the top as a sticky header). A direction with nowhere to go dims, and the pair sits on the permission/question box when one replaces the input box, which dims the history unless the find bar is open. With `#claudeCodeUiPatch.chatScrollToBottomDot#` on, the pair lines up on its left."
+          },
+          "claudeCodeUiPatch.chatPromptHistoryButton": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a button above the chat input box's top-right corner that lists your messages in this conversation, numbered from 1, each in at most two lines with line breaks shown as `\\n`. Clicking one jumps to it like the jump buttons, and hiding one from its hover button leaves a fold that brings it back. It lines up left of `#claudeCodeUiPatch.chatJumpToMessageButtons#` and `#claudeCodeUiPatch.chatScrollToBottomDot#`."
+          },
+          "claudeCodeUiPatch.chatSessionCards": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show your local sessions as cards along the bottom of the sidebar chat, below its input box, scrolling sideways through every session that is not archived: first those you left with an unsent message, in the order you left them, then the rest from the one where you last sent a message or answered a prompt. Clicking one opens it as the Session history list does. Buttons at the strip's ends start a new session and hide the secondary side bar. A card's circle is a still dot while its input box holds an unsent message, breathes in orange while the session or a background task of its is working, turns amber with its title breathing while a permission or question prompt waits on you, and solid green while a finished turn is unseen. The open session's card follows `#window.density.layout#`."
+          },
+          "claudeCodeUiPatch.chatRawMarkdownButton": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a button beside each agent response, on hover, that swaps the rendered markdown for its source. It rides the left gutter on the line through the message dots, appears with the pointer anywhere at that response's height, and pins under the user message stuck to the top of the chat on a long response. The raw view follows `#claudeCodeUiPatch.codeFontFamily#` and `#claudeCodeUiPatch.chatCodeBlockFontSize#`."
+          },
+          "claudeCodeUiPatch.chatInputCtrlUpDownToHistory": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Recall previous/next sent messages with `Cmd`/`Ctrl`+`Up`/`Down` from anywhere in the chat input, and keep plain `Up`/`Down` moving the caret only. On macOS, `Cmd`+`Ctrl`+`A`/`E` take over moving the caret to the input's very start/end. Off = native (plain `Up`/`Down` at the input's very start/end recalls)."
+          },
+          "claudeCodeUiPatch.useCtrlEnterToSendEverywhere": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Extend `#claudeCode.useCtrlEnterToSend#` beyond the chat input: AskUserQuestion cards with their `Other` answer and the permission feedback box follow it live, and the Plan Mode comment box follows its value from the last reload. Off = native (`Enter` submits in those boxes)."
+          },
+          "claudeCodeUiPatch.chatFindBar": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, and Use Regular Expression toggles sit in its input, as in the editor's find widget. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block (nothing auto-expands). Off = native."
+          },
+          "claudeCodeUiPatch.chatFindBarNextMatchKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Next Match, comma-separated (e.g. `f6, cmd+j`). Empty = the defaults alone: `Enter`, `F3`, `Cmd`+`G` (macOS), plus your Find Next keybindings.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.chatFindBarPreviousMatchKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Previous Match, comma-separated. Empty = the defaults alone: `Shift`+`Enter`, `Shift`+`F3`, `Cmd`+`Shift`+`G` (macOS), plus your Find Previous keybindings.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.chatFindBarNextMatchBlockKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Next Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Enter`.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.chatFindBarPreviousMatchBlockKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Previous Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Shift`+`Enter`.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.chatShowMoreAndLessAlign": {
+            "type": "string",
+            "enum": [
+              "",
+              "left",
+              "right"
+            ],
+            "enumDescriptions": [
+              "Native (drifting) position",
+              "Pin to the left",
+              "Pin to the right"
+            ],
+            "default": "",
+            "markdownDescription": "Pin the chat message \"Show more\"/\"Show less\" buttons to a side. Empty = native (drifting) position."
+          },
+          "claudeCodeUiPatch.effortSyncFix": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "On window reload, push the persisted effort level to the CLI so it does not silently run at the default."
+          },
+          "claudeCodeUiPatch.planPreviewFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Plan preview text size in px (headings scale with it). `0` = native."
+          },
+          "claudeCodeUiPatch.planPreviewFontFamily": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Font family for the Plan Mode preview panel. Empty = native."
+          },
+          "claudeCodeUiPatch.planPreviewCodeBlockFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Plan preview fenced code block size in px. `0` = native."
+          },
+          "claudeCodeUiPatch.planPreviewCodeInlineFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Plan preview inline code size in px. `0` follows `#claudeCodeUiPatch.planPreviewCodeBlockFontSize#`."
+          },
+          "claudeCodeUiPatch.planPreviewCommentInputFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Plan preview comment box text size in px. `0` = native."
+          },
+          "claudeCodeUiPatch.planPreviewCommentInputRows": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 40,
+            "markdownDescription": "Plan preview comment box height in rows. `0` = native (about 3)."
+          },
+          "claudeCodeUiPatch.planPreviewCommentInputCtrlEnterToSend": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "In the plan preview comment box, send on `Cmd`/`Ctrl`+`Enter` and let plain `Enter` insert a newline. Off = native (`Enter` sends, `Shift`+`Enter` newlines)."
+          },
+          "claudeCodeUiPatch.planPreviewCommentQuoteFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 24,
+            "markdownDescription": "Plan preview selected-quote size in px. `0` = native."
+          },
+          "claudeCodeUiPatch.planPreviewCommentBadgeFontSize": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 12,
+            "markdownDescription": "Plan preview comment badge size in px. `0` = native."
+          }
+        }
+      },
+      {
+        "title": "New Look",
+        "properties": {
+          "claudeCodeUiPatch.newLook.chatInputMaxLines": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 40,
+            "markdownDescription": "Chat input box growth cap in lines before it scrolls, clamped to 70% of the window height. `0` = native (the look's own cap)."
+          },
+          "claudeCodeUiPatch.newLook.chatScrollToBottomDot": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a button above the chat input box's top-right corner that scrolls to the latest message, dimmed when already there. With `#claudeCodeUiPatch.newLook.chatJumpToMessageButtons#` on, the jump buttons line up on its left."
+          },
+          "claudeCodeUiPatch.newLook.chatJumpToMessageButtons": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show previous/next buttons above the chat input box's top-right corner that jump between turns, pinning each of your messages to the top. A direction with nowhere to go dims."
+          },
+          "claudeCodeUiPatch.newLook.chatPromptHistoryButton": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a button above the chat input box's top-right corner that lists your messages in this conversation. Clicking one jumps to it, and hiding one leaves a fold that brings it back."
+          },
+          "claudeCodeUiPatch.newLook.chatSessionCards": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show your local sessions as cards along the bottom of the sidebar chat, below its input box; clicking one opens it. A card's circle shows an unsent message, a working session, a prompt waiting on you, or a finished turn unseen."
+          },
+          "claudeCodeUiPatch.newLook.chatRawMarkdownButton": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show a `Show raw Markdown` button at the right end of each agent response's actions, on hover, that swaps the rendered Markdown for its source. On a long response it stays in view above the input box."
+          },
+          "claudeCodeUiPatch.newLook.chatInputCtrlUpDownToHistory": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Recall previous/next sent messages with `Cmd`/`Ctrl`+`Up`/`Down` from anywhere in the chat input, and keep plain `Up`/`Down` moving the caret only. On macOS, `Cmd`+`Ctrl`+`A`/`E` take over moving the caret to the input's very start/end. Off = native (plain `Up`/`Down` at the input's very start/end recalls)."
+          },
+          "claudeCodeUiPatch.newLook.useCtrlEnterToSendEverywhere": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Extend `#claudeCode.useCtrlEnterToSend#` beyond the chat input: AskUserQuestion cards with their `Other` answer and the permission feedback box follow it live, and the Plan Mode comment box follows its value from the last reload. Off = native (`Enter` submits in those boxes)."
+          },
+          "claudeCodeUiPatch.newLook.chatFindBar": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, with the editor's Match Case, Match Whole Word, and Use Regular Expression toggles and buttons that skip between the blocks holding matches. Off = native."
+          },
+          "claudeCodeUiPatch.newLook.chatFindBarNextMatchKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Next Match, comma-separated (e.g. `f6, cmd+j`). Empty = the defaults alone: `Enter`, `F3`, `Cmd`+`G` (macOS), plus your Find Next keybindings.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.newLook.chatFindBarPreviousMatchKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Previous Match, comma-separated. Empty = the defaults alone: `Shift`+`Enter`, `Shift`+`F3`, `Cmd`+`Shift`+`G` (macOS), plus your Find Previous keybindings.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.newLook.chatFindBarNextMatchBlockKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Next Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Enter`.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.newLook.chatFindBarPreviousMatchBlockKeys": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Extra key chords for the find bar's Previous Match Block, comma-separated. Empty = the default alone: `Cmd`/`Ctrl`+`Shift`+`Enter`.",
+            "pattern": "^\\s*(?:[^\\s,]+(?:\\s*,\\s*[^\\s,]+)*\\s*,?\\s*)?$",
+            "patternErrorMessage": "Comma-separated single chords like `cmd+j, f6` (no spaces inside a chord)."
+          },
+          "claudeCodeUiPatch.newLook.effortSyncFix": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "On window reload, push the persisted effort level to the CLI so it does not silently run at the default."
+          },
+          "claudeCodeUiPatch.newLook.planPreviewCommentInputCtrlEnterToSend": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "In the plan preview comment box, send on `Cmd`/`Ctrl`+`Enter` and let plain `Enter` insert a newline. Off = native (`Enter` sends, `Shift`+`Enter` newlines)."
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "compile": "tsc -p ./",

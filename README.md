@@ -25,9 +25,61 @@ Patch Claude Code VS Code extension UI to provide finegrained settings for vario
 
 ## What This Extension Patches
 
-Settings live under the `claudeCodeUiPatch.*` namespace (prefix omitted below) and each defaults to Claude Code's native value.
-The tree shows every knob, what it targets, and what scales with what: an indented child follows its parent until you give it a value.
-The one exception is the "Always applied" group at the end, which has no setting: it fills in what the native interface leaves out, so installing the patch is the opt-in and uninstalling it is the undo.
+Claude Code 2.1.333 and later can show a new look of the chat (`claudeCode.newLook`), and this extension keeps a set of patches for each look, applied in the look Claude Code shows.
+Settings live under the `claudeCodeUiPatch.*` namespace (prefix omitted below), the new look's under `claudeCodeUiPatch.newLook.*`, and each defaults to Claude Code's native value.
+The new look keeps Claude Code's own typography, so its set holds behavior and fixes alone.
+Each tree shows every knob, what it targets, and what scales with what: an indented child follows its parent until you give it a value.
+The exception is each tree's "Always applied" group, which has no setting: it fills in what the native interface leaves out, so installing the patch is the opt-in and uninstalling it is the undo.
+
+### New Look
+
+```text
+chat.fontSize & chat.fontFamily        # native VS Code settings, which the new look's text follows
+chat.editor.fontSize                   # native VS Code setting, which the new look's code follows
+
+Behavior                               # settings under newLook.*, e.g. newLook.chatFindBar
+   ├── chatFindBar                     # working Cmd/Ctrl+F find bar in the chat, if On
+   │      ├── chatFindBar{Next,Previous}MatchKeys       # extra match chords, comma-separated
+   │      └── chatFindBar{Next,Previous}MatchBlockKeys  # block-skip chords atop Cmd/Ctrl+(Shift+)Enter
+   ├── chatInputCtrlUpDownToHistory    # recall sent messages via Cmd/Ctrl+Up/Down only, if On
+   │                                   #   (macOS: Cmd+Ctrl+A/E move to the input's start/end)
+   ├── chatInputMaxLines               # input box: grow to N lines, 0 -> native
+   ├── chatJumpToMessageButtons        # prev/next above the input box: jump turns, if On
+   ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
+   ├── chatRawMarkdownButton           # "Show raw Markdown" under a response on hover, if On
+   │                                   #   (stays in view above the input box on a long response)
+   ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
+   ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
+   ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
+   ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On
+   └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches question cards and their
+                                       #   "Other" box, the permission feedback box, and the plan
+                                       #   comment box if On
+
+Always applied                         # no setting; installing this patch is the opt-in
+   ├── wheel reversal                  # chat and lists: turning the wheel back at the end scrolls
+   ├── editor scrollbars               # hides scrollbars as editor.scrollbar.* hides them
+   ├── permission text selection       # permission/question box: select and copy its text
+   ├── expanded prompt header          # an open prompt on top keeps the wheel in its own scroller
+   ├── hidden cursor                   # macOS: a cursor hidden by typing hovers nothing until moved
+   ├── session delete button           # session list rows: move a conversation to the Trash
+   ├── untitled session stays          # opening the history keeps you on an Untitled session
+   ├── editor selection colors         # selected text in the editor's selection colors
+   ├── session open landing            # an opened session shows its last lines at once, no jump
+   ├── session view on return          # a session you go back to shows where you left it
+   ├── selection on a session switch   # a session you switch to shows your current selection
+   ├── inline math spans               # fix for math rendering
+   ├── last turn delete                # prompt history: delete the last turn within 30s
+   ├── compacted history               # a reopened session shows its turns from before compactions
+   ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
+   ├── file link reveal                # a file link goes to the file's open tab in any group
+   ├── shell here-documents            # shell code blocks: a here-document's body reads as text
+   ├── banner dismissal                # a dismissed banner stays away until the window reloads
+   ├── agent map run time              # Agent map: a resumed agent is timed from its resume
+   └── reload during a turn            # a reload while Claude is working reopens that session
+```
+
+### Old Look
 
 ```text
 chat.fontSize & chat.fontFamily        # native VS Code settings, shared by every chat extension
@@ -146,6 +198,7 @@ Install from the **Open VSX Registry**: [Claude Code UI Patch](https://open-vsx.
 
 - **Panel controls:** Press `Cmd+Shift+P` / `Ctrl+Shift+P` (or `F1`) to open the Command Palette, then run **Claude Code UI Patch: Open Panel**. Or alternatively, click the `aA` item at the far right of the status bar.
   Use `▼`/`▲`, toggles an On/Off switch, and each row's sync dot shows green (in effect), yellow (restart needed), or red (unavailable on this Claude Code version).
+  A tab for each look holds that look's set and its live preview, and its **Use this look** button switches Claude Code to that look after a window reload.
   When changes are pending, the header banner turns amber and becomes the apply button, labelled with the lightest restart that will do: **Refresh Webviews** for chat changes (your Claude Code session stays up), **Restart Extensions** when a Plan Mode Preview change needs a fresh extension host, or **Reload Window** when neither is safe.
 - **Direct edits:** Font families, the math size (`chatMathFontSizeEm`), the input-box line cap, comment-box rows, and the "Show more/less" button alignment have no panel control, set them in VS Code Settings via direct edits. `claudeCodeUiPatch.*` settings apply on the next restart the banner offers.
 
@@ -158,8 +211,7 @@ This extension works with that setup and can itself stay in the default host.
 
 - Claude Code updates arrive unpatched: the patch is applied to the new version again and takes effect after the restart the banner offers.
 - `chatDiffCardLineNumbers` numbers lines from the file only for edits made in the live session: cards replayed from history, failed edits, and `replace_all` edits count from 1.
-- In Claude Code's new look (`claudeCode.newLook`), Edit cards number their lines themselves, and the look keeps its own permission focus ring and sticky copy button.
-  Its plan preview comment box grows with its text, so `planPreviewCommentInputRows` has no effect there.
+- Each look takes only its own settings: the `newLook.*` ones apply in the new look, and the rest in the old look, the Plan Mode preview included.
 - `chatHistoryBoldWeight` restyles bold text, not headings, and a font without a cut at the chosen weight falls back to its nearest one.
 - `chatMathRendering` bundles KaTeX (MIT code, fonts under SIL OFL 1.1, licenses in `assets/katex/`) for the chat only, not the Plan Mode preview.
 - `chatRawMarkdownButton` shows the source of agent responses only, not of thinking, tool output, compact summaries, or command results.

@@ -4,6 +4,8 @@ import {
   Patcher,
   Snapshot,
   Knob,
+  Look,
+  LookView,
   PreviewModel,
   SECTION_ORDER,
   HIDDEN_KNOBS,
@@ -13,6 +15,12 @@ import {
 // clicking the status-bar item). The hover tooltip is a compact read-only
 // summary; this panel adds per-knob ▼/▲ adjust, Restore Last Applied / Factory
 // Reset, and per-knob sync-state dots. Communication uses postMessage.
+//
+// On a Claude Code with a second look (2.1.333 on) each look's set has a tab of
+// its own, with its rows, its actions and its live preview, and a control that
+// has Claude Code show that look (its claudeCode.newLook setting). The tab on
+// screen is the webview's own state: picking a tab shows a set and switches
+// nothing.
 //
 // Snappiness: clicking an arrow updates the px display in the webview
 // immediately (optimistically) and posts the absolute target value. The full
@@ -94,11 +102,13 @@ export class PatchPanel {
     value?: number;
     on?: boolean;
     key?: string;
+    look?: string;
   }): Promise<void> {
+    const look: Look = msg.look === "new" ? "new" : "old";
     switch (msg.command) {
       case "set":
         if (msg.target !== undefined && msg.value !== undefined)
-          await this.patcher.setSize(msg.target, msg.value);
+          await this.patcher.setSize(msg.target, msg.value, look);
         break;
       case "nativeSet":
         if (msg.target !== undefined && msg.value !== undefined)
@@ -106,13 +116,16 @@ export class PatchPanel {
         break;
       case "toggleSet":
         if (msg.target !== undefined && msg.on !== undefined)
-          await this.patcher.setToggle(msg.target, msg.on);
+          await this.patcher.setToggle(msg.target, msg.on, look);
         break;
       case "discard":
-        await this.patcher.discard();
+        await this.patcher.discard(look);
         break;
       case "restore":
-        await this.patcher.restore();
+        await this.patcher.restore(look);
+        break;
+      case "useLook":
+        await this.patcher.useLook(look);
         break;
       case "reload":
         void vscode.commands.executeCommand(APPLY_COMMAND);
@@ -144,7 +157,7 @@ export class PatchPanel {
       // selector the sync handler uses to write On/Off back into a row.
       const control =
         k.state === "native"
-          ? `<span class="btn-native" title="This Claude Code version does it itself, so the setting no longer applies">Native</span>`
+          ? `<span class="btn-native" title="This Claude Code version does it itself in this look, so the setting no longer applies">Native</span>`
           : `<button class="btn-toggle ${k.on ? "on" : "off"}" data-cmd="toggle" role="switch" aria-checked="${k.on}">${k.on ? "On" : "Off"}</button>`;
       return `      <div class="knob" data-id="${k.id}" data-kind="toggle">
         ${dot}
@@ -166,6 +179,27 @@ export class PatchPanel {
       </div>`;
   }
 
+  // One look's rows, by section, with a divider between sections (above every
+  // group after the first), not under each title, so section headings read as
+  // headings, not underlines. Each section's rows get their own box, so the row
+  // stripes restart under every heading.
+  private sectionsHtml(view: LookView): string {
+    const groups = SECTION_ORDER.map((sec) => ({
+      sec,
+      knobs: view.knobs.filter(
+        (k) => k.section === sec && !HIDDEN_KNOBS.has(k.id),
+      ),
+    })).filter((g) => g.knobs.length);
+    return groups
+      .map(
+        (g, i) =>
+          `${i > 0 ? '    <hr class="divider">\n' : ""}    <h2>${g.sec}</h2>\n    <div class="knob-group">\n${g.knobs
+            .map((k) => this.knobHtml(k))
+            .join("\n")}\n    </div>`,
+      )
+      .join("\n");
+  }
+
   private html(snap: Snapshot | undefined): string {
     const nonce = getNonce();
     const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${this.panel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">`;
@@ -176,37 +210,56 @@ ${csp}
 <p>Claude Code extension not detected.</p></body></html>`;
     }
 
-    const groups = SECTION_ORDER.map((sec) => ({
-      sec,
-      knobs: snap.knobs.filter(
-        (k) => k.section === sec && !HIDDEN_KNOBS.has(k.id),
-      ),
-    })).filter((g) => g.knobs.length);
-    // A divider sits between sections (above every group after the first), not
-    // under each title, so section headings read as headings, not underlines.
-    // Each section's rows get their own box, so the row stripes restart under
-    // every heading.
-    const sections = groups
+    const views: LookView[] = snap.looks.new
+      ? [snap.looks.old, snap.looks.new]
+      : [snap.looks.old];
+    // Each look's controls: the look line, its rows, its actions. Without a
+    // second look there is one pane and no tabs.
+    const panes = views
       .map(
-        (g, i) =>
-          `${i > 0 ? '    <hr class="divider">\n' : ""}    <h2>${g.sec}</h2>\n    <div class="knob-group">\n${g.knobs
-            .map((k) => this.knobHtml(k))
-            .join("\n")}\n    </div>`,
+        (v) => `      <div class="look-pane" data-look="${v.look}">
+${snap.looks.new ? `      <div class="look-line" data-look="${v.look}">${lookLine(snap, v)}</div>\n      <hr class="divider">\n` : ""}${this.sectionsHtml(v)}
+      <hr class="divider">
+      <div class="actions">
+        <button class="btn btn-green${v.needsReload ? "" : " quiet"}" data-cmd="discard" title="Revert this look's settings to the values the running Claude Code UI is currently showing">Restore Last Applied</button>
+        <button class="btn btn-red" data-cmd="restore" title="Reset this look's settings to Claude Code's native values">Factory Reset</button>
+      </div>
+      </div>`,
       )
       .join("\n");
-
-    // The live preview mirrors the chat and plan sections (the Behavior section
-    // is toggles, nothing to size by eye); show a surface only when that
-    // section has knobs on this Claude Code version.
-    const hasChat = groups.some((g) => g.sec === "Chat Panel or Tab");
-    const hasPlan = groups.some((g) => g.sec === "Plan Mode Markdown Preview");
-    const preview = hasChat || hasPlan ? previewHtml(hasChat, hasPlan) : "";
+    const tabs = snap.looks.new
+      ? `      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="old">Old look</button>
+        <button class="tab" role="tab" data-tab="new">New look</button>
+      </div>\n`
+      : "";
+    // The live preview mirrors each look's chat (and the old look's plan)
+    // surface, the one of the tab on screen.
+    const previews = views
+      .map((v) => {
+        const has = (sec: string) =>
+          v.knobs.some((k) => k.section === sec && !HIDDEN_KNOBS.has(k.id));
+        const inner =
+          v.look === "new"
+            ? previewNewHtml()
+            : previewHtml(
+                has("Chat Panel or Tab"),
+                has("Plan Mode Markdown Preview"),
+              );
+        return inner
+          ? `    <div class="col col-preview look-pane" data-look="${v.look}">\n${inner}    </div>\n`
+          : "";
+      })
+      .join("");
     // Embed the initial values so the first paint is styled before any sync
     // arrives. Escape "<" so a font family can never close the <script>.
-    const initialPreview = JSON.stringify(snap.preview).replace(
-      /</g,
-      "\\u003c",
-    );
+    const initialPreview = JSON.stringify({
+      old: snap.looks.old.preview,
+      new: snap.looks.new?.preview,
+    }).replace(/</g, "\\u003c");
+    // The tab first shown: the look Claude Code shows by its setting, the old
+    // one while Claude Code decides.
+    const firstTab: Look = snap.lookChoice === "new" ? "new" : "old";
 
     return `<!DOCTYPE html>
 <html>
@@ -214,7 +267,7 @@ ${csp}
 ${csp}
 <style>${baseCss}</style>
 </head>
-<body>
+<body data-tab="${firstTab}">
   <div class="layout">
     <div class="col col-controls">
       <h1>Claude Code UI Patch</h1>
@@ -222,25 +275,39 @@ ${csp}
       <div class="version-line">Patching: <span class="version-value">Claude Code v${snap.version}</span></div>
       <div class="header-status">${statusInner(snap)}</div>
       <hr class="divider">
-${sections}
-      <hr class="divider">
-      <div class="actions">
-        <button class="btn btn-green${snap.needsReload ? "" : " quiet"}" data-cmd="discard" title="Revert to the values the running Claude Code UI is currently showing">Restore Last Applied</button>
-        <button class="btn btn-red" data-cmd="restore" title="Reset every setting to Claude Code's native values">Factory Reset</button>
-      </div>
+${tabs}${panes}
       <a class="link" data-cmd="openSettings">&#9881; Open Settings</a>
     </div>
-${preview}  </div>
+${previews}  </div>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
-    const pending = {}; // knob id -> last optimistic value we sent (ignore stale echoes until it matches)
-    const pendingToggle = {}; // toggle id -> last optimistic on/off we sent
+    const pending = {}; // look:id -> last optimistic value we sent (ignore stale echoes until it matches)
+    const pendingToggle = {}; // look:id -> last optimistic on/off we sent
     function fmt(n) { return String(Math.round(n * 100) / 100); }
     function setToggleBtn(btn, on) {
       btn.classList.toggle('on', on);
       btn.classList.toggle('off', !on);
       btn.textContent = on ? 'On' : 'Off';
       btn.setAttribute('aria-checked', String(on));
+    }
+
+    // Tabs: the one on screen is the webview's own state, so it survives the
+    // panel being hidden and a Refresh Webviews pass alike.
+    const state = vscode.getState() || {};
+    function showTab(look) {
+      if (!document.querySelector('.tab')) look = 'old';
+      document.body.dataset.tab = look;
+      document.querySelectorAll('.tab').forEach(function (t) {
+        const on = t.dataset.tab === look;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', String(on));
+      });
+      vscode.setState(Object.assign({}, vscode.getState() || {}, { tab: look }));
+    }
+    showTab(state.tab || document.body.dataset.tab);
+    function lookOf(el) {
+      const pane = el.closest('[data-look]');
+      return pane ? pane.dataset.look : 'old';
     }
 
     // Live preview: style the sample DOM from the effective values so each block
@@ -252,84 +319,100 @@ ${preview}  </div>
     function pvPx(n) { return (Math.round(n * 100) / 100) + 'px'; }
     function pvFam(f) { return f || ''; }
     function pvLabel(f) { return f ? f : 'native'; }
-    function pvSetVal(key, text) {
-      const el = document.querySelector('.pv-cap-val[data-val="' + key + '"]');
+    function pvSetVal(pane, key, text) {
+      const el = pane.querySelector('.pv-cap-val[data-val="' + key + '"]');
       if (el) el.textContent = text;
     }
-    function pvStyle(sel, sizePx, family) {
-      document.querySelectorAll(sel).forEach(function (el) {
+    function pvStyle(pane, sel, sizePx, family) {
+      pane.querySelectorAll(sel).forEach(function (el) {
         if (sizePx != null) el.style.fontSize = pvPx(sizePx);
         el.style.fontFamily = pvFam(family);
       });
     }
     function applyPreview(p) {
       if (!p) return;
+      const pane = document.querySelector('.col-preview[data-look="' + p.look + '"]');
+      if (!pane) return;
       const c = p.chat, pl = p.plan;
+      if (p.look === 'new') {
+        // The new look's own sizes: chat.fontSize for the chat, and code at
+        // chat.editor.fontSize, or 0.9 of the chat text at its default.
+        const code = p.chosenCodePx != null ? p.chosenCodePx : 0.9 * c.inputSizePx;
+        pvStyle(pane, '.pv-new-chat', c.inputSizePx, null);
+        pvStyle(pane, '.pv-new-code', code, null);
+        pvSetVal(pane, 'newChat', pvPx(c.inputSizePx) + ' · native');
+        pvSetVal(pane, 'newCode', pvPx(code) + ' · native');
+        return;
+      }
       // Chat surface.
-      pvStyle('.pv-agent-text', c.agentSizePx, c.agentFamily);
+      pvStyle(pane, '.pv-agent-text', c.agentSizePx, c.agentFamily);
       // Bold runs carry their own weight, so paragraph 2's <strong> shows the
       // regular/bold contrast the knob is tuning against the same reading font.
-      document.querySelectorAll('.pv-agent-text strong').forEach(function (el) {
+      pane.querySelectorAll('.pv-agent-text strong').forEach(function (el) {
         el.style.fontWeight = String(c.agentBoldWeight);
       });
       // Paragraph gaps use the same compensated formula the patch writes: the
       // multiplier scales the native margins plus the line leading (1lh - 1em),
       // clamped at zero, so the preview band matches the chat's visible gap;
       // the first block keeps a zero top margin.
-      document.querySelectorAll('.pv-agent-text p').forEach(function (pp, i) {
+      pane.querySelectorAll('.pv-agent-text p').forEach(function (pp, i) {
         pp.style.marginTop = i === 0 ? '0' : ('calc(0.1em * ' + c.paraSpacing + ')');
         pp.style.marginBottom = 'max(0em, calc(0.2em * ' + c.paraSpacing + ' + (' + c.paraSpacing + ' - 1) * (1lh - 1em)))';
       });
-      pvStyle('.pv-input-text', c.inputSizePx, null); // input box uses the native UI font
-      pvStyle('.pv-chat-inline-ctx', c.agentSizePx, c.agentFamily); // prose around the token
-      pvStyle('.pv-chat-inline', c.codeInlineSizePx, c.codeFamily);
-      pvStyle('.pv-chat-code', c.codeBlockSizePx, c.codeFamily);
-      pvStyle('.pv-user-text', c.userSizePx, c.userFamily);
+      pvStyle(pane, '.pv-input-text', c.inputSizePx, null); // input box uses the native UI font
+      pvStyle(pane, '.pv-chat-inline-ctx', c.agentSizePx, c.agentFamily); // prose around the token
+      pvStyle(pane, '.pv-chat-inline', c.codeInlineSizePx, c.codeFamily);
+      pvStyle(pane, '.pv-chat-code', c.codeBlockSizePx, c.codeFamily);
+      pvStyle(pane, '.pv-user-text', c.userSizePx, c.userFamily);
       // Plan surface.
-      pvStyle('.pv-plan-text', pl.textSizePx, pl.textFamily);
-      pvStyle('.pv-plan-inline-ctx', pl.textSizePx, pl.textFamily);
-      pvStyle('.pv-plan-inline', pl.codeInlineSizePx, pl.codeFamily);
-      pvStyle('.pv-plan-code', pl.codeBlockSizePx, pl.codeFamily);
+      pvStyle(pane, '.pv-plan-text', pl.textSizePx, pl.textFamily);
+      pvStyle(pane, '.pv-plan-inline-ctx', pl.textSizePx, pl.textFamily);
+      pvStyle(pane, '.pv-plan-inline', pl.codeInlineSizePx, pl.codeFamily);
+      pvStyle(pane, '.pv-plan-code', pl.codeBlockSizePx, pl.codeFamily);
       // Select-and-comment popup. The quote and the badge digit declare no family
       // in the bundle, so they ride the plan family; the composer is pinned to the
       // native UI font there, so only its size is set here. Rows go on the real
       // textarea's own attribute, so its height comes out exactly as in the popup
       // (no attribute = native, where the 60px floor decides).
-      pvStyle('.pv-plan-quote', pl.quoteSizePx, pl.textFamily);
-      pvStyle('.pv-plan-comment', pl.commentSizePx, null);
-      pvStyle('.pv-badge', pl.badgeSizePx, pl.textFamily);
-      document.querySelectorAll('.pv-plan-comment').forEach(function (el) {
+      pvStyle(pane, '.pv-plan-quote', pl.quoteSizePx, pl.textFamily);
+      pvStyle(pane, '.pv-plan-comment', pl.commentSizePx, null);
+      pvStyle(pane, '.pv-badge', pl.badgeSizePx, pl.textFamily);
+      pane.querySelectorAll('.pv-plan-comment').forEach(function (el) {
         if (pl.commentRows) el.setAttribute('rows', String(pl.commentRows));
         else el.removeAttribute('rows');
       });
       // Captions read out the true configured values.
-      pvSetVal('chatAgent', pvPx(c.agentSizePx) + ' · ' + pvLabel(c.agentFamily) + ' · bold ' + c.agentBoldWeight + ' · paragraph spacing ' + c.paraSpacing + '×');
-      pvSetVal('chatInput', pvPx(c.inputSizePx) + ' · native');
-      pvSetVal('chatInline', pvPx(c.codeInlineSizePx) + ' · ' + pvLabel(c.codeFamily));
-      pvSetVal('chatCode', pvPx(c.codeBlockSizePx) + ' · ' + pvLabel(c.codeFamily));
-      pvSetVal('chatUser', pvPx(c.userSizePx) + ' · ' + pvLabel(c.userFamily));
-      pvSetVal('planAgent', pvPx(pl.textSizePx) + ' · ' + pvLabel(pl.textFamily));
-      pvSetVal('planInline', pvPx(pl.codeInlineSizePx) + ' · ' + pvLabel(pl.codeFamily));
-      pvSetVal('planCode', pvPx(pl.codeBlockSizePx) + ' · ' + pvLabel(pl.codeFamily));
-      pvSetVal('planQuote', pvPx(pl.quoteSizePx) + ' · ' + pvLabel(pl.textFamily));
-      pvSetVal('planComment', pvPx(pl.commentSizePx) + ' · native · ' + (pl.commentRows ? pl.commentRows + ' rows' : 'native rows'));
-      pvSetVal('planBadge', pvPx(pl.badgeSizePx) + ' · ' + pvLabel(pl.textFamily));
+      pvSetVal(pane, 'chatAgent', pvPx(c.agentSizePx) + ' · ' + pvLabel(c.agentFamily) + ' · bold ' + c.agentBoldWeight + ' · paragraph spacing ' + c.paraSpacing + '×');
+      pvSetVal(pane, 'chatInput', pvPx(c.inputSizePx) + ' · native');
+      pvSetVal(pane, 'chatInline', pvPx(c.codeInlineSizePx) + ' · ' + pvLabel(c.codeFamily));
+      pvSetVal(pane, 'chatCode', pvPx(c.codeBlockSizePx) + ' · ' + pvLabel(c.codeFamily));
+      pvSetVal(pane, 'chatUser', pvPx(c.userSizePx) + ' · ' + pvLabel(c.userFamily));
+      pvSetVal(pane, 'planAgent', pvPx(pl.textSizePx) + ' · ' + pvLabel(pl.textFamily));
+      pvSetVal(pane, 'planInline', pvPx(pl.codeInlineSizePx) + ' · ' + pvLabel(pl.codeFamily));
+      pvSetVal(pane, 'planCode', pvPx(pl.codeBlockSizePx) + ' · ' + pvLabel(pl.codeFamily));
+      pvSetVal(pane, 'planQuote', pvPx(pl.quoteSizePx) + ' · ' + pvLabel(pl.textFamily));
+      pvSetVal(pane, 'planComment', pvPx(pl.commentSizePx) + ' · native · ' + (pl.commentRows ? pl.commentRows + ' rows' : 'native rows'));
+      pvSetVal(pane, 'planBadge', pvPx(pl.badgeSizePx) + ' · ' + pvLabel(pl.textFamily));
     }
-    applyPreview(initialPreview);
+    applyPreview(initialPreview.old);
+    applyPreview(initialPreview.new);
 
     document.addEventListener('click', function (e) {
+      const tab = e.target.closest('.tab');
+      if (tab) { showTab(tab.dataset.tab); return; }
       const el = e.target.closest('[data-cmd]');
       if (!el) return;
       e.preventDefault();
       const cmd = el.dataset.cmd;
+      const look = lookOf(el);
       if (cmd === 'toggle') {
         const knob = el.closest('.knob');
         if (!knob) return;
         const id = knob.dataset.id;
         const next = !el.classList.contains('on');
         setToggleBtn(el, next); // optimistic: flip instantly
-        pendingToggle[id] = next;
-        vscode.postMessage({ command: 'toggleSet', target: id, on: next });
+        pendingToggle[look + ':' + id] = next;
+        vscode.postMessage({ command: 'toggleSet', target: id, on: next, look: look });
         return;
       }
       if (cmd === 'adjust' || cmd === 'nativeAdjust') {
@@ -344,40 +427,45 @@ ${preview}  </div>
         next = Math.round(next * 100) / 100;
         if (next === cur) return;
         pxEl.textContent = fmt(next) + (knob.dataset.unit || ''); // optimistic: show it instantly
-        pending[id] = fmt(next);
-        vscode.postMessage({ command: cmd === 'nativeAdjust' ? 'nativeSet' : 'set', target: id, value: next });
+        pending[look + ':' + id] = fmt(next);
+        vscode.postMessage({ command: cmd === 'nativeAdjust' ? 'nativeSet' : 'set', target: id, value: next, look: look });
         return;
       }
-      vscode.postMessage({ command: cmd, key: el.dataset.key });
+      vscode.postMessage({ command: cmd, key: el.dataset.key, look: look });
     });
 
     window.addEventListener('message', function (e) {
       const m = e.data;
       if (!m || m.type !== 'sync') return;
       (m.knobs || []).forEach(function (k) {
-        const knob = document.querySelector('.knob[data-id="' + k.id + '"]');
+        const knob = document.querySelector('.look-pane[data-look="' + k.look + '"] .knob[data-id="' + k.id + '"]');
         if (!knob) return;
+        const key = k.look + ':' + k.id;
         const dot = knob.querySelector('.dot');
         if (dot) { dot.className = 'dot ' + k.dotClass; dot.title = k.dotTitle; }
         const pxEl = knob.querySelector('.px');
         if (pxEl) {
           const unit = knob.dataset.unit || '';
-          if (pending[k.id] === undefined) { pxEl.textContent = k.px + unit; }
-          else if (pending[k.id] === k.px) { pxEl.textContent = k.px + unit; delete pending[k.id]; }
+          if (pending[key] === undefined) { pxEl.textContent = k.px + unit; }
+          else if (pending[key] === k.px) { pxEl.textContent = k.px + unit; delete pending[key]; }
         }
         const tg = knob.querySelector('.btn-toggle');
         if (tg && typeof k.on === 'boolean') {
-          if (pendingToggle[k.id] === undefined) { setToggleBtn(tg, k.on); }
-          else if (pendingToggle[k.id] === k.on) { setToggleBtn(tg, k.on); delete pendingToggle[k.id]; }
+          if (pendingToggle[key] === undefined) { setToggleBtn(tg, k.on); }
+          else if (pendingToggle[key] === k.on) { setToggleBtn(tg, k.on); delete pendingToggle[key]; }
         }
       });
       if (typeof m.status === 'string') {
         const st = document.querySelector('.header-status');
         if (st) st.innerHTML = m.status;
       }
-      const disc = document.querySelector('button[data-cmd="discard"]');
-      if (disc) disc.classList.toggle('quiet', !m.reloadPending);
-      if (m.preview) applyPreview(m.preview);
+      (m.looks || []).forEach(function (l) {
+        const line = document.querySelector('.look-line[data-look="' + l.look + '"]');
+        if (line) line.innerHTML = l.line;
+        const disc = document.querySelector('.look-pane[data-look="' + l.look + '"] button[data-cmd="discard"]');
+        if (disc) disc.classList.toggle('quiet', !l.reloadPending);
+        if (l.preview) applyPreview(l.preview);
+      });
     });
 
     // Ask for a fresh sync on load: a Refresh Webviews pass rebuilds this iframe
@@ -394,11 +482,39 @@ ${preview}  </div>
 // label change in an update re-renders an already-open panel.
 function shapeOf(snap: Snapshot | undefined): string {
   if (!snap || !snap.available) return "none";
+  const views = snap.looks.new
+    ? [snap.looks.old, snap.looks.new]
+    : [snap.looks.old];
   return [
     snap.supported,
     snap.version,
-    snap.knobs.map((k) => `${k.id}:${k.label}`).join(","),
+    ...views.map(
+      (v) => `${v.look}:${v.knobs.map((k) => `${k.id}:${k.label}`).join(",")}`,
+    ),
   ].join("|");
+}
+
+// A tab's look line: whether Claude Code shows that look, by its own setting,
+// with the control that has it show it otherwise. Claude Code switches looks
+// on the next window reload, which the control offers.
+function lookLine(snap: Snapshot, v: LookView): string {
+  const name = v.look === "new" ? "new" : "old";
+  const shows =
+    snap.lookChoice === v.look
+      ? `<span class="look-state on">Claude Code shows the ${name} look</span>`
+      : snap.lookChoice === "auto"
+        ? `<span class="look-state">Claude Code picks its look itself</span>`
+        : `<span class="look-state">Claude Code shows the other look</span>`;
+  const use =
+    snap.lookChoice === v.look
+      ? ""
+      : `<button class="btn btn-look" data-cmd="useLook" title="Set claudeCode.newLook to ${v.look === "new"}, then reload the window">Use this look</button>`;
+  // The new look reaches its own script through the host's switch, whose
+  // anchor a build can lack: it then runs the old look's.
+  const warn = v.loads
+    ? ""
+    : `<div class="look-warn">On this Claude Code version the new look runs the old look's script, so this tab's styles apply there and its behaviors follow the old look's tab.</div>`;
+  return `<div class="look-row">${shows}${use}</div>${warn}`;
 }
 
 // The per-knob "traffic light": green when the patch is in effect, yellow when a
@@ -437,28 +553,43 @@ function statusInner(snap: Snapshot): string {
   return `<span class="status-banner ok">All Patches Applied</span>`;
 }
 
-// Lightweight per-knob state + header status for in-place DOM updates.
+// Lightweight per-knob state + header status for in-place DOM updates, both
+// looks' rows by look and id.
 function syncPayload(snap: Snapshot): {
   knobs: Array<{
     id: string;
+    look: Look;
     px: string;
     on: boolean;
     dotClass: string;
     dotTitle: string;
   }>;
   status: string;
-  reloadPending: boolean;
-  preview: PreviewModel;
+  looks: Array<{
+    look: Look;
+    line: string;
+    reloadPending: boolean;
+    preview: PreviewModel;
+  }>;
 } {
-  const knobs = snap.knobs.map((k) => {
-    const { cls: dotClass, title: dotTitle } = dotInfo(k);
-    return { id: k.id, px: k.px, on: k.on, dotClass, dotTitle };
-  });
+  const views = snap.looks.new
+    ? [snap.looks.old, snap.looks.new]
+    : [snap.looks.old];
+  const knobs = views.flatMap((v) =>
+    v.knobs.map((k) => {
+      const { cls: dotClass, title: dotTitle } = dotInfo(k);
+      return { id: k.id, look: k.look, px: k.px, on: k.on, dotClass, dotTitle };
+    }),
+  );
   return {
     knobs,
     status: statusInner(snap),
-    reloadPending: snap.needsReload,
-    preview: snap.preview,
+    looks: views.map((v) => ({
+      look: v.look,
+      line: lookLine(snap, v),
+      reloadPending: v.needsReload,
+      preview: v.preview,
+    })),
   };
 }
 
@@ -504,11 +635,32 @@ function previewHtml(hasChat: boolean, hasPlan: boolean): string {
         </div>
       </div>\n`
     : "";
-  return `    <div class="col col-preview">
-      <h2 class="pv-title">Live Preview</h2>
+  if (!chat && !plan) return "";
+  return `      <h2 class="pv-title">Live Preview</h2>
       <div class="pv-note">Only font size and spacing knobs that you tune by eye are previewed here, not the whole patch (toggles, diff cards, chat nav buttons, find bar, and other fixes are not in this preview).</div>
-${chat}${plan}    </div>
-`;
+${chat}${plan}`;
+}
+
+// The new look's live preview: Claude Code's own typography in that look, as
+// its native sizes set it (chat.fontSize for the chat, chat.editor.fontSize
+// for code, 0.9 of the chat text at that setting's default), drawn in the
+// look's shapes: a prompt in a full-width bubble, a reply on the thread with
+// its dot, inline code, and a code block under its language label.
+function previewNewHtml(): string {
+  return `      <h2 class="pv-title">Live Preview</h2>
+      <div class="pv-note">The new look keeps Claude Code's own typography, which follows VS Code's chat.fontSize and chat.editor.fontSize. Its behaviors are not in this preview.</div>
+      <hr class="divider">
+      <h2>Chat Panel or Tab</h2>
+      <div class="pv-cap">Chat text <span class="pv-cap-val" data-val="newChat"></span> | Code <span class="pv-cap-val" data-val="newCode"></span></div>
+      <div class="pv-new">
+        <div class="pv-new-prompt pv-new-chat">This is the message you sent.</div>
+        <div class="pv-new-reply pv-new-chat">
+          <p>This is paragraph 1 of a reply, with <code class="pv-new-inline">helloWorld()</code> inline.</p>
+          <p>This is paragraph 2: the new look draws <strong>bold</strong> at 600.</p>
+          <div class="pv-new-block"><div class="pv-new-lang">TypeScript</div><pre class="pv-new-code"><code>function greet(name) {\n  return "Hello, " + name;\n}</code></pre></div>
+        </div>
+        <div class="pv-new-input pv-new-chat">Reply to Claude</div>
+      </div>\n`;
 }
 
 const baseCss = `
@@ -638,6 +790,33 @@ const baseCss = `
   .pv-pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.1)); overflow-x: auto; white-space: pre; }
   .pv-pre code { font-family: inherit; }
   .pv-chat-code, .pv-plan-code { font-family: var(--vscode-editor-font-family); }
+  /* One look's set per tab: the panes of the other tab's look stay out of the
+     layout, the preview column's included. */
+  body[data-tab="old"] .look-pane[data-look="new"], body[data-tab="new"] .look-pane[data-look="old"] { display: none; }
+  .tabs { display: flex; gap: 0; margin: 4px 0 0; border-bottom: 1px solid var(--vscode-panel-border); }
+  .tab { font: inherit; font-weight: 600; padding: 5px 16px; margin-bottom: -1px; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
+  .tab:hover { color: var(--vscode-foreground); }
+  .tab.active { color: var(--vscode-foreground); background: var(--vscode-editor-background); border-color: var(--vscode-panel-border); }
+  .look-line { margin-top: 10px; }
+  .look-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .look-state { color: var(--vscode-descriptionForeground); }
+  .look-state.on { color: var(--vscode-gitDecoration-addedResourceForeground); font-weight: 600; }
+  .btn-look { padding: 3px 14px; }
+  .look-warn { margin-top: 6px; font-size: .9em; color: var(--vscode-editorWarning-foreground); }
+  /* The new look's preview, drawn in that look's shapes with Claude Code's own
+     sizes: the script sets the chat and code sizes, the families stay native. */
+  .pv-new { display: flex; flex-direction: column; gap: 10px; font-family: var(--vscode-font-family); line-height: 1.5; }
+  .pv-new-prompt { padding: 8px 12px; border-radius: 12px; background: var(--vscode-input-background, rgba(127,127,127,.12)); }
+  .pv-new-reply { position: relative; padding-left: 20px; }
+  .pv-new-reply::before { content: ""; position: absolute; left: 3px; top: .5lh; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
+  .pv-new-reply p { margin: 0 0 .65em; }
+  .pv-new-reply strong { font-weight: 600; }
+  .pv-new-inline { font-family: var(--vscode-editor-font-family); font-size: .9em; padding: 0 3px; border-radius: 4px; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.15)); }
+  .pv-new-block { border: 1px solid var(--vscode-panel-border); border-radius: 8px; overflow: hidden; background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.08)); }
+  .pv-new-lang { padding: 4px 12px 0; font-size: .85em; color: var(--vscode-descriptionForeground); }
+  .pv-new-code { margin: 0; padding: 4px 12px 10px; white-space: pre; overflow-x: auto; font-family: var(--vscode-editor-font-family); }
+  .pv-new-code code { font-family: inherit; }
+  .pv-new-input { padding: 10px 12px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 12px; color: var(--vscode-input-placeholderForeground, var(--vscode-descriptionForeground)); }
 `;
 
 // Per-render nonce so the Content-Security-Policy can allow only this panel's

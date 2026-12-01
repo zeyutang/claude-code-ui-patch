@@ -51,18 +51,25 @@ const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
 // The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
-// index.css, and the new look's stylesheet (2.1.333), which takes every
-// index.css edit as well; older builds have no such files.
+// index.css, the new look's stylesheet (2.1.333), which takes the new look's
+// set, and the copies of the webview script and its Monaco pair that an apply
+// derives for that look; older builds have no such files.
 const OPTIONAL = [
   "webview/monaco.js",
   "webview/monaco.css",
   "webview/newLook.css",
+  "webview/ccup-new-look.js",
+  "webview/ccup-new-look-monaco.js",
+  "webview/ccup-new-look-monaco.css",
 ];
+const NEW_LOOK_CSS = "webview/newLook.css";
 // The chunk's markers count with the file it came out of in the version diff,
 // so an edit that followed Monaco into the chunk reads as kept, not lost.
 const ORIGIN = {
   "webview/monaco.js": "webview/index.js",
   "webview/monaco.css": "webview/index.css",
+  "webview/ccup-new-look-monaco.js": "webview/ccup-new-look.js",
+  "webview/ccup-new-look-monaco.css": NEW_LOOK_CSS,
 };
 const filesOf = (dir) => [
   ...REQUIRED,
@@ -176,9 +183,14 @@ function loadPatcher(config, notices) {
 // claudeCode.useCtrlEnterToSend comes along because ctrlEnterEverywhere folds
 // it into the plan-comment toggle, and VS Code's editor scrollbars go hidden
 // because the editor scrollbar fix writes nothing at their default.
+// Both looks' settings, each look's set in a section of its own.
 function everythingOn() {
-  const props = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
-    .contributes.configuration.properties;
+  const conf = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+    .contributes.configuration;
+  const props = Object.assign(
+    {},
+    ...(Array.isArray(conf) ? conf : [conf]).map((b) => b.properties),
+  );
   const config = {
     "claudeCode.useCtrlEnterToSend": true,
     "editor.scrollbar.vertical": "hidden",
@@ -388,13 +400,36 @@ const HOVER_KEY = "webview/index.css /*ccup:nohover*/";
 // (the raw markdown view's host), whose markers that stylesheet alone owes.
 const LOOK_COPY_RE = /\/\*ccup:rawMdLook\*\/[\s\S]*?\/\*ccup:rawMdLookEnd\*\//g;
 const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
-// The same gate over each stylesheet the build ships, the Monaco one and the
-// new look's included.
+// Markers only a build with the new look owes: those copies, the host's switch
+// to the look's script and that script's to its Monaco pair, and the wheel
+// latch's sites for the look's own scrollers.
+const NEW_LOOK_MARKERS = [
+  ...LOOK_COPY_MARKERS,
+  "/*ccup:lookScript*/",
+  "/*ccup:lookScriptEnd*/",
+  "/*ccup:lookChunk*/",
+  "/*ccup:lookChunkEnd*/",
+  "/*ccup:wheelLatch:sidePane*/",
+  "/*ccup:wheelLatch:noticeList*/",
+  "/*ccup:wheelLatch:noticeWell*/",
+  "/*ccup:wheelLatch:dockedLine*/",
+  "/*ccup:wheelLatch:flyout*/",
+  "/*ccup:wheelLatch:popup*/",
+  "/*ccup:wheelLatch:startColumn*/",
+  "/*ccup:wheelLatch:givesWay*/",
+];
+// The same gate over each stylesheet the build ships, the Monaco one, the new
+// look's, and the new look's copy of the Monaco one included. A copy owes what
+// the native sheet it copies holds.
 const HOVER_SHEETS = [
   "webview/index.css",
   "webview/monaco.css",
-  "webview/newLook.css",
+  NEW_LOOK_CSS,
+  "webview/ccup-new-look-monaco.css",
 ];
+const HOVER_FROM = {
+  "webview/ccup-new-look-monaco.css": "webview/monaco.css",
+};
 const hoverKey = (rel) => `${rel} /*ccup:nohover*/`;
 
 // The :hover pseudo-classes a native stylesheet holds in its selectors, counted
@@ -417,14 +452,23 @@ function gateableHovers(css) {
   return n;
 }
 
-function pointStates(P, ext) {
-  const label = (kind) => (s) => ({ kind, ...s });
-  return [
-    ...P.analyze(ext, P.readSizes(), {}).map(label("size")),
-    ...P.analyzeToggles(ext, P.readToggles()).map(label("toggle")),
-    ...P.analyzeAlways(ext).map(label("always")),
-    ...P.analyzeInjects(ext).map(label("inject")),
-  ];
+// Each look's states, the new look's where the build ships it, each tagged
+// with its look (a point both looks take reports in each).
+function pointStates(P, ext, looks) {
+  return looks.flatMap((look) => {
+    const label = (kind) => (s) => ({
+      kind: look === "old" ? kind : `${kind} (new look)`,
+      look,
+      ...s,
+    });
+    const { sizes, toggles } = P.readLookSettings(look);
+    return [
+      ...P.analyze(ext, sizes, {}, undefined, look).map(label("size")),
+      ...P.analyzeToggles(ext, toggles, undefined, look).map(label("toggle")),
+      ...P.analyzeAlways(ext, undefined, look).map(label("always")),
+      ...P.analyzeInjects(ext, undefined, look).map(label("inject")),
+    ];
+  });
 }
 
 function auditInstall(P, install, expected) {
@@ -442,17 +486,28 @@ function auditInstall(P, install, expected) {
     // The install arrives patched, so normalize to native first: which anchors
     // are patchable at all is a question about the stock bundle.
     P.restorePatch(ext, {});
-    const states = pointStates(P, ext);
+    const looks = existsSync(join(work, NEW_LOOK_CSS))
+      ? ["old", "new"]
+      : ["old"];
+    const states = pointStates(P, ext, looks);
     const unpatchable = states.filter((s) => s.status === "missing");
+    // A sheet the apply derives owes the native :hovers of the sheet it copies.
     const owedHovers = new Map(
-      HOVER_SHEETS.filter((rel) => files.includes(rel)).map((rel) => [
-        rel,
-        gateableHovers(readFileSync(join(work, rel), "utf8")),
-      ]),
+      HOVER_SHEETS.map((rel) => [rel, HOVER_FROM[rel] ?? rel])
+        .filter(
+          ([rel, from]) =>
+            existsSync(join(work, from)) &&
+            (rel === from || looks.includes("new")),
+        )
+        .map(([rel, from]) => [
+          rel,
+          gateableHovers(readFileSync(join(work, from), "utf8")),
+        ]),
     );
 
-    P.applyPatch(ext, P.readSizes(), P.readToggles(), {});
-    const applied = pointStates(P, ext);
+    const { sizes, toggles } = P.readLookSettings("old");
+    P.applyPatch(ext, sizes, toggles, {});
+    const applied = pointStates(P, ext, looks);
     // Anything the apply left off its target, missing anchors aside: the point
     // was patchable and still did not reach the requested state. "native" is on
     // target by definition: this build ships the feature, so there is no edit.
@@ -475,7 +530,7 @@ function auditInstall(P, install, expected) {
       ...INERT_GROUPS.filter((g) =>
         g.ids.every((id) => inert.some((s) => s.id === id)),
       ).flatMap((g) => g.markers),
-      ...(files.includes("webview/newLook.css") ? [] : LOOK_COPY_MARKERS),
+      ...(looks.includes("new") ? [] : NEW_LOOK_MARKERS),
     ]);
     // An alternate-form marker is owed once any point it belongs to is served
     // by that form here (planSizeEnd is shared by the five plan points).
@@ -492,7 +547,7 @@ function auditInstall(P, install, expected) {
       (m) => !landed.has(m) && !exempt.has(m),
     );
     const broken = [];
-    for (const rel of files.filter((f) => f.endsWith(".js"))) {
+    for (const rel of filesOf(work).filter((f) => f.endsWith(".js"))) {
       const src = readFileSync(join(work, rel), "utf8");
       try {
         new Script(src, { filename: rel });
@@ -518,7 +573,8 @@ function auditInstall(P, install, expected) {
       // Counted against the same set as the denominator: an exempt marker a
       // second point shares and lands (the compacted history's end marker)
       // would otherwise put the count above what is expected.
-      landed: [...landed].filter((m) => !exempt.has(m)).length,
+      landed: [...landed].filter((m) => expected.has(m) && !exempt.has(m))
+        .length,
       counts,
       broken,
       fonts: mathFontsOnDisk(work),

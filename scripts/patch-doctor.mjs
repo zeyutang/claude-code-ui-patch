@@ -49,13 +49,18 @@ const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const REQUIRED = ["extension.js", "webview/index.js", "webview/index.css"];
 // The Monaco chunk, which Claude Code 2.1.331 split out of index.js and
-// index.css, and the new look's stylesheet (2.1.333); older builds have no
-// such files.
+// index.css, the new look's stylesheet (2.1.333), and the copies of the
+// webview script and its Monaco pair that an apply derives for that look;
+// older builds have no such files.
 const OPTIONAL = [
   "webview/monaco.js",
   "webview/monaco.css",
   "webview/newLook.css",
+  "webview/ccup-new-look.js",
+  "webview/ccup-new-look-monaco.js",
+  "webview/ccup-new-look-monaco.css",
 ];
+const LOOK_PREFIX = "newLook.";
 const filesOf = (dir) => [
   ...REQUIRED,
   ...OPTIONAL.filter((rel) => existsSync(join(dir, rel))),
@@ -241,16 +246,28 @@ function loadPatcher(config, notices) {
   return require(join(root, "out", "patcher.js"));
 }
 
+// Each look's states, the new look's where the build ships it, under that
+// look's own settings.
 function states(P, ext) {
-  const label = (kind) => (s) => ({ kind, ...s });
+  const looks = existsSync(join(ext.dir, "webview", "newLook.css"))
+    ? ["old", "new"]
+    : ["old"];
   // A fresh cache per analyzer, so every read comes off disk rather than from
   // the map applyPatch seeds with its own intended output.
-  return [
-    ...P.analyze(ext, P.readSizes(), {}).map(label("size")),
-    ...P.analyzeToggles(ext, P.readToggles()).map(label("toggle")),
-    ...P.analyzeAlways(ext).map(label("always")),
-    ...P.analyzeInjects(ext).map(label("inject")),
-  ];
+  return looks.flatMap((look) => {
+    const label = (kind) => (s) => ({
+      kind: look === "old" ? kind : `${kind} (new look)`,
+      look,
+      ...s,
+    });
+    const { sizes, toggles } = P.readLookSettings(look);
+    return [
+      ...P.analyze(ext, sizes, {}, undefined, look).map(label("size")),
+      ...P.analyzeToggles(ext, toggles, undefined, look).map(label("toggle")),
+      ...P.analyzeAlways(ext, undefined, look).map(label("always")),
+      ...P.analyzeInjects(ext, undefined, look).map(label("inject")),
+    ];
+  });
 }
 
 // What an apply pass would do to the install as it stands. Zero changes is the
@@ -272,7 +289,8 @@ function atTargetCheck(P, install) {
       }
     }
     const ext = { dir: work, version: install.version };
-    return P.applyPatch(ext, P.readSizes(), P.readToggles(), {}).changed;
+    const { sizes, toggles } = P.readLookSettings("old");
+    return P.applyPatch(ext, sizes, toggles, {}).changed;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -432,13 +450,19 @@ console.log("  copy and only a reload (or a forced rewrite) will help.");
 // A point reporting "native" injects nothing, so its global is absent by design
 // and probing for it would read as a false negative against the "all undefined"
 // diagnosis above.
+// Each look takes its own settings, and the window shows one look, so a
+// probe names the look whose setting asks for it.
 const nativeKeys = new Set(
   st.filter((s) => s.status === "native").map((s) => s.key),
 );
 for (const [key, global, note] of PROBES) {
-  const on = config[`claudeCodeUiPatch.${key}`];
-  if (!on || nativeKeys.has(key)) continue;
-  console.log(`    ${global}${note ? `   (${note})` : ""}`);
+  const looks = [
+    config[`claudeCodeUiPatch.${key}`] && !nativeKeys.has(key) && "old look",
+    config[`claudeCodeUiPatch.${LOOK_PREFIX}${key}`] && "new look",
+  ].filter(Boolean);
+  if (!looks.length) continue;
+  const notes = [looks.join(", "), note].filter(Boolean).join("; ");
+  console.log(`    ${global}   (${notes})`);
 }
 
 for (const n of notices) console.log(`\npatcher reported: ${n}`);

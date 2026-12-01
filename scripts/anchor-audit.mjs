@@ -264,9 +264,27 @@ const NATIVE_MARKERS = {
 // of bookmark notes, which amend the Bookmarks pane (2.1.286 on), the
 // credential warning dismissal, which amends that warning (2.1.322 on), and
 // the input box redraw fix, which amends a selection subscription that
-// 2.1.332 dropped. Keyed by point id; add an entry whenever a point gains an
-// inert hook.
+// 2.1.332 dropped, and the compacted history's points for the view, of which
+// a build takes one set: the rows and the decision swap before the chat made
+// a compaction row of a loaded summary itself (2.1.332), the decision's
+// refinement and the row's details since. Keyed by point id; add an entry
+// whenever a point gains an inert hook.
 const INERT_MARKERS = {
+  // The end marker is the host half's too, which its own markers account for.
+  compactStitch: ["/*ccup:cst:row*/", "/*ccup:cst:tail*/", "/*ccup:cstEnd*/"],
+  compactStitchCut: [
+    "/*ccup:cstCut:method*/",
+    "/*ccup:cstCut:open*/",
+    "/*ccup:cstCut:close*/",
+    "/*ccup:cstCutEnd*/",
+  ],
+  compactStitchMeta: [
+    "/*ccup:cstMeta:make*/",
+    "/*ccup:cstMeta:makeTail*/",
+    "/*ccup:cstMeta:show*/",
+    "/*ccup:cstMeta:showTail*/",
+    "/*ccup:cstMetaEnd*/",
+  ],
   mentionRedraw: ["/*ccup:mentionRedraw*/", "/*ccup:mentionRedrawEnd*/"],
   chatMathSize: ["/*ccup:mathSize*/"],
   mathSpans: [
@@ -469,7 +487,10 @@ function auditInstall(P, install, expected) {
       inert,
       exempt,
       missing,
-      landed: landed.size,
+      // Counted against the same set as the denominator: an exempt marker a
+      // second point shares and lands (the compacted history's end marker)
+      // would otherwise put the count above what is expected.
+      landed: [...landed].filter((m) => !exempt.has(m)).length,
       counts,
       broken,
       fonts: mathFontsOnDisk(work),

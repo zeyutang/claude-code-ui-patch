@@ -44,9 +44,10 @@
 //   compact   a reopened session stitched across two compactions, its
 //             frames as the compacted history point's host half sends them:
 //             each marked summary renders as the chat's own compaction row
-//             with the summary inside it, the auto one in the turn it
-//             interrupted and the manual one in its /compact turn, and no
-//             summary is a header; the list holds every prompt and every
+//             with its trigger and token count and the summary inside it,
+//             the auto one in the turn it interrupted and the manual one in
+//             its /compact turn, and no summary is a header; the list holds
+//             every prompt and every
 //             compaction as an entry, numbers running across, each
 //             compaction, the /model and /compact echoes and the prompt with
 //             no text ("Your message") folded by themselves; a compaction's
@@ -59,7 +60,12 @@
 //             asks the CLI to resume it exactly when a native load would:
 //             a background agent launched before the compaction with no end
 //             recorded leaves the decision alone, and the same load served
-//             without the decision fragment does not ask
+//             without the decision fragments holds the resume back
+//   quiet     a reload of a stitched session whose last turn had finished
+//             asks for no resume, with the decision fragments and without,
+//             as a native load asks for none; where the chat makes the
+//             compaction rows itself, the same frames in the order the turns
+//             were lived, the kept reply ahead of its summary, would ask
 //   popup     a permission request hiding the composer closes an open list,
 //             and the button riding the popup's wrapper opens one aligned
 //             to that wrapper
@@ -188,17 +194,28 @@ const EARLY = 10;
 // The resume session: a reload interrupted a running turn in a reopened
 // conversation. Before its compaction a background agent was launched and
 // never reported back. The record the compaction preserved and a prompt with
-// no reply follow its summary. Kinds as above, plus t an Agent call launched
-// in the background and u its launch result.
+// no reply follow its summary, as the loader orders them. Kinds as above,
+// plus t an Agent call launched in the background and u its launch result.
 const RESUME = [
   ["p", "Start the background survey."],
   ["t"],
   ["u"],
-  ["r"],
   ["s", "auto", 500000, summary("the survey")],
+  ["r"],
   ["p", "Continue the analysis."],
 ];
 const RESUME_EARLY = 3;
+// The quiet session: a reload after the last turn had finished. The reply the
+// compaction preserved follows its summary and nothing follows the reply.
+// QUIET_LIVED is the same conversation in the order its turns were lived,
+// the kept reply ahead of the summary, which the host does not send.
+const QUIET = [
+  ["p", "Summarize the design notes."],
+  ["s", "auto", 400000, summary("the design notes")],
+  ["r"],
+];
+const QUIET_LIVED = [QUIET[0], QUIET[2], QUIET[1]];
+const QUIET_EARLY = 1;
 // The uuid of the stitched session's k-th frame.
 const sUuid = (k) =>
   `c${String(k).padStart(7, "0")}-0000-4000-8000-000000000000`;
@@ -249,6 +266,7 @@ const PROMPTS = WHICH === "short" ? ${JSON.stringify(SHORT)}
 const REPLIES = ${JSON.stringify(PROMPTS.map((_, i) => reply(i)))};
 const STITCHED = ${JSON.stringify(STITCHED)}, EARLY = ${EARLY};
 const RESUME = ${JSON.stringify(RESUME)}, RESUME_EARLY = ${RESUME_EARLY};
+const QUIET = ${JSON.stringify(QUIET)}, QUIET_LIVED = ${JSON.stringify(QUIET_LIVED)}, QUIET_EARLY = ${QUIET_EARLY};
 const sUuid = ${sUuid.toString()};
 const at = (i) => new Date(NOW - (PROMPTS.length - i) * 60e3).toISOString();
 const MESSAGES = PROMPTS.flatMap((p, i) => [
@@ -282,14 +300,15 @@ const frameOf = (f, k) => {
 const marked = (list, early) =>
   list.map((f, k) => Object.assign(frameOf(f, k), k < early ? { ccupEarlier: true } : {}));
 const COMPACT = marked(STITCHED, EARLY);
-// What a native load of the resume session holds: the loaded conversation
+// What a native load of such a session holds: the loaded conversation
 // alone, its summary a plain summary frame.
-const RESUME_NATIVE = RESUME.slice(RESUME_EARLY).map((f, k) => {
-  const x = frameOf(f, k + RESUME_EARLY);
+const nativeOf = (list, early) => list.slice(early).map((f, k) => {
+  const x = frameOf(f, k + early);
   delete x.ccupCompact;
   return x;
 });
-const SAVED = WHICH === "resume" || WHICH === "resume-native"
+const RESUME_NATIVE = nativeOf(RESUME, RESUME_EARLY);
+const SAVED = /^(resume|quiet)/.test(WHICH || "")
   ? { sessionID: R, sessionUpdatedAt: NOW } : undefined;
 window.__launches = [];
 const SESSION = { id: R, summary: "History pane", customTitle: "History pane",
@@ -336,7 +355,10 @@ window.acquireVsCodeApi = () => ({
         resp = { type: "get_session_response",
           messages: r.sessionId !== R ? [] : WHICH === "compact" ? COMPACT
             : WHICH === "resume" ? marked(RESUME, RESUME_EARLY)
-            : WHICH === "resume-native" ? RESUME_NATIVE : MESSAGES, sessionDiffs: [] };
+            : WHICH === "resume-native" ? RESUME_NATIVE
+            : WHICH === "quiet" ? marked(QUIET, QUIET_EARLY)
+            : WHICH === "quiet-lived" ? marked(QUIET_LIVED, QUIET_EARLY)
+            : WHICH === "quiet-native" ? nativeOf(QUIET, QUIET_EARLY) : MESSAGES, sessionDiffs: [] };
         break;
     }
     deliver({ type: "response", requestId: msg.requestId, response: resp });
@@ -361,8 +383,11 @@ export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
   const native = readFileSync(join(dir, "index.js"), "utf8");
-  // The compacted history point's webview half, built against the install's
-  // own host bundle, under the list.
+  // The compacted history's points for the view, built against the install's
+  // own host bundle, under the list. Where the chat makes a compaction row
+  // of a loaded summary itself (Claude Code 2.1.332 on) they are the resume
+  // decision and the row's details, and before that the rows and the
+  // decision.
   const stitched = P.compactStitchWebview(
     native,
     readFileSync(join(dir, "..", "extension.js"), "utf8"),
@@ -371,14 +396,20 @@ export async function run(ctx) {
     full: P.promptHistWebview(stitched, true, true),
     alone: P.promptHistWebview(stitched, false, false),
   };
-  // The same bundle without the decision fragment, to show the resume check
+  const rowsBuiltIn = !!stitched && !stitched.includes("/*ccup:cst:row*/");
+  const landed =
+    !!stitched &&
+    (rowsBuiltIn
+      ? stitched.includes("/*ccup:cstCut:open*/") &&
+        stitched.includes("/*ccup:cstMeta:make*/")
+      : stitched.includes("/*ccup:cst:tail*/"));
+  // The same bundle without the decision fragments, to show the resume check
   // tells the two apart.
   const untailed =
     variants &&
-    variants.full.replace(
-      /\/\*ccup:cst:tail\*\/[\s\S]*?\/\*ccup:cstEnd\*\//,
-      "",
-    );
+    variants.full
+      .replace(/\/\*ccup:cst:tail\*\/[\s\S]*?\/\*ccup:cstEnd\*\//, "")
+      .replace(/\/\*ccup:cstCut:[-\w]+\*\/[\s\S]*?\/\*ccup:cstCutEnd\*\//g, "");
   const cls = (key) =>
     native.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1];
   const SC = `.${cls("messagesContainer")}`;
@@ -396,12 +427,13 @@ export async function run(ctx) {
   };
   if (
     !check(
-      "the patcher builds the compaction rows, the resume decision, and the line in both slots",
+      "the patcher builds the compacted history's points for the view, and the line in both slots",
       !!variants &&
         !!variants.full &&
         !!variants.alone &&
-        variants.full.includes("/*ccup:cst:tail*/") &&
+        landed &&
         untailed !== variants.full,
+      rowsBuiltIn ? "the chat makes the rows" : "the patch makes the rows",
     )
   )
     return false;
@@ -1151,8 +1183,12 @@ export async function run(ctx) {
     check(
       "compact: each marked summary is the chat's compaction row, its summary inside",
       crows.length === 2 &&
-        crows[0].row === "Compacted chat · auto · 974k tokens freed" &&
-        crows[1].row === "Compacted chat · manual · 123k tokens freed" &&
+        /^Compacted chat · auto · (?:974k tokens freed|from 974k tokens)$/.test(
+          crows[0].row,
+        ) &&
+        /^Compacted chat · manual · (?:123k tokens freed|from 123k tokens)$/.test(
+          crows[1].row,
+        ) &&
         crows[0].body.includes("the retry pipeline") &&
         crows[1].body.includes("the open items"),
       JSON.stringify(crows.map((x) => [x.row, x.body.slice(-20)])),
@@ -1364,10 +1400,41 @@ export async function run(ctx) {
     const unt = await launchedWith("?s=resume");
     serve = variants.full;
     check(
-      "resume: served without the decision fragment, the stitched load does not",
+      "resume: served without the decision fragments, the stitched load holds it back",
       !!unt && unt.length > 0 && !unt[0],
       JSON.stringify(unt),
     );
+
+    // Quiet: the last turn had finished, so no load may ask for a resume.
+    const quietNative = await launchedWith("?s=quiet-native");
+    check(
+      "quiet: a native load of the session asks for no resume",
+      !!quietNative && quietNative.length > 0 && !quietNative[0],
+      JSON.stringify(quietNative),
+    );
+    const quiet = await launchedWith("?s=quiet");
+    check(
+      "quiet: neither does the stitched load",
+      !!quiet && quiet.length > 0 && !quiet[0],
+      JSON.stringify(quiet),
+    );
+    serve = untailed;
+    const quietUnt = await launchedWith("?s=quiet");
+    const quietLived = rowsBuiltIn
+      ? await launchedWith("?s=quiet-lived")
+      : null;
+    serve = variants.full;
+    check(
+      "quiet: nor served without the decision fragments",
+      !!quietUnt && quietUnt.length > 0 && !quietUnt[0],
+      JSON.stringify(quietUnt),
+    );
+    if (rowsBuiltIn)
+      check(
+        "quiet: the frames in the order the turns were lived would ask, so the order is what keeps it quiet",
+        !!quietLived && quietLived[0] === true,
+        JSON.stringify(quietLived),
+      );
 
     // Popup: a permission request replaces the composer under an open list.    await key("Escape", "Escape", 27);
     await ctx.sleep(100);

@@ -321,7 +321,7 @@ export function unitsWith(
 }
 
 // Whether a binding pattern introduces `name`.
-function patternBinds(p: N | null | undefined, name: string): boolean {
+export function patternBinds(p: N | null | undefined, name: string): boolean {
   if (!p) return false;
   switch (p.type) {
     case "Identifier":

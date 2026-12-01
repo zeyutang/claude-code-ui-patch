@@ -20,6 +20,7 @@ import {
   memberProp,
   methodAt,
   parseUnitAt,
+  patternBinds,
   propOf,
   unitAround,
   unitsReparse,
@@ -11811,91 +11812,134 @@ export function promptHistWebview(
 // (isCompactSummary), and the chat goes on from there. Claude Code's loader
 // walks the chain back from the newest leaf and stops at that null parent, so
 // a reopened conversation (a window reload, a Reload Webviews apply, the
-// session opened in another tab) starts at its last summary, shown as a
-// prompt, while the view that lived through the compaction still holds every
-// earlier turn, with the chat's "Compacted chat" row where it happened.
+// session opened in another tab) starts at its last summary, while the view
+// that lived through the compaction still holds every earlier turn.
 //
 // The host puts the earlier turns back, built by Claude Code's own loader, so
 // they are the frames a reopen would have shown at the time. Each transcript
-// reader (an async function that awaits a parse, destructures `entries` from
-// it, and returns a builder call that takes them) hands its frames back with a
-// non-enumerable ccupStitchSrc: those entries, and rebuild(e), the same
-// builder call again with the same arguments, e in place of the entries. When
-// the session read for the view (the get_session_response, for any purpose but
-// a diff refresh, whose frames the view ignores) spreads frames that carry it
-// and open with a compaction summary, the stitch rebuilds from the entries
-// before the boundary above that summary, the transcript as it stood before
-// that compaction, which yields the epoch the boundary closed, ending on the
-// leaf the boundary names. That epoch's own leading summary leads to the epoch
-// before it, and so on back to the first. The epochs go in oldest first,
-// within a budget of CST_MAX_FRAMES frames filled newest first, so a very
-// long conversation leaves out its oldest epochs rather than its newest.
+// reader (an async function that awaits a parse, takes its `entries`, and
+// returns a builder call over them) keeps, for every frame it returns, those
+// entries and rebuild(e), the same builder call again over the values its
+// arguments had, with e in place of the entries. That record is held by
+// frame, in a WeakMap, so it outlives whatever copies or maps the list on its
+// way to the response (the file changes Claude Code 2.1.333 attaches come
+// back as a new list) and goes when the frames go. In the session read for
+// the view (the method returning the get_session_response), every list spread
+// into the response's messages goes through the stitch, or the whole messages
+// value where nothing is spread.
+// When such a list opens with a compaction summary and one of its frames has
+// a record, the stitch rebuilds from the entries before the boundary above
+// that summary, the transcript as it stood before that compaction, which
+// yields the epoch the boundary closed, ending on the leaf the boundary
+// names. That epoch's own leading summary leads to the epoch before it, and
+// so on back to the first, within a budget of CST_MAX_FRAMES frames filled
+// newest first, so a very long conversation leaves out its oldest epochs
+// rather than its newest. A read for a diff refresh, whose frames the view
+// ignores, is left alone.
 //
-// Both host sites are found from what the stitch relies on, not from the shape
-// of the code around it: the protocol's response type and its messages key,
-// the store call the frames come from, the `entries` the parse returns, and
-// the builder call that takes them. No arity, argument order, method name or
-// store API is assumed, and the rebuild calls the loader's own builder in its
-// own scope, so nothing crosses scopes by name.
+// What goes out is the earlier epochs, oldest first, and then the frames the
+// loader returned, as they were and in their order. The records a boundary
+// preserves sit at the end of the epoch it closed and again, re-parented,
+// after its summary, so an earlier epoch leaves out every frame a later one
+// carries: each frame appears once, where the loader itself puts it, and a
+// compaction's row sits where the summarized turns end, ahead of the records
+// that compaction kept. Each summary is marked with its boundary's trigger
+// and token count (ccupCompact), every frame the view was not given natively
+// is marked earlier (ccupEarlier), and a /compact echo right after its
+// summary moves ahead of it, so that with nothing kept in between the row
+// sits in the /compact turn.
 //
-// The records a boundary preserves sit at the end of the epoch it closed and
-// again, re-parented, after its summary, so a frame whose uuid an earlier
-// epoch carries is dropped, which leaves them where the live view had them.
-// Each summary is marked with its boundary's trigger and token count
-// (ccupCompact) and stays in the frames, so the view's own handling of a
-// summary frame runs as before, and a /compact echo right after its summary
-// moves ahead of it, so the compaction's row sits in the /compact turn, as it
-// did live. Every frame the view was not given is marked earlier
-// (ccupEarlier), so the view can tell the conversation it loaded natively
-// apart from the turns put back.
+// Both host sites are found from what the stitch relies on, not from the
+// shape of the code around them: the protocol's response type and its
+// messages key, the `entries` a parse returns, and the builder call that
+// takes them. No arity, argument order, method name or store API is assumed,
+// and the rebuild calls the loader's own builder in its own scope, so nothing
+// crosses scopes by name. The host half lands by itself, whatever the view's
+// bundle looks like, because the frames alone are safe to load: the load
+// decides, from the rows it builds, whether to ask the CLI to resume a turn a
+// reload interrupted (launchClaude's resumeInterruptedTurn and noReplyNotice)
+// and whether to show an unanswered question again, and the scans behind
+// those decisions read from the newest row back to the first prompt or
+// summary they meet. The loaded conversation sits unchanged at the end of the
+// frames, so they read what a native load reads. The one check that reads
+// every row, for background agents still running, can only hold a resume
+// back when an agent of an earlier epoch has no end on record. It never
+// starts one.
 //
-// The view's half turns a marked summary into the row a live boundary makes:
-// in the session's loadFromServer, ahead of the statement that adds a loaded
-// frame to the rows, a marked frame instead adds the row the session's live
-// frame handler makes for a compact_boundary frame, its summary filled from
-// the frame's text through the normalizer a live summary frame goes through,
-// and resets the context meter's token count as that handler does, so the
-// meter reads as it did live.
+// What the view adds depends on the build.
 //
-// The load also decides, from the rows it built, whether to ask the CLI to
-// resume a turn a reload interrupted (launchClaude's resumeInterruptedTurn
-// and noReplyNotice) and whether to show an unanswered question again. That
-// decision reaches the CLI, so it must not see the turns put back: its tail
-// scans would pass the compaction row where a native load stops at the
-// summary, and its check for background agents still running would see the
-// earlier epochs' agents. So ahead of it the rows it reads are swapped for
-// the native ones: the summary as the plain row a native load makes, then
-// every row whose frame is not marked earlier, in order. Scans skip
-// compaction rows, so the decision comes out as a native load's.
+// Since Claude Code 2.1.332 the chat turns a loaded summary frame into its own
+// compaction row (a stored summary: a row of type "compact" with no
+// metadata), and the scans stop at one, so the frames alone give the earlier
+// turns and their rows. The view takes refinements there, each a point of its
+// own that lands or not without the others:
+//   the decision  the declarations feeding launchClaude's
+//                 resumeInterruptedTurn and noReplyNotice are evaluated over
+//                 the rows without those of earlier frames, so the check for
+//                 running agents comes out as a native load's too
+//   the row       a row built from a marked summary shows its trigger and
+//                 token count as a live compaction's row does, from a field
+//                 of its own (ccupMeta), so it stays the stored summary the
+//                 scans stop at
 //
-// The fragments, found by structure (src/derive.ts) and wrapped in
-// /*ccup:cst:<site>*/.../*ccup:cstEnd*/, so stripping them restores the
-// stock bytes:
+// Before 2.1.332 a loaded summary frame is a prompt. The view's half there
+// turns a marked summary into the row a live boundary makes: in the
+// session's loadFromServer, ahead of the statement that adds a loaded frame
+// to the rows, a marked frame instead adds the row the session's live frame
+// handler makes for a compact_boundary frame, its summary filled from the
+// frame's text through the normalizer a live summary frame goes through, and
+// resets the context meter's token count as that handler does. The scans
+// skip such a row, so ahead of the resume decision the rows it reads are
+// swapped for the native ones: the summary as the plain row a native load
+// makes, then every row whose frame is not marked earlier, in order. That
+// half needs the host half and lands with all of its sites or none.
+//
+// The fragments, found by structure (src/derive.ts), each wrapped in its
+// point's markers so that stripping them restores the stock bytes:
+//   method          extension.js, ahead of the method returning the
+//                   get_session_response: ccupStitch, the compiled
+//                   ccupStitchHost
 //   keep, keepTail  extension.js, around the builder call each transcript
-//                   reader returns: its frames carry ccupStitchSrc
-//   read, readTail  extension.js, around the frames the session read spreads
-//                   into the get_session_response's messages (those it
-//                   assigned from readSessionForHost): they go through the
-//                   compiled ccupStitchHost first
-//   row             webview/index.js, in the session class's loadFromServer,
-//                   ahead of the statement adding a loaded frame to the rows
-//   tail            webview/index.js, in the same method, ahead of the
-//                   declaration of the flag handed to launchClaude as
-//                   resumeInterruptedTurn
-// The halves are all or nothing across the two files, as for session delete.
-// The fragment pattern also takes the /*ccup:phe:<site>*/ fragments of the
-// earlier-prompts push this replaced, and the method fragment of the stitch's
-// first host half, so one apply swaps them out.
+//                   reader returns: its frames are recorded
+//   keepArgs,       extension.js, around that call's arguments: their values
+//   keepArgsTail    are kept for the rebuild
+//   read, readTail  extension.js, around each list the session read spreads
+//                   into the response's messages: it goes through ccupStitch
+//   cstCut:method   webview/index.js, ahead of the session's loadFromServer:
+//                   ccupCut, a list without the rows of earlier frames
+//   cstCut:open,    webview/index.js, around each initializer of the
+//   cstCut:close    declarations feeding the resume decision: it is
+//                   evaluated with the load's locals it reads passed through
+//                   ccupCut
+//   cstMeta:make,   webview/index.js, around the row the chat builds from a
+//   cstMeta:makeTail  loaded summary frame: it takes the frame's ccupCompact
+//                   as ccupMeta
+//   cstMeta:show,   webview/index.js, around each read of a row's
+//   cstMeta:showTail  compactMetadata in the row's component: ccupMeta
+//                   stands in where it is absent
+//   row, tail       webview/index.js before 2.1.332, in loadFromServer: ahead
+//                   of the statement adding a loaded frame to the rows, and
+//                   ahead of the declaration of the flag handed to
+//                   launchClaude as resumeInterruptedTurn
+// The cst fragment pattern also takes the /*ccup:phe:<site>*/ fragments of
+// the earlier-prompts push this replaced, and every earlier form of these
+// fragments, so one apply swaps them out.
 //
 // Cost: the loader already reads the whole file when a compaction preserved a
 // segment (every compaction on disk here did), and the stitch adds one build
 // per epoch over entries already parsed. The view receives two to twelve times
 // the frames (6 to 13MB), and a headless load of three such sessions took 0.2
 // to 0.9s (2.1.318). The view keeps its own cap of 600 rows, which drops the
-// oldest tool rows first, so what it renders stays bounded.
+// oldest tool rows first, so what it renders stays bounded. The frames put
+// back are the builder's own: what the session read attaches to its frames
+// afterwards (the file changes behind a diff's line numbers since 2.1.333)
+// reaches the loaded conversation only.
 // ---------------------------------------------------------------------------
 const CST_END = "/*ccup:cstEnd*/";
+const CST_METHOD = "/*ccup:cst:method*/";
 const CST_KEEP = "/*ccup:cst:keep*/";
+const CST_KEEP_ARGS = "/*ccup:cst:keepArgs*/";
+const CST_KEEP_ARGS_TAIL = "/*ccup:cst:keepArgsTail*/";
 const CST_KEEP_TAIL = "/*ccup:cst:keepTail*/";
 const CST_READ = "/*ccup:cst:read*/";
 const CST_READ_TAIL = "/*ccup:cst:readTail*/";
@@ -11903,27 +11947,51 @@ const CST_ROW = "/*ccup:cst:row*/";
 const CST_TAIL = "/*ccup:cst:tail*/";
 const CST_FRAG_RE =
   /\/\*ccup:(?:cst|phe):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:cst|phe)End\*\//g;
+const CSTC_END = "/*ccup:cstCutEnd*/";
+const CSTC_METHOD = "/*ccup:cstCut:method*/";
+const CSTC_OPEN = "/*ccup:cstCut:open*/";
+const CSTC_CLOSE = "/*ccup:cstCut:close*/";
+const CSTC_FRAG_RE =
+  /\/\*ccup:cstCut:[-\w]+\*\/[\s\S]*?\/\*ccup:cstCutEnd\*\//g;
+const CSTM_END = "/*ccup:cstMetaEnd*/";
+const CSTM_MAKE = "/*ccup:cstMeta:make*/";
+const CSTM_MAKE_TAIL = "/*ccup:cstMeta:makeTail*/";
+const CSTM_SHOW = "/*ccup:cstMeta:show*/";
+const CSTM_SHOW_TAIL = "/*ccup:cstMeta:showTail*/";
+const CSTM_FRAG_RE =
+  /\/\*ccup:cstMeta:[-\w]+\*\/[\s\S]*?\/\*ccup:cstMetaEnd\*\//g;
 const CST_HOST_FILE = "extension.js";
 const CST_WEBVIEW_FILE = "webview/index.js";
 const cstEdit = (marker: string, e: Edit): Edit => ({
   pos: e.pos,
   text: `${marker}${e.text}${CST_END}`,
 });
+const cstCutEdit = (marker: string, e: Edit): Edit => ({
+  pos: e.pos,
+  text: `${marker}${e.text}${CSTC_END}`,
+});
+const cstMetaEdit = (marker: string, e: Edit): Edit => ({
+  pos: e.pos,
+  text: `${marker}${e.text}${CSTM_END}`,
+});
 const cstStrip = (c: string): string => c.replace(CST_FRAG_RE, "");
-// How many frames a stitched session may carry: about twice the most a
-// compacted session on disk here needed (3052).
+// How many frames a stitched session may carry. The largest compacted
+// session on disk here, six compactions in 204MB, needs 5710.
 const CST_MAX_FRAMES = 6000;
-// How far ahead of a transcript reader's `entries:` its function starts.
+// How far ahead of a transcript reader's `entries` its function starts.
 const CST_READER_REACH = 4000;
+// How far ahead of the token that names it the function building a row from
+// a loaded summary frame starts, and the row's component.
+const CST_ROW_REACH = 4000;
 
-// The frames a session read for the view, with the epochs before its
-// compactions put back ahead of them, or the frames as they were. Compiled
-// into Claude Code's extension host by toString (see compactStitchHostFind),
-// so it may use only its parameters and the language itself. The frames come
-// from a transcript reader, whose ccupStitchSrc (see the keep fragments) holds
-// the entries it built them from and rebuild(e), its own builder call again
-// with e in place of those entries, whatever else that call passes (the
-// options, what was delivered, the rows of the tools the extension host ran).
+// A list of frames a session read hands the view, with the epochs before its
+// compactions put back ahead of it, or the list as it was. Compiled into
+// Claude Code's extension host by toString (see compactStitchHostFind), so it
+// may use only its parameters and the language itself. A transcript reader
+// keeps, for each frame it returns (see the keep fragments), the entries it
+// built them from and rebuild(e), its own builder call again with e in place
+// of those entries, whatever else that call passed (the options, what was
+// delivered, the rows of the tools the extension host ran).
 async function ccupStitchHost(
   this: any,
   purpose: unknown,
@@ -11931,15 +11999,25 @@ async function ccupStitchHost(
   maxFrames: number,
 ): Promise<unknown> {
   if (purpose === "diff_refresh" || !Array.isArray(frames)) return frames;
-  const src: any = (frames as any).ccupStitchSrc;
-  if (!src || !Array.isArray(src.entries) || typeof src.rebuild !== "function")
-    return frames;
   // A summary marks a frame list that opens on a compaction.
   const leading = (fs: any[]): any =>
     fs[0] && fs[0].type === "user" && fs[0].isCompactSummary === true
       ? fs[0]
       : undefined;
   if (!leading(frames)) return frames;
+  // Frames already put back stay as they are.
+  if (frames.some((f: any) => !!f && f.ccupEarlier === true)) return frames;
+  // What a reader kept for these frames, read off the first frame it knows.
+  const kept: WeakMap<object, any> | undefined = (globalThis as any)
+    .__ccupStitchSrc;
+  let src: any;
+  if (kept)
+    for (const f of frames) {
+      src = f && typeof f === "object" ? kept.get(f) : undefined;
+      if (src) break;
+    }
+  if (!src || !Array.isArray(src.entries) || typeof src.rebuild !== "function")
+    return frames;
   try {
     const entries: any[] = src.entries;
     const at = new Map<string, number>();
@@ -11984,35 +12062,38 @@ async function ccupStitchHost(
     }
     if (parts.length < 2) return frames;
 
-    // Oldest first, each frame once, each summary marked with its boundary,
-    // and each frame the view was not given marked as earlier.
-    const given = new Set<string>();
-    for (const f of frames)
-      if (f && typeof f.uuid === "string") given.add(f.uuid);
-    const seen = new Set<string>();
-    const out: any[] = [];
+    // A summary's mark: its boundary's trigger and token count.
+    const mark = (b: number): any => {
+      const m = entries[b].compactMetadata || {};
+      return {
+        trigger: m.trigger === "manual" ? "manual" : "auto",
+        preTokens: typeof m.preTokens === "number" ? m.preTokens : 0,
+      };
+    };
+    // The frames the loader returned, as they were, their summary marked.
     const last = parts[parts.length - 1];
-    for (const part of parts) {
-      const m = part.b >= 0 ? entries[part.b].compactMetadata || {} : undefined;
+    let out: any[] = frames.slice();
+    if (last.b >= 0) out[0] = { ...out[0], ccupCompact: mark(last.b) };
+    // Ahead of them each earlier epoch, from the newest back, without the
+    // frames a later epoch carries, every frame marked earlier.
+    const later = new Set<string>();
+    const carry = (fs: any[]): void => {
+      for (const f of fs)
+        if (f && typeof f.uuid === "string") later.add(f.uuid);
+    };
+    carry(frames);
+    for (let k = parts.length - 2; k >= 0; k--) {
+      const part = parts[k];
+      const own: any[] = [];
       part.fs.forEach((f: any, j: number) => {
-        const id = f && typeof f.uuid === "string" ? f.uuid : undefined;
-        if (id !== undefined) {
-          if (seen.has(id)) return;
-          seen.add(id);
-        }
-        let g = f;
-        if (j === 0 && m)
-          g = {
-            ...g,
-            ccupCompact: {
-              trigger: m.trigger === "manual" ? "manual" : "auto",
-              preTokens: typeof m.preTokens === "number" ? m.preTokens : 0,
-            },
-          };
-        if (part !== last && !(id !== undefined && given.has(id)))
-          g = { ...g, ccupEarlier: true };
-        out.push(g);
+        if (!f || typeof f !== "object") return;
+        if (typeof f.uuid === "string" && later.has(f.uuid)) return;
+        const g: any = { ...f, ccupEarlier: true };
+        if (j === 0 && part.b >= 0) g.ccupCompact = mark(part.b);
+        own.push(g);
       });
+      carry(part.fs);
+      out = own.concat(out);
     }
     // A /compact echo right after its summary goes ahead of it.
     const text = (f: any): string => {
@@ -12048,20 +12129,29 @@ async function ccupStitchHost(
   }
 }
 
-// `void <literal>`, as in `void 0`.
-const cstIsVoid = (n: N): boolean =>
-  n.type === "UnaryExpression" &&
-  n.operator === "void" &&
-  n.argument.type === "Literal";
+// A callee that can be named again: an identifier, or a member chain off an
+// identifier or `this`.
+function cstCallee(n: N | null | undefined): boolean {
+  if (!n) return false;
+  if (n.type === "Identifier") return true;
+  return (
+    n.type === "MemberExpression" &&
+    !n.computed &&
+    (n.object.type === "ThisExpression" || cstCallee(n.object))
+  );
+}
 
 // A transcript reader's builder calls: in an async function, an awaited call
-// whose result is destructured with an `entries` key, `{entries:E,...}`, and
-// a later `return B(...)` that passes E, once, among plain names and
-// literals, so that calling B again with the same names stays the same call
-// over other entries. Each comes with E's name.
-function cstReaderCalls(f: N): { call: N; ents: string }[] {
-  const out: { call: N; ents: string }[] = [];
-  if (!f.async || f.body?.type !== "BlockStatement") return out;
+// whose result holds the transcript's entries, either destructured with an
+// `entries` key, `{entries:E,...}`, or kept whole, `P`, and a later
+// `return B(...)` (awaited or not) that passes them, `E` or `P.entries`, as
+// one of its arguments. Whatever else the call passes is taken as it comes:
+// the keep fragments evaluate the arguments once, as the call does, and call
+// B again over those same values with other entries. Each call comes with
+// the argument that is the entries.
+function cstReaderCalls(f: N): { call: N; ents: N }[] {
+  const out: { call: N; ents: N }[] = [];
+  if (!f.async || f.generator || f.body?.type !== "BlockStatement") return out;
   const decls: N[] = [];
   const rets: N[] = [];
   walkOwn(f, (n) => {
@@ -12070,39 +12160,50 @@ function cstReaderCalls(f: N): { call: N; ents: string }[] {
   });
   for (const d of decls) {
     if (
-      d.id.type !== "ObjectPattern" ||
       d.init?.type !== "AwaitExpression" ||
       d.init.argument.type !== "CallExpression"
     )
       continue;
     const parse = idName(d.init.argument.callee);
-    const ents = boundName(d.id, "entries");
-    if (!parse || !ents) continue;
+    const direct =
+      d.id.type === "ObjectPattern" ? boundName(d.id, "entries") : null;
+    const whole = idName(d.id);
+    const name = direct ?? whole;
+    if (!name) continue;
+    const isEnts = (x: N): boolean =>
+      direct
+        ? idName(x) === direct
+        : memberProp(x) === "entries" && idName(x.object) === whole;
     for (const r of rets) {
-      const a = r.argument;
-      const build = a?.type === "CallExpression" ? idName(a.callee) : null;
-      if (!build || build === parse || r.start < d.end) continue;
-      const args: N[] = a.arguments;
+      const a: N | null | undefined =
+        r.argument?.type === "AwaitExpression"
+          ? r.argument.argument
+          : r.argument;
+      if (a?.type !== "CallExpression" || r.start < d.end) continue;
+      const build = idName(a.callee);
+      const mine = (a.arguments as N[]).filter(isEnts);
       if (
-        args.filter((x) => idName(x) === ents).length !== 1 ||
-        !args.every((x) => idName(x) || x.type === "Literal" || cstIsVoid(x)) ||
-        bindingSite(r, ents, f) !== bindingSite(d, ents, f)
+        mine.length !== 1 ||
+        !cstCallee(a.callee) ||
+        (build && build === parse) ||
+        bindingSite(r, name, f) !== bindingSite(d, name, f)
       )
         continue;
-      out.push({ call: a, ents });
+      out.push({ call: a, ents: mine[0] });
     }
   }
   return out;
 }
 
 // The session read for the view: the one return of
-// {type:"get_session_response", messages:...} in a class, the frames its
-// messages spread that the same function assigned from an awaited
-// readSessionForHost, and the parameter that function compares with
-// "diff_refresh", where it has one.
+// {type:"get_session_response", messages:...} in a class, in an async
+// function of one of the class's own methods (the method itself, or an arrow
+// in it, so `this` is the instance), with every list its messages spread, or
+// the whole messages value where they spread none, and the parameter compared
+// with "diff_refresh", where there is one.
 function cstReadSite(
   c: string,
-): { cls: N; frames: N; purpose: string | null } | null {
+): { cls: N; method: N; spots: N[]; purpose: string | null } | null {
   const found: { cls: N; ret: N }[] = [];
   for (const cls of unitsWith(
     c,
@@ -12125,47 +12226,73 @@ function cstReadSite(
   let fn: N | null | undefined = ret.parent;
   while (fn && !isFn(fn)) fn = fn.parent;
   if (!fn || !fn.async) return null;
-  // The names the function assigns from `await <store>.readSessionForHost(...)`.
-  const read = (x: N | null | undefined): boolean =>
-    x?.type === "AwaitExpression" &&
-    x.argument.type === "CallExpression" &&
-    memberProp(x.argument.callee) === "readSessionForHost";
-  const assigned = new Map<string, N>();
-  const purposes = new Set<string>();
-  walkOwn(fn, (n) => {
-    if (n.type === "AssignmentExpression" && idName(n.left) && read(n.right))
-      assigned.set(idName(n.left)!, n);
-    if (n.type === "VariableDeclarator" && idName(n.id) && read(n.init))
-      assigned.set(idName(n.id)!, n);
-    if (
-      n.type === "BinaryExpression" &&
-      (n.operator === "===" || n.operator === "==")
-    ) {
-      const other = isStr(n.left, "diff_refresh")
-        ? n.right
-        : isStr(n.right, "diff_refresh")
-          ? n.left
-          : null;
-      const p = idName(other);
-      if (p && fn!.params.some((q: N) => idName(q) === p)) purposes.add(p);
-    }
-  });
-  const spreads: N[] = [];
-  walkOwn(propOf(ret.argument, "messages")!.value, (n) => {
-    if (n.type === "SpreadElement" && assigned.has(idName(n.argument) ?? ""))
-      spreads.push(n.argument);
-  });
-  if (spreads.length !== 1) return null;
-  const frames = spreads[0];
-  const name = frames.name as string;
+  // Out through arrows to the method that holds it.
+  let top: N = fn;
+  while (top.type === "ArrowFunctionExpression") {
+    let up: N | null | undefined = top.parent;
+    while (up && !isFn(up)) up = up.parent;
+    if (!up) return null;
+    top = up;
+  }
+  const method = top.parent;
   if (
-    bindingSite(frames, name, fn) !== bindingSite(assigned.get(name)!, name, fn)
+    method?.type !== "MethodDefinition" ||
+    method.static ||
+    method.kind !== "method" ||
+    method.parent?.parent !== cls
   )
     return null;
-  const purpose = purposes.size === 1 ? [...purposes][0] : null;
-  if (purpose && bindingSite(frames, purpose, fn) !== fn) return null;
-  return { cls, frames, purpose };
+  const value: N = propOf(ret.argument, "messages")!.value;
+  const spots: N[] = [];
+  walkOwn(value, (n) => {
+    if (n.type === "SpreadElement" && n.parent?.type === "ArrayExpression")
+      spots.push(n.argument);
+  });
+  if (!spots.length) spots.push(value);
+  // The parameter the method compares with "diff_refresh".
+  const purposes = new Set<string>();
+  walk(top, (n) => {
+    if (
+      n.type !== "BinaryExpression" ||
+      (n.operator !== "===" && n.operator !== "==")
+    )
+      return;
+    const other = isStr(n.left, "diff_refresh")
+      ? n.right
+      : isStr(n.right, "diff_refresh")
+        ? n.left
+        : null;
+    const p = idName(other);
+    if (!p) return;
+    const site = bindingSite(other, p, top);
+    if (site && isFn(site) && site.params.some((q: N) => idName(q) === p))
+      purposes.add(p);
+  });
+  let purpose = purposes.size === 1 ? [...purposes][0] : null;
+  if (purpose) {
+    const site = bindingSite(ret, purpose, top);
+    if (
+      !site ||
+      !isFn(site) ||
+      spots.some((s) => bindingSite(s, purpose!, top) !== site)
+    )
+      purpose = null;
+  }
+  return { cls, method, spots, purpose };
 }
+
+// What a reader's builder call is wrapped in, (run, again, entries): run
+// makes the call, leaving the values of its arguments behind, and once the
+// frames are in each is recorded with the entries and the rebuild, which
+// calls the builder through `again` over those values with the entries
+// swapped.
+const CST_KEEP_OPEN =
+  `(function(g,c,e){var s={};return Promise.resolve(g(s)).then(function(v){` +
+  `if(Array.isArray(v)&&Array.isArray(s.a))try{` +
+  `var m=globalThis.__ccupStitchSrc||(globalThis.__ccupStitchSrc=new WeakMap),` +
+  `k={entries:e,rebuild:function(x){return c(s.a.map(function(y){return y===e?x:y}))}},i=0;` +
+  `for(;i<v.length;i++)if(v[i]&&typeof v[i]==="object")m.set(v[i],k)` +
+  `}catch(x){}return v})})(async(ccupS)=>`;
 
 // The host's sites and their insertions, or null.
 function compactStitchHostFind(
@@ -12173,52 +12300,55 @@ function compactStitchHostFind(
 ): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
   const site = cstReadSite(c);
   if (!site) return null;
-  const readers: { f: N; calls: { call: N; ents: string }[] }[] = [];
-  for (const f of unitsWith(
-    c,
-    "entries:",
-    "function",
-    isFn,
-    CST_READER_REACH,
-  )) {
-    const calls = cstReaderCalls(f);
-    if (calls.length) readers.push({ f, calls });
-  }
-  if (!readers.length) return null;
+  const readers = new Map<number, { f: N; calls: { call: N; ents: N }[] }>();
+  for (const token of ["entries:", ".entries,", ".entries)"])
+    for (const f of unitsWith(c, token, "function", isFn, CST_READER_REACH)) {
+      if (readers.has(f.start)) continue;
+      const calls = cstReaderCalls(f);
+      if (calls.length) readers.set(f.start, { f, calls });
+    }
+  if (!readers.size) return null;
+  const text = (n: N): string => c.slice(n.start, n.end);
   const edits: Edit[] = [];
-  for (const { calls } of readers)
+  for (const { calls } of readers.values())
     for (const { call, ents } of calls) {
-      const again = call.arguments
-        .map((x: N) => (idName(x) === ents ? "ccupX" : c.slice(x.start, x.end)))
-        .join(",");
+      const args: N[] = call.arguments;
       edits.push(
-        cstEdit(CST_KEEP, {
-          pos: call.start,
-          text:
-            `(function(r,b,e){return Promise.resolve(r).then(function(v){if(Array.isArray(v))try{` +
-            `Object.defineProperty(v,"ccupStitchSrc",{value:{entries:e,rebuild:b},configurable:!0})` +
-            `}catch(x){}return v})})(`,
+        cstEdit(CST_KEEP, { pos: call.start, text: CST_KEEP_OPEN }),
+        cstEdit(CST_KEEP_ARGS, { pos: args[0].start, text: "...(ccupS.a=[" }),
+        cstEdit(CST_KEEP_ARGS_TAIL, {
+          pos: args[args.length - 1].end,
+          text: "])",
         }),
         cstEdit(CST_KEEP_TAIL, {
           pos: call.end,
-          text: `,function(ccupX){return ${idName(call.callee)}(${again})},${ents})`,
+          text: `,(ccupA)=>${text(call.callee)}(...ccupA),${text(ents)})`,
         }),
       );
     }
   edits.push(
-    cstEdit(CST_READ, {
-      pos: site.frames.start,
-      text: `(await (${ccupStitchHost.toString()}).call(this,${site.purpose ?? "void 0"},`,
-    }),
-    cstEdit(CST_READ_TAIL, {
-      pos: site.frames.end,
-      text: `,${CST_MAX_FRAMES}))`,
+    cstEdit(CST_METHOD, {
+      pos: site.method.start,
+      text:
+        `ccupStitch(ccupP,ccupF,ccupM){return(${ccupStitchHost.toString()})` +
+        `.call(this,ccupP,ccupF,ccupM)}`,
     }),
   );
+  for (const s of site.spots)
+    edits.push(
+      cstEdit(CST_READ, {
+        pos: s.start,
+        text: `(await this.ccupStitch(${site.purpose ?? "void 0"},`,
+      }),
+      cstEdit(CST_READ_TAIL, {
+        pos: s.end,
+        text: `,${CST_MAX_FRAMES}))`,
+      }),
+    );
   return {
     units: [
       [site.cls, isClass],
-      ...readers.map((r): [N, (n: N) => boolean] => [r.f, isFn]),
+      ...[...readers.values()].map((r): [N, (n: N) => boolean] => [r.f, isFn]),
     ],
     edits,
   };
@@ -12233,7 +12363,8 @@ const cstIsFalse = (n: N | null | undefined): boolean =>
       n.argument.type === "Literal" &&
       n.argument.value === 1));
 
-// The webview's site and its insertion, or null.
+// The view's sites on a build whose chat loads a summary frame as a prompt
+// (before 2.1.332), and their insertions, or null.
 function compactStitchWebFind(
   c: string,
 ): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
@@ -12432,53 +12563,426 @@ function compactStitchWebFind(
   };
 }
 
-// Each half's native file with its fragments in, or null when a site is
-// missing or an edit would not parse.
-const compactStitchHostBuild = sdelMemo((native) => {
-  const sites = compactStitchHostFind(native);
-  if (!sites) return null;
-  const out = applyEdits(native, sites.edits);
-  return unitsReparse(out, sites.edits, sites.units) ? out : null;
-});
-const compactStitchWebBuild = sdelMemo((native) => {
-  const sites = compactStitchWebFind(native);
-  if (!sites) return null;
-  const out = applyEdits(native, sites.edits);
-  return unitsReparse(out, sites.edits, sites.units) ? out : null;
-});
+// The function that builds the chat's compaction row from a loaded summary
+// frame, which Claude Code has since 2.1.332: it reads isCompactSummary off
+// its first parameter and makes `new R("compact", ...)`. It comes with that
+// parameter's name and the `new` expression, or null on a build whose chat
+// loads a summary frame as a prompt.
+function cstConverter(c: string): { fn: N; frame: string; make: N } | null {
+  const found: { fn: N; frame: string; make: N }[] = [];
+  for (const fn of unitsWith(
+    c,
+    "isCompactSummary",
+    "function",
+    isFn,
+    CST_ROW_REACH,
+  )) {
+    const frame = idName(fn.params[0]);
+    if (!frame) continue;
+    let reads = false;
+    const makes: N[] = [];
+    walkOwn(fn, (n) => {
+      if (memberProp(n) === "isCompactSummary" && idName(n.object) === frame)
+        reads = true;
+      if (
+        n.type === "BinaryExpression" &&
+        n.operator === "in" &&
+        isStr(n.left, "isCompactSummary") &&
+        idName(n.right) === frame
+      )
+        reads = true;
+      if (n.type === "NewExpression" && isStr(n.arguments[0], "compact"))
+        makes.push(n);
+    });
+    if (reads && makes.length === 1 && bindingSite(makes[0], frame, fn) === fn)
+      found.push({ fn, frame, make: makes[0] });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+const cstConverterMemo = sdelMemo((c) => (cstConverter(c) ? "rows" : null));
+// Whether this build's chat makes a compaction row of a loaded summary frame.
+const cstNativeRows = (c: string): boolean => cstConverterMemo(c) !== null;
 
-// The two ALWAYS_POINTS patches, each gated on the other file's sites.
+// Whether a call of a method of this name sits under `n`, nested functions
+// excluded.
+function cstCallsMethod(n: N, name: string): boolean {
+  let hit = false;
+  walkOwn(n, (x) => {
+    if (hit) return false;
+    if (x.type === "CallExpression" && memberProp(x.callee) === name)
+      hit = true;
+  });
+  return hit;
+}
+
+// Whether the binding of `name` seen from `at` holds a value by offset `pos`:
+// a parameter, a var or a function of an enclosing function, a loop's or a
+// catch's own binding, or a let, const or class declared in its block ahead
+// of `pos`.
+function cstBoundBefore(at: N, name: string, stop: N, pos: number): boolean {
+  const site = bindingSite(at, name, stop);
+  if (!site) return false;
+  if (site.type !== "BlockStatement" && site.type !== "StaticBlock")
+    return true;
+  return (site.body as N[]).some(
+    (st) =>
+      st.end <= pos &&
+      ((st.type === "VariableDeclaration" &&
+        st.kind !== "var" &&
+        st.declarations.some((d: N) => patternBinds(d.id, name))) ||
+        (st.type === "ClassDeclaration" && st.id?.name === name)),
+  );
+}
+
+// The locals of the function `stop` that expression `t` reads: every name it
+// mentions that is bound outside `t` and inside `stop`, `own` aside. Null
+// where `t` cannot be evaluated in an arrow of its own with those names as
+// its parameters: it awaits or yields, writes one of them, or reads one that
+// holds nothing yet where `t` sits.
+function cstFreeLocals(t: N, stop: N, own: Set<string>): string[] | null {
+  let bad = false;
+  if (!isFn(t))
+    walkOwn(t, (n) => {
+      if (n.type === "AwaitExpression" || n.type === "YieldExpression")
+        bad = true;
+    });
+  const names: string[] = [];
+  walk(t, (n) => {
+    if (bad) return false;
+    if (n.type !== "Identifier") return;
+    const p = n.parent;
+    if (!p) return;
+    // A property name, a key, a label or half of new.target is no reference.
+    if (
+      (p.type === "MemberExpression" && p.property === n && !p.computed) ||
+      ((p.type === "Property" ||
+        p.type === "MethodDefinition" ||
+        p.type === "PropertyDefinition") &&
+        p.key === n &&
+        !p.computed) ||
+      p.type === "LabeledStatement" ||
+      p.type === "BreakStatement" ||
+      p.type === "ContinueStatement" ||
+      p.type === "MetaProperty"
+    )
+      return;
+    const name: string = n.name;
+    if (own.has(name)) return;
+    const site = bindingSite(n, name, stop);
+    if (!site || (site.start >= t.start && site.end <= t.end)) return;
+    // Written, directly or through a destructuring target.
+    for (let q: N = n; q !== t;) {
+      const up: N | null | undefined = q.parent;
+      if (!up) break;
+      if (
+        (up.type === "UpdateExpression" && up.argument === q) ||
+        (up.type === "AssignmentExpression" && up.left === q)
+      ) {
+        bad = true;
+        return;
+      }
+      if (!(
+        up.type === "ObjectPattern" ||
+        up.type === "ArrayPattern" ||
+        up.type === "RestElement" ||
+        (up.type === "Property" && up.value === q) ||
+        (up.type === "AssignmentPattern" && up.left === q)
+      ))
+        break;
+      q = up;
+    }
+    if (!cstBoundBefore(n, name, stop, t.start)) {
+      bad = true;
+      return;
+    }
+    if (!names.includes(name)) names.push(name);
+  });
+  return bad ? null : names;
+}
+
+// A list without the rows built from earlier frames, or the list as it was:
+// the session method the decision's initializers pass their locals through,
+// given the load's response.
+const CST_CUT_METHOD =
+  `ccupCut(ccupR,ccupV){if(!Array.isArray(ccupV)||!ccupR||!Array.isArray(ccupR.messages))return ccupV;` +
+  `var ccupE=null,ccupI=0,ccupF;for(;ccupI<ccupR.messages.length;ccupI++){ccupF=ccupR.messages[ccupI];` +
+  `if(ccupF&&ccupF.ccupEarlier===!0&&typeof ccupF.uuid==="string")(ccupE||(ccupE=new Set)).add(ccupF.uuid)}` +
+  `if(!ccupE)return ccupV;` +
+  `var ccupO=ccupV.filter(function(m){return!(m&&typeof m.uuid==="string"&&ccupE.has(m.uuid))});` +
+  `return ccupO.length===ccupV.length?ccupV:ccupO}`;
+
+// The sites of the resume decision and their insertions, or null. In the
+// session class's loadFromServer: the local it sets from its getSession call
+// (the response), the call this.launchClaude({
+// resumeInterruptedTurn: ..., noReplyNotice: ...}), and what those two values
+// are computed from, which is every initializer of the declaration that
+// declares a value given by name, or the value's own expression. Each such
+// expression is wrapped in an arrow whose parameters are the load's locals it
+// reads, called with each of them passed through ccupCut. Nothing about the
+// expressions themselves is assumed: which functions they call, how many
+// lists they read, or what the lists are named.
+function cstCutFind(
+  c: string,
+): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
+  const classes = unitsWith(
+    c,
+    "loadFromServer(",
+    "class ",
+    isClass,
+    TRW_CLASS_REACH,
+  ).filter((k) => sdelMethod(k, "loadFromServer"));
+  if (classes.length !== 1) return null;
+  const cls = classes[0];
+  const method = sdelMethod(cls, "loadFromServer")!;
+  const load: N = method.value;
+  const resps: N[] = [];
+  const launches: N[] = [];
+  walk(load, (n) => {
+    if (
+      n.type === "VariableDeclarator" &&
+      idName(n.id) &&
+      n.init &&
+      cstCallsMethod(n.init, "getSession")
+    )
+      resps.push(n.id);
+    if (
+      n.type === "AssignmentExpression" &&
+      n.operator === "=" &&
+      idName(n.left) &&
+      cstCallsMethod(n.right, "getSession")
+    )
+      resps.push(n.left);
+    if (
+      n.type === "CallExpression" &&
+      sdelIsThisMember(n.callee, "launchClaude") &&
+      n.arguments[0]?.type === "ObjectExpression" &&
+      propOf(n.arguments[0], "resumeInterruptedTurn")
+    )
+      launches.push(n);
+  });
+  if (resps.length !== 1 || launches.length !== 1) return null;
+  const resp = idName(resps[0])!;
+  const respSite = bindingSite(resps[0], resp, load);
+  const launch = launches[0];
+  // The expressions to wrap, and the names their own declarations bind.
+  const targets: N[] = [];
+  const own = new Set<string>([resp]);
+  for (const key of ["resumeInterruptedTurn", "noReplyNotice"]) {
+    const p = propOf(launch.arguments[0], key);
+    if (!p) {
+      if (key === "resumeInterruptedTurn") return null;
+      continue;
+    }
+    const value: N = p.value;
+    const name = idName(value);
+    if (!name) {
+      if (!targets.includes(value)) targets.push(value);
+      continue;
+    }
+    const site = bindingSite(value, name, load);
+    const st =
+      site?.type === "BlockStatement"
+        ? (site.body as N[]).find(
+            (s) =>
+              s.type === "VariableDeclaration" &&
+              s.declarations.some((d: N) => idName(d.id) === name),
+          )
+        : undefined;
+    if (!st || st.end > launch.start) return null;
+    for (const d of st.declarations as N[]) {
+      const bound = idName(d.id);
+      if (!bound) return null;
+      own.add(bound);
+      if (d.init && !targets.includes(d.init)) targets.push(d.init);
+    }
+  }
+  const edits: Edit[] = [];
+  for (const t of targets) {
+    // `this` at the expression is the session: only arrows up to the method.
+    for (let s = t.parent; s && s !== load; s = s.parent)
+      if (isFn(s) && s.type !== "ArrowFunctionExpression") return null;
+    if (!respSite || bindingSite(t, resp, load) !== respSite) return null;
+    const names = cstFreeLocals(t, load, own);
+    if (names === null) return null;
+    if (!names.length) continue;
+    edits.push(
+      cstCutEdit(CSTC_OPEN, {
+        pos: t.start,
+        text: `((${names.join(",")})=>(`,
+      }),
+      cstCutEdit(CSTC_CLOSE, {
+        pos: t.end,
+        text: `))(${names.map((n) => `this.ccupCut(${resp},${n})`).join(",")})`,
+      }),
+    );
+  }
+  if (!edits.length) return null;
+  edits.push(
+    cstCutEdit(CSTC_METHOD, { pos: method.start, text: CST_CUT_METHOD }),
+  );
+  return { units: [[cls, isClass]], edits };
+}
+
+// The sites that show a stored summary's trigger and token count, and their
+// insertions, or null: the row cstConverter finds, which takes the frame's
+// ccupCompact as ccupMeta, and in the row's component (the function holding
+// the "Compacted chat" label) every read of <row>.compactMetadata, where
+// ccupMeta stands in for an absent one. The row's own compactMetadata stays
+// absent, which is what makes it a stored summary to the chat.
+function cstMetaFind(
+  c: string,
+): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
+  const conv = cstConverter(c);
+  if (!conv) return null;
+  // The label alone does not name the component: the prompt history's own
+  // line holds it as well, for a row with no line of its own.
+  const comps = unitsWith(
+    c,
+    '"Compacted chat"',
+    "function",
+    isFn,
+    CST_ROW_REACH,
+  ).filter((f) => {
+    let reads = false;
+    walk(f, (n) => {
+      if (memberProp(n) === "compactMetadata") reads = true;
+    });
+    return reads;
+  });
+  if (comps.length !== 1) return null;
+  const comp = comps[0];
+  const reads: { node: N; obj: string; opt: boolean }[] = [];
+  let odd = false;
+  walk(comp, (n) => {
+    if (memberProp(n) !== "compactMetadata") return;
+    const obj = idName(n.object);
+    const p = n.parent;
+    const whole = p?.type === "ChainExpression" && p.expression === n;
+    if (
+      !obj ||
+      (n.optional && !whole) ||
+      (p?.type === "AssignmentExpression" && p.left === n) ||
+      p?.type === "UpdateExpression" ||
+      (p?.type === "UnaryExpression" && p.operator === "delete")
+    ) {
+      odd = true;
+      return;
+    }
+    reads.push({ node: whole ? p! : n, obj, opt: !!n.optional });
+  });
+  if (odd || !reads.length) return null;
+  const edits: Edit[] = [
+    cstMetaEdit(CSTM_MAKE, {
+      pos: conv.make.start,
+      text: `(function(ccupR,ccupF){if(ccupF&&ccupF.ccupCompact)ccupR.ccupMeta=ccupF.ccupCompact;return ccupR})(`,
+    }),
+    cstMetaEdit(CSTM_MAKE_TAIL, {
+      pos: conv.make.end,
+      text: `,${conv.frame})`,
+    }),
+  ];
+  for (const r of reads)
+    edits.push(
+      cstMetaEdit(CSTM_SHOW, { pos: r.node.start, text: "(" }),
+      cstMetaEdit(CSTM_SHOW_TAIL, {
+        pos: r.node.end,
+        text: `||${r.obj}${r.opt ? "?." : "."}ccupMeta)`,
+      }),
+    );
+  return {
+    units: [
+      [conv.fn, isFn],
+      [comp, isFn],
+    ],
+    edits,
+  };
+}
+
+// Each point's native file with its fragments in, or null when a site is
+// missing or an edit would not parse.
+const cstBuild = (
+  find: (
+    c: string,
+  ) => { units: [N, (n: N) => boolean][]; edits: Edit[] } | null,
+): ((native: string) => string | null) =>
+  sdelMemo((native) => {
+    const sites = find(native);
+    if (!sites) return null;
+    const out = applyEdits(native, sites.edits);
+    return unitsReparse(out, sites.edits, sites.units) ? out : null;
+  });
+const compactStitchHostBuild = cstBuild(compactStitchHostFind);
+const compactStitchWebBuild = cstBuild(compactStitchWebFind);
+const compactStitchCutBuild = cstBuild(cstCutFind);
+const compactStitchMetaBuild = cstBuild(cstMetaFind);
+
+// Whether the host half lands on the install being patched.
+function cstHostLands(read: BundleReader): boolean {
+  const host = read(CST_HOST_FILE);
+  return host !== undefined && compactStitchHostBuild(cstStrip(host)) !== null;
+}
+
+// The ALWAYS_POINTS patches. The host half asks nothing of the view's bundle.
+// The view's points each need the host half, and the build decides which of
+// them have anything to write: the rows before the chat made them itself, the
+// decision and the row's details since.
+function compactStitchHostPatch(native: string): string | null {
+  return compactStitchHostBuild(native);
+}
 function compactStitchWebPatch(
   native: string,
   read: BundleReader,
 ): string | null {
-  const host = read(CST_HOST_FILE);
-  if (host === undefined || compactStitchHostBuild(cstStrip(host)) === null)
-    return null;
+  if (cstNativeRows(native) || !cstHostLands(read)) return null;
   return compactStitchWebBuild(native);
 }
-function compactStitchHostPatch(
+function compactStitchCutPatch(
   native: string,
   read: BundleReader,
 ): string | null {
-  const web = read(CST_WEBVIEW_FILE);
-  if (web === undefined || compactStitchWebBuild(cstStrip(web)) === null)
-    return null;
-  return compactStitchHostBuild(native);
+  if (!cstNativeRows(native) || !cstHostLands(read)) return null;
+  return compactStitchCutBuild(native);
+}
+function compactStitchMetaPatch(
+  native: string,
+  read: BundleReader,
+): string | null {
+  if (!cstNativeRows(native) || !cstHostLands(read)) return null;
+  return compactStitchMetaBuild(native);
 }
 
-// Either file as an apply writes this point into it given the other, or null
-// when either half's sites are gone. scripts/repro's prompt-history.mjs serves
-// the webview one, and the host one runs in tests against real transcripts.
+// The view's bundle as an apply writes this feature's points into it given
+// the host bundle, each point that lands, or null when the host half's sites
+// are gone. scripts/repro's prompt-history.mjs serves it.
 export function compactStitchWebview(web: string, host: string): string | null {
-  return compactStitchWebPatch(cstStrip(web), (rel) =>
-    rel === CST_HOST_FILE ? host : undefined,
-  );
+  const read: BundleReader = (rel) =>
+    rel === CST_HOST_FILE ? host : undefined;
+  if (!cstHostLands(read)) return null;
+  let out = web;
+  const points: [
+    RegExp,
+    (native: string, read: BundleReader) => string | null,
+  ][] = [
+    [CST_FRAG_RE, compactStitchWebPatch],
+    [CSTC_FRAG_RE, compactStitchCutPatch],
+    [CSTM_FRAG_RE, compactStitchMetaPatch],
+  ];
+  for (const [frags, patch] of points) {
+    const native = out.replace(frags, "");
+    out = patch(native, read) ?? native;
+  }
+  return out;
 }
-export function compactStitchHost(host: string, web: string): string | null {
-  return compactStitchHostPatch(cstStrip(host), (rel) =>
-    rel === CST_WEBVIEW_FILE ? web : undefined,
-  );
+// The host bundle as an apply writes its half into it, or null when its
+// sites are gone. scripts/repro's stitch-host.mjs runs it against a
+// transcript.
+export function compactStitchHost(host: string): string | null {
+  return compactStitchHostPatch(cstStrip(host));
+}
+// The name of the class whose method reads a session for the view, for a
+// test that loads the host bundle and calls that method.
+export function compactStitchHostClass(host: string): string | null {
+  return cstReadSite(cstStrip(host))?.cls.id?.name ?? null;
 }
 // The stitch itself, for tests that run it with the loader's functions.
 export const stitchFrames = ccupStitchHost;
@@ -18632,6 +19136,7 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: CST_WEBVIEW_FILE,
     frags: CST_FRAG_RE,
     patch: compactStitchWebPatch,
+    inert: cstNativeRows,
   },
   {
     kind: "inline",
@@ -18640,6 +19145,24 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: CST_HOST_FILE,
     frags: CST_FRAG_RE,
     patch: compactStitchHostPatch,
+  },
+  {
+    kind: "inline",
+    id: "compactStitchCut",
+    label: "compacted history resume check",
+    file: CST_WEBVIEW_FILE,
+    frags: CSTC_FRAG_RE,
+    patch: compactStitchCutPatch,
+    inert: (native) => !cstNativeRows(native),
+  },
+  {
+    kind: "inline",
+    id: "compactStitchMeta",
+    label: "compacted history row details",
+    file: CST_WEBVIEW_FILE,
+    frags: CSTM_FRAG_RE,
+    patch: compactStitchMetaPatch,
+    inert: (native) => !cstNativeRows(native),
   },
   {
     kind: "inline",

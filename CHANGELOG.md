@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.8
+
+- Working again on Claude Code 2.1.333 and later:
+  - a reopened conversation's turns from before each compaction
+- In a reopened conversation, each `Compacted chat` row now sits where the summarized turns end, ahead of the messages that compaction kept.
+
 ## 1.7.7
 
 - A session you switch to now shows your current editor selection in its input box (always applied).

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.9
 
 - Working again on Claude Code 2.1.333 and later:
   - the plan preview's text, comment quote, and comment box sizes

@@ -7,9 +7,13 @@
 
 Patch Claude Code VS Code extension UI to provide finegrained settings for various UI details (font sizes, code blocks, diff cards, and more).
 
-|               Configuration Panel + Live Preview                |
-| :-------------------------------------------------------------: |
-| ![Configuration panel and live preview](assets/img/webview.png) |
+|                     Configuration Panel + Live Preview: New Look                      |
+| :-----------------------------------------------------------------------------------: |
+| ![Configuration panel and live preview, new look tab](assets/img/webview-newlook.png) |
+
+|                     Configuration Panel + Live Preview: Old Look                      |
+| :-----------------------------------------------------------------------------------: |
+| ![Configuration panel and live preview, old look tab](assets/img/webview-oldlook.png) |
 
 |      Previous and Next Turn, Scroll to Bottom      |
 | :------------------------------------------------: |

@@ -321,10 +321,17 @@
             "default": "",
             "markdownDescription": "Font family for agent responses; code and the interface stay native. Empty = native."
           },
+          "claudeCodeUiPatch.newLook.chatCodeFontSizeEm": {
+            "type": "number",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 3,
+            "markdownDescription": "Agent response code size, inline and in blocks, in em of `#chat.fontSize#` (1em), in place of `#chat.editor.fontSize#`. `0` = native."
+          },
           "claudeCodeUiPatch.newLook.chatInputHistoryMarkdown": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Render your sent messages in the chat history with minimal Markdown: code blocks, inline code, `**bold**`, and `*italic*`. Claude Code 2.1.334 and later draw the code themselves, and this adds bold and italic. Off = native."
+            "markdownDescription": "Render your sent messages in the chat history with minimal Markdown: code blocks, inline code, `**bold**`, `*italic*`, and bullet and numbered lists. Claude Code 2.1.334 and later draw the code themselves, and this adds the rest. Off = native."
           },
           "claudeCodeUiPatch.newLook.chatInputMaxLines": {
             "type": "number",

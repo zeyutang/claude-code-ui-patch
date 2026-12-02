@@ -3,8 +3,8 @@
 ## 1.8.1
 
 - New in the new look's set:
-  - `newLook.chatHistoryFontSizeEm` sizes agent responses in em of `chat.fontSize`, and `newLook.chatHistoryFontFamily` sets their font
-  - `newLook.chatInputHistoryMarkdown` shows your sent messages with minimal Markdown: code blocks, inline code, bold, and italic (bold and italic alone on Claude Code 2.1.334 and later, which draw the code themselves)
+  - `newLook.chatHistoryFontSizeEm` sizes agent responses in em of `chat.fontSize`, `newLook.chatCodeFontSizeEm` sizes their code, and `newLook.chatHistoryFontFamily` sets their font
+  - `newLook.chatInputHistoryMarkdown` shows your sent messages with minimal Markdown: code blocks, inline code, bold, italic, and bullet and numbered lists (all but the code on Claude Code 2.1.334 and later, which draw the code themselves)
 - The panel's New look tab shows `chat.fontSize` as 1em, on a line of its own where you type a size.
 - In the new look:
   - the buttons above the input box and the session cards below it sit closer to the box

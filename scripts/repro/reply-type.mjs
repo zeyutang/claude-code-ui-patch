@@ -1,10 +1,11 @@
 // Scenario for scripts/cdp-driver.mjs: the new look's response type and sent
 // messages in Markdown (newLook.chatHistoryFontSizeEm,
-// newLook.chatHistoryFontFamily, newLook.chatInputHistoryMarkdown), on the
-// REAL webview bundle booted in the new look against a stub host. One
-// transcript opens its replies with each kind of block the look lines a row's
-// dot up with, under timestamps, plus a thinking fold and a narration. The
-// checks assert:
+// newLook.chatHistoryFontFamily, newLook.chatCodeFontSizeEm,
+// newLook.chatInputHistoryMarkdown), on the REAL webview bundle booted in the
+// new look against a stub host. One transcript opens its replies with each
+// kind of block the look lines a row's dot up with, under timestamps, plus a
+// thinking fold, a narration, and inline code in a paragraph and a heading.
+// The checks assert:
 //   build     the builders write their lines and fragments, a second build
 //             changes nothing, and stripping them gives back the native bytes
 //   size      a response at 1.25em of a 13px chat is laid out as the native
@@ -15,14 +16,21 @@
 //             keeps the chat's size
 //   family    the response's prose takes the family, its code keeps the
 //             monospace, and a code block's label keeps the chat's family
-//   markdown  a sent message shows inline code, bold, italic, a fenced block
-//             and its mention chip, and its text content is still the text as
-//             typed; asterisks inside words, underscores and dunders stay as
-//             typed; the pinned preview reads the fence as inline code; and
+//   code      code at 0.95em of the chat in a response at 1.25em: a block's
+//             code and the row's dot beside it as the native look has them
+//             with chat.editor.fontSize at that size, inline code at that size
+//             in a paragraph and at the same ratio to a heading's text
+//   markdown  (1) a sent message shows inline code, bold, italic, a fenced
+//             block, its mention chip, and a bullet list with a nested one
+//             and a numbered list typed all 1., numbered by the browser,
+//             indented and with no blank line around them, (2) its text
+//             content is still the text as typed, (3) asterisks inside words,
+//             underscores and dunders stay as typed, (4) the pinned preview
+//             reads the fence as inline code and draws no list, and (5)
 //             natively the message is the text as typed. Where the look draws
 //             a prompt's code itself (Claude Code 2.1.334 on), the code is the
-//             look's and the point adds bold and italic around it, and the
-//             pinned preview keeps the look's own
+//             look's and the point adds the rest around it, and the pinned
+//             preview keeps the look's own
 //
 //   node scripts/cdp-driver.mjs scripts/repro/reply-type.mjs 900 1000
 //
@@ -69,10 +77,11 @@ function liveBundleDir() {
 // The point's own fragments and lines, for the native form of a live file.
 const USERMD_FRAG_RE = /\/\*ccup:userMd\*\/[\s\S]*?\/\*ccup:userMdEnd\*\//g;
 const USERMD_CSS_LINE_RE = /\n?\/\*ccup:userMdCss\*\/[^\n]*/g;
-const REPLY_LINE_RE = /\n?\/\*ccup:reply(?:Em|Family)\*\/[^\n]*/g;
+const REPLY_LINE_RE = /\n?\/\*ccup:reply(?:Em|Family|Code)\*\/[^\n]*/g;
 
 const EM = 1.25;
 const FAMILY = "Georgia";
+const CODE = 0.95;
 const SID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // A thinking block the look shows as narration: its signature says so.
 const NARRATION_SIG = (() => {
@@ -89,6 +98,10 @@ const MD_TEXT = [
   "```",
   "",
   "Then 2*3*4, x**2, __init__ and snake_case stay as typed.",
+  "* a bullet with **bold**",
+  "  * nested",
+  "1. one",
+  "1. two",
 ].join("\n");
 const LONG =
   "A paragraph long enough to wrap onto a second line in this chat column at the size under test.";
@@ -125,9 +138,22 @@ const REPLIES = [
       { type: "text", text: "The reply after the narration." },
     ],
   ],
+  [
+    "inline",
+    [
+      {
+        type: "text",
+        text: "Text with `inline` code.\n\n# Heading with `code`",
+      },
+    ],
+  ],
 ];
 
-const page = (mode, chat) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (
+  mode,
+  chat,
+  chosen,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/newLook.css?mode=${mode}">
 <style>
 :root{--vscode-editor-font-family:Menlo,monospace;--vscode-editor-font-size:12px;
@@ -137,6 +163,7 @@ const page = (mode, chat) => `<!doctype html><html><head><meta charset="utf-8">
 --vscode-input-background:#313131;--vscode-focusBorder:#0078d4;--vscode-descriptionForeground:#9d9d9d;
 --vscode-editorGroupHeader-connectedTabsBackground:#2b2b2b;color-scheme:dark}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
+${chosen ? `body{--chosen-code-size:${chosen}px!important}` : ""}
 </style></head><body class="vscode-dark" data-look="new">
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${SID}"></div>
@@ -236,6 +263,9 @@ window.__rt = {
         code: this.fs(code), codeFf: this.ff(code),
         label: label && this.fs(label, "::before"), labelFf: label && this.ff(label, "::before"),
         actions: this.fs(row.querySelector(":scope > [data-message-actions]")),
+        inlineP: this.fs(row.querySelector("p > code")),
+        inlineH: this.fs(row.querySelector("h1 > code")),
+        h1: this.fs(row.querySelector("h1")),
       });
     }
     return out;
@@ -262,8 +292,46 @@ window.__rt = {
       codeBg: code && getComputedStyle(code).backgroundColor,
       strongWeight: span.querySelector("strong") && getComputedStyle(span.querySelector("strong")).fontWeight,
       pin: pin && { codes: pin.querySelectorAll(".ccup-md-code").length, pre: pin.querySelectorAll(".ccup-md-pre").length,
-        native: pin.querySelectorAll("[data-code]").length },
+        native: pin.querySelectorAll("[data-code]").length, lists: pin.querySelectorAll(".ccup-md-list").length },
+      lists: this.lists(span),
     };
+  },
+  // The message's lists: each list's tag, start, its items' texts as shown,
+  // its marker style and indent, and the gaps around the outermost one.
+  lists(span) {
+    const fs = parseFloat(getComputedStyle(span).fontSize);
+    const lh = parseFloat(getComputedStyle(span.closest('[class*="userMessage_"]')).lineHeight) || fs * 1.5;
+    return [...span.querySelectorAll(".ccup-md-list")].map((l) => {
+      const li = l.querySelector(":scope > li");
+      const outer = !l.parentElement.closest(".ccup-md-list");
+      const r = l.getBoundingClientRect();
+      // The text line above an outermost list, and the one below it.
+      let above = null;
+      if (outer) {
+        const range = document.createRange();
+        range.setStart(span, 0);
+        range.setEndBefore(l);
+        const rects = [...range.getClientRects()].filter((x) => x.height > 0 && x.bottom <= r.top + 1);
+        if (rects.length) above = Math.round((r.top - Math.max(...rects.map((x) => x.bottom))) * 100) / 100;
+      }
+      return {
+        tag: l.tagName.toLowerCase(),
+        start: l.getAttribute("start"),
+        nested: !outer,
+        items: [...l.querySelectorAll(":scope > li")].map((x) => {
+          let t = "";
+          for (const n of x.childNodes) {
+            if (n.nodeType === 3) t += n.textContent;
+            else if (n.nodeType === 1 && !n.hidden && !n.matches(".ccup-md-list")) t += n.innerText;
+          }
+          return t;
+        }),
+        style: getComputedStyle(l).listStyleType,
+        display: li && getComputedStyle(li).display,
+        indent: li ? Math.round((li.getBoundingClientRect().left - r.left) / fs * 100) / 100 : null,
+        above, lh, fs,
+      };
+    });
   },
 };
 </script>
@@ -305,6 +373,7 @@ export async function run(ctx) {
     .replace(USERMD_CSS_LINE_RE, "")
     .replace(REPLY_LINE_RE, "");
   const typed = P.replyTypeCss(cssNative, EM, FAMILY);
+  const coded = P.replyTypeCss(cssNative, EM, FAMILY, CODE);
   const md = typed && P.userMdWebview(jsNative, typed);
   if (
     !check(
@@ -313,6 +382,7 @@ export async function run(ctx) {
         !!md &&
         /\/\*ccup:replyEm\*\//.test(typed) &&
         /\/\*ccup:replyFamily\*\//.test(typed) &&
+        /\/\*ccup:replyCode\*\//.test(coded) &&
         (md.js.match(/\/\*ccup:userMd\*\//g) || []).length === 2,
       typed ? (md ? "built" : "markdown site gone") : "reply root gone",
     )
@@ -321,20 +391,23 @@ export async function run(ctx) {
   check(
     "build: stripping gives back the native bytes, and a second build changes nothing",
     P.replyTypeCss(typed, undefined, undefined) === cssNative &&
+      P.replyTypeCss(coded, undefined, undefined) === cssNative &&
       P.replyTypeCss(typed, EM, FAMILY) === typed &&
+      P.replyTypeCss(coded, EM, FAMILY, CODE) === coded &&
       md.js.replace(USERMD_FRAG_RE, "") === jsNative &&
       P.userMdWebview(md.js, md.css).js === md.js &&
       md.css.replace(USERMD_CSS_LINE_RE, "") === typed,
   );
-  // Where the look draws a prompt's code itself, the build adds emphasis
-  // alone, in that code's own function.
-  const emphasisOnly = /\/\*ccup:userMd\*\/,[^)]*"emphasis"/.test(md.js);
+  // Where the look draws a prompt's code itself, the build adds all but the
+  // code, in that code's own function.
+  const nocode = /\/\*ccup:userMd\*\/,[^)]*"nocode"/.test(md.js);
   console.log(
-    `markdown site: ${emphasisOnly ? "the look's prompt code (emphasis)" : "the plain-text renderer (all)"}`,
+    `markdown site: ${nocode ? "the look's prompt code (nocode)" : "the plain-text renderer (all)"}`,
   );
   const files = {
     native: { js: jsNative, css: cssNative },
     patched: { js: md.js, css: md.css },
+    coded: { js: md.js, css: P.userMdWebview(jsNative, coded).css },
   };
 
   let current = null;
@@ -374,8 +447,8 @@ export async function run(ctx) {
     }
     return false;
   };
-  const boot = async (mode, chat) => {
-    current = page(mode, chat);
+  const boot = async (mode, chat, chosen) => {
+    current = page(mode, chat, chosen);
     await ctx.navigate(base);
     const up = await until(
       `document.querySelectorAll('[data-testid="assistant-message"]').length === ${REPLIES.length}`,
@@ -387,12 +460,15 @@ export async function run(ctx) {
 
   try {
     const runs = {};
-    for (const [name, mode, chat] of [
+    for (const [name, mode, chat, chosen] of [
       ["native13", "native", 13],
       ["native16", "native", 13 * EM],
       ["patched", "patched", 13],
+      ["coded", "coded", 13],
+      // The look's own code size, as chat.editor.fontSize sets it.
+      ["chosen13", "native", 13, Math.round(13 * CODE * 100) / 100],
     ]) {
-      if (!(await boot(mode, chat))) {
+      if (!(await boot(mode, chat, chosen))) {
         check(
           `boot (${name}): the transcript renders`,
           false,
@@ -407,7 +483,13 @@ export async function run(ctx) {
         user: await ctx.evaluate("__rt.user()"),
       };
     }
-    const { native13: n13, native16: n16, patched: pt } = runs;
+    const {
+      native13: n13,
+      native16: n16,
+      patched: pt,
+      coded: cd,
+      chosen13: ch,
+    } = runs;
     const kinds = REPLIES.map(([k]) => k);
     const row = (run, k) => run.rows[kinds.indexOf(k)];
 
@@ -465,19 +547,58 @@ export async function run(ctx) {
       JSON.stringify([p.textFf, c.codeFf, c.labelFf]),
     );
 
+    // code.
+    const px = (v) => parseFloat(v);
+    const codePx = Math.round(13 * CODE * 100) / 100;
+    check(
+      "code: unset, inline code keeps the native look's size at the larger chat, in a paragraph and a heading",
+      row(pt, "inline").inlineP === row(n16, "inline").inlineP &&
+        row(pt, "inline").inlineH === row(n16, "inline").inlineH,
+      JSON.stringify(
+        [row(pt, "inline"), row(n16, "inline")].map((r) => [
+          r.inlineP,
+          r.inlineH,
+        ]),
+      ),
+    );
+    check(
+      `code: a block's code at ${CODE}em, its dot as the native look has it with chat.editor.fontSize at that size`,
+      near(px(row(cd, "code").code), codePx, 0.02) &&
+        row(cd, "code").code === row(ch, "code").code &&
+        near(row(cd, "code").dot, row(ch, "code").dot),
+      JSON.stringify([
+        row(cd, "code").code,
+        row(cd, "code").dot,
+        row(ch, "code").code,
+        row(ch, "code").dot,
+      ]),
+    );
+    const ci = row(cd, "inline");
+    check(
+      `code: inline code at ${CODE}em in a paragraph, and at its ratio to a heading's text`,
+      near(px(ci.inlineP), codePx, 0.02) &&
+        near(px(ci.inlineH), (px(ci.h1) * CODE) / EM, 0.05),
+      JSON.stringify([ci.inlineP, ci.inlineH, ci.h1]),
+    );
+    check(
+      "code: the response's text and a thinking fold's dot keep their sizes",
+      row(cd, "p").text === row(pt, "p").text &&
+        near(row(cd, "thinking").dot, row(pt, "thinking").dot),
+    );
+
     // markdown.
     const u = pt.user;
-    const code = emphasisOnly
+    const code = nocode
       ? u?.native.some((t) => t.includes("src/patcher.ts")) &&
         u.nativeBlocks === 1 &&
         u.codes.length + u.pre.length === 0
       : JSON.stringify(u?.codes) === '["src/patcher.ts"]' &&
         JSON.stringify(u.pre) === '["const x = a * b;"]';
     check(
-      `markdown: inline code and a fenced block (${emphasisOnly ? "the look's own" : "the point's"}), bold, italic and a mention chip`,
+      `markdown: inline code and a fenced block (${nocode ? "the look's own" : "the point's"}), bold, italic and a mention chip`,
       !!u &&
         code &&
-        JSON.stringify(u.strong) === '["fix"]' &&
+        JSON.stringify(u.strong) === '["fix","bold"]' &&
         JSON.stringify(u.em) === '["bug"]' &&
         JSON.stringify(u.chips) === '["@src/panel.ts"]',
       JSON.stringify(u),
@@ -487,7 +608,7 @@ export async function run(ctx) {
       u.text === MD_TEXT &&
         u.inner.includes("and fix the bug;") &&
         !u.inner.includes("**fix**") &&
-        (emphasisOnly || !u.inner.includes("```")) &&
+        (nocode || !u.inner.includes("```")) &&
         u.hidden.length > 0 &&
         u.hidden.every((d) => d === "none"),
       JSON.stringify(u.inner),
@@ -497,24 +618,67 @@ export async function run(ctx) {
       u.inner.includes("2*3*4, x**2, __init__ and snake_case"),
     );
     check(
-      emphasisOnly
+      nocode
         ? "markdown: bold at 600"
         : "markdown: drawn in the look's code font and fill, bold at 600, the fence as a block",
       u.strongWeight === "600" &&
-        (emphasisOnly ||
+        (nocode ||
           (u.codeFf.includes("Menlo") &&
             u.codeBg !== "rgba(0, 0, 0, 0)" &&
             u.preDisplay.every((d) => d === "flow-root"))),
       JSON.stringify([u.codeFf, u.codeBg, u.strongWeight, u.preDisplay]),
     );
+    const ls = u.lists;
+    const shape = ls.map((l) => [
+      l.tag,
+      l.start,
+      l.nested,
+      l.items,
+      l.style,
+      l.display,
+    ]);
+    check(
+      "markdown: a bullet list with a nested one, then a list typed all 1. that the browser numbers",
+      JSON.stringify(shape) ===
+        JSON.stringify([
+          ["ul", null, false, ["a bullet with bold"], "disc", "list-item"],
+          ["ul", null, true, ["nested"], "circle", "list-item"],
+          ["ol", null, false, ["one", "two"], "decimal", "list-item"],
+        ]),
+      JSON.stringify(shape),
+    );
+    // The gap is read off the glyphs of the line above, so it takes that
+    // line's half-leading too: past the list's .35em margin, it stays under
+    // half a line, where a blank line would add a whole one.
+    check(
+      "markdown: the lists indent their items 1.8em and sit .35em under the line above, no blank line between",
+      ls.every((l) => near(l.indent, 1.8, 0.05)) &&
+        ls
+          .filter((l) => !l.nested)
+          .every(
+            (l) =>
+              l.above !== null &&
+              l.above >= 0.35 * l.fs - 0.5 &&
+              l.above < 0.35 * l.fs + l.lh / 2,
+          ),
+      JSON.stringify(ls.map((l) => [l.indent, l.above, l.fs, l.lh])),
+    );
+    check(
+      "markdown: the rendered text drops the list markers",
+      u.inner.includes("a bullet with bold") &&
+        !u.inner.includes("* a bullet") &&
+        !u.inner.includes("1. two"),
+      JSON.stringify(u.inner),
+    );
     const nu = n13.user;
     check(
-      emphasisOnly
+      nocode
         ? "markdown: the pinned preview stays the look's own"
         : "markdown: the pinned preview reads the fence as inline code, with no block",
       !!u.pin &&
         u.pin.pre === 0 &&
-        (emphasisOnly
+        u.pin.lists === 0 &&
+        (nocode
           ? u.pin.codes === 0 && u.pin.native === nu?.pin?.native
           : u.pin.codes === 2),
       JSON.stringify([u.pin, nu?.pin]),
@@ -523,7 +687,8 @@ export async function run(ctx) {
       "markdown: natively the message keeps the text as typed, its emphasis markers shown",
       !!nu &&
         nu.text === MD_TEXT &&
-        nu.codes.length + nu.strong.length + nu.pre.length === 0 &&
+        nu.codes.length + nu.strong.length + nu.pre.length + nu.lists.length ===
+          0 &&
         nu.inner.includes("**fix**"),
     );
   } finally {

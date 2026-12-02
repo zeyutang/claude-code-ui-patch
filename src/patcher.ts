@@ -138,6 +138,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   // Settings.
   "replyEm",
   "replyFamily",
+  "replyCode",
   "userMd",
   "chatInputLines",
   "scrollDot",
@@ -195,13 +196,14 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
 ]);
 // What only the new look takes: the host's switch to its script, its
 // script's switch to its Monaco pair, and the settings written for that look
-// alone (the response's type, in em of chat.fontSize, and the sent messages'
-// Markdown).
+// alone (the response's type and its code's size, in em of chat.fontSize,
+// and the sent messages' Markdown).
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
   "replyEm",
   "replyFamily",
+  "replyCode",
   "userMd",
 ]);
 function inLook(id: string, look: Look): boolean {
@@ -218,8 +220,13 @@ const STOCK_VALUES_KEY = "claudeCodeUiPatch.stockValues";
 export type StockCapture = Record<string, string>;
 
 // The analysis an activation would otherwise redo, kept in globalState under
-// a fingerprint of its inputs (see ActivationSnapshot).
+// a fingerprint of its inputs (see ActivationSnapshot). The format is part of
+// the fingerprint: format 1 read this build's stamps off the disk as it saved,
+// so a host running an older build saved its analysis under the stamps of a
+// build reinstalled beneath it (see OWN_BUILD_STAMPS), and none of those can
+// be trusted.
 const ACTIVATION_SNAPSHOT_KEY = "claudeCodeUiPatch.activationSnapshot";
+const ACTIVATION_SNAPSHOT_FORMAT = 2;
 
 export const MIN_PX = 6;
 export const MAX_PX = 48;
@@ -258,6 +265,7 @@ export const SECTION_ORDER: Section[] = [
 const KNOB_ORDER: string[] = [
   "chatHistorySize", // agent response
   "replyEm", // agent response, in em of chat.fontSize (new look)
+  "replyCode", // agent response code, in em of chat.fontSize (new look)
   "chatBoldWeight", // agent bold weight
   "chatText", // user message input (native chat.fontSize)
   "chatInputHistorySize", // user message history
@@ -19439,27 +19447,40 @@ function rawMdCssBuild(css: string): string | undefined {
 // of the text with @-mentions made file chips, for the message in the
 // transcript and for the one-line preview a pinned message shows. When ON a
 // message reads a very small Markdown: fenced code blocks, inline code,
-// **bold** and *italic*. Headings, lists, quotes and links stay the text you
-// typed. Emphasis is stricter than CommonMark: a run of asterisks opens only
-// at the start of a word and closes only at the end of one, so 2*3*4, x**2
-// and *args, **kwargs stay as typed, and underscores never emphasize, so
-// __init__ and snake_case do too. Code spans and emphasis keep to a line, a
-// fence left open runs to the end, and the blank lines around a block give
-// way to its margin. A message with no marker, or longer than 20,000
-// characters, renders natively.
+// **bold**, *italic*, and bullet and numbered lists. Headings, quotes and
+// links stay the text you typed. Emphasis is stricter than CommonMark: a run
+// of asterisks opens only at the start of a word and closes only at the end
+// of one, so 2*3*4, x**2 and *args, **kwargs stay as typed, and underscores
+// never emphasize, so __init__ and snake_case do too. Code spans and emphasis
+// keep to a line, a fence left open runs to the end, and the blank lines
+// around a block (a fence, a list) give way to its margin. A message with no
+// marker, or longer than 20,000 characters, renders natively.
+//
+// Lists. A line whose text follows a bullet (`*`, `-` or `+`) or a number
+// with `.` or `)`, and a blank, is an item. A list opens at a bullet, at a
+// number on the message's first line or after a blank line, and at a 1
+// anywhere, so prose that runs onto a line opening with a year stays prose,
+// as in CommonMark. An item marked deeper than the item above it nests in
+// it, a numbered list counts on from its first number (items all typed `1.`
+// read 1, 2, 3), a line indented past the outermost markers goes on with the
+// deepest item it sits in, and a blank line keeps the list open only for an
+// item or such a line after it. An unindented line ends the list, where
+// CommonMark would take it as a lazy continuation: a chat message's lines
+// are as typed. A list takes a line break, so the one-line preview of a
+// pinned message, whose lines Claude Code folds into one, never reads one.
 //
 // Claude Code 2.1.334 draws the code in a message you typed itself
 // (PromptCode, which marks inline code and fences in the linkifier's nodes,
 // for your own prompts, not for one a screen reader reads), so there the
-// point adds only the emphasis, around the look's own code. Its pinned
-// preview draws code apart, run by run, and keeps its emphasis as typed.
+// point adds the emphasis and the lists, around the look's own code. Its
+// pinned preview draws code apart, run by run, and keeps the rest as typed.
 //
 // The renderer takes a message's nodes, the strings and the elements (chips,
 // the look's code) the native code made of the text, and treats each element
 // as one character of the text, so the Markdown wraps them whole and never
 // reads inside them. The renderer's site, found by structure (src/derive.ts):
 //   code    where the bundle has the look's PromptCode, its return wraps the
-//           nodes it makes in the renderer in "emphasis" mode, while it draws
+//           nodes it makes in the renderer in "nocode" mode, while it draws
 //           any code (its joined text is not empty): the function exported as
 //           PromptCode, whose one parameter destructures `nodes`, which
 //           declares that text as `<cond>?<nodes>.map(...).join(""):""` and
@@ -19489,14 +19510,16 @@ const USERMD_BUBBLE_RE = /\.userMessage_([-\w]+)\{white-space:pre-wrap/;
 
 // The renderer, emitted by its source, so it reads nothing from outside. It
 // takes a message's nodes and returns them with the Markdown it reads drawn
-// by `jsx`: "all" draws fences, inline code and emphasis, "emphasis" only the
-// emphasis, and no mode leaves the nodes as they are. The text stays whole:
-// what it draws as Markdown (the markers, a fence's lines, the blank lines a
-// block takes in) goes in hidden spans, so the message's text content is the
-// text as typed (the prompt history reads it), while a search and a copy,
-// which keep to what is shown, leave them out. The top level stays a flat
-// list whose untouched text is whole strings, as the look's own pass over a
-// message's strings wants them (it marks runs of blank lines there).
+// by `jsx`: "all" draws fences, inline code, lists and emphasis, "nocode" all
+// but the code, and no mode leaves the nodes as they are. The text stays
+// whole: what it draws as Markdown (the markers, a fence's lines, an item's
+// indent, the blank lines a block takes in) goes in hidden spans, so the
+// message's text content is the text as typed (the prompt history reads it),
+// while a search and a copy, which keep to what is shown, leave them out. A
+// list is `ul` or `ol` elements (the item numbers are the browser's), built
+// from the inside out, so no element changes once made. The top level stays
+// a flat list whose untouched text is whole strings, as the look's own pass
+// over a message's strings wants them (it marks runs of blank lines there).
 export const ccupUserMdWeb = (
   nodes: any,
   mode: string | false,
@@ -19512,7 +19535,14 @@ export const ccupUserMdWeb = (
     segs.push([flat.length, node]);
     flat += typeof node === "string" ? node : mask;
   }
-  if (flat.length > 20000 || !(all ? /[`*~]/ : /\*/).test(flat)) return nodes;
+  // An item's line: its indent, its bullet or number (and delimiter), and the
+  // blanks before its text. A thematic break of bullets is no item.
+  const itemRe = /^([ \t]*)(?:[*+-]|(\d{1,9})[.)])[ \t]+(?=\S)/u;
+  const ruleRe = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
+  const lists =
+    flat.includes("\n") && /^[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+\S/mu.test(flat);
+  if (flat.length > 20000 || !(lists || (all ? /[`*~]/ : /\*/).test(flat)))
+    return nodes;
   const word = /[\p{L}\p{N}_]/u;
   const space = /\s/u;
   let key = 0;
@@ -19682,18 +19712,177 @@ export const ccupUserMdWeb = (
     plain(at, masked.length, levels[0].kids);
   };
   const out: any[] = [];
-  const prose = (a: number, b: number): void => {
+  // A run of blanks and tabs, in columns (a tab stops every 4).
+  const columns = (s: string): number => {
+    let c = 0;
+    for (const ch of s) c = ch === "\t" ? c + 4 - (c % 4) : c + 1;
+    return c;
+  };
+  const lead = (s: number, e: number): string =>
+    /^[ \t]*/u.exec(flat.slice(s, e))![0];
+  // The item a line [s, e) is, or null: its marker's column, its number (-1
+  // for a bullet), and where its text starts.
+  const itemAt = (
+    s: number,
+    e: number,
+  ): { ind: number; num: number; text: number } | null => {
+    const line = flat.slice(s, e);
+    const m = itemRe.exec(line);
+    if (!m || ruleRe.test(line)) return null;
+    return {
+      ind: columns(m[1]),
+      num: m[2] === undefined ? -1 : Number(m[2]),
+      text: s + m[0].length,
+    };
+  };
+  // The list whose first item is line q of `ls`, drawn into `into`. It
+  // returns the last line it takes. Each open list keeps its marker's
+  // column, its first number, the items made so far and the one being
+  // filled. A line's newline goes where its text went, hidden, unless the
+  // next line goes on with the same item, which then breaks there as typed.
+  const list = (ls: [number, number][], q: number, into: any[]): number => {
+    type Open = {
+      ind: number;
+      num: number;
+      items: any[];
+      item: any[];
+      gap: boolean;
+    };
+    const open: Open[] = [];
+    const closeItem = (o: Open): void => {
+      o.items.push(
+        jsx(
+          "li",
+          { className: o.gap ? "ccup-md-gap" : undefined, children: o.item },
+          "i" + key++,
+        ),
+      );
+    };
+    const closeList = (): void => {
+      const o = open.pop()!;
+      closeItem(o);
+      (open.length ? open[open.length - 1].item : into).push(
+        jsx(
+          o.num < 0 ? "ul" : "ol",
+          {
+            className: "ccup-md-list",
+            start: o.num < 0 || o.num === 1 ? undefined : o.num,
+            children: o.items,
+          },
+          "l" + key++,
+        ),
+      );
+    };
+    const blankAt = (r: number): boolean =>
+      !flat.slice(ls[r][0], ls[r][1]).trim();
+    let last = q;
+    let nl = -1;
+    let nlIn: any[] = into;
+    let gap = false;
+    for (let r = q; r < ls.length; r++) {
+      const [s, e] = ls[r];
+      if (blankAt(r)) {
+        let t = r + 1;
+        while (t < ls.length && blankAt(t)) t++;
+        if (
+          t >= ls.length ||
+          (!itemAt(ls[t][0], ls[t][1]) &&
+            columns(lead(ls[t][0], ls[t][1])) <= open[0].ind)
+        )
+          break;
+        gap = true;
+        r = t - 1;
+        continue;
+      }
+      const it = itemAt(s, e);
+      if (it) {
+        if (nl >= 0) hide(nl, s, nlIn);
+        while (open.length && open[open.length - 1].ind > it.ind) closeList();
+        let top: Open | undefined = open[open.length - 1];
+        // A bullet after numbers at one column, or numbers after bullets,
+        // starts a list of its own.
+        if (top && top.ind === it.ind && top.num < 0 !== it.num < 0) {
+          closeList();
+          top = open[open.length - 1];
+        }
+        if (top && top.ind === it.ind) {
+          closeItem(top);
+          top.item = [];
+          top.gap = gap;
+        } else {
+          top = { ind: it.ind, num: it.num, items: [], item: [], gap: false };
+          open.push(top);
+        }
+        hide(s, it.text, top.item);
+        inline(it.text, e, top.item);
+        nlIn = top.item;
+      } else {
+        const ind = columns(lead(s, e));
+        if (ind <= open[0].ind) break;
+        let d = open.length - 1;
+        while (d > 0 && open[d].ind >= ind) d--;
+        const to = open[d].item;
+        if (to === nlIn) keep(nl, s, to);
+        else hide(nl, s, nlIn);
+        while (open.length - 1 > d) closeList();
+        const text = s + lead(s, e).length;
+        hide(s, text, to);
+        inline(text, e, to);
+        nlIn = to;
+      }
+      nl = e;
+      gap = false;
+      last = r;
+    }
+    while (open.length) closeList();
+    return last;
+  };
+  // Lines [a, b) of prose: each line's code spans and emphasis and its
+  // newline as typed, and its lists drawn as blocks, the newlines and blank
+  // lines around each giving way to the list's margin. Returns whether the
+  // text ends in a list, whose newline after it is the caller's to hide.
+  const prose = (a: number, b: number): boolean => {
+    const ls: [number, number][] = [];
     for (let i = a; i <= b;) {
       let e = flat.indexOf("\n", i);
       if (e < 0 || e > b) e = b;
-      inline(i, e, out);
-      if (e < b) keep(e, e + 1, out);
+      ls.push([i, e]);
       i = e + 1;
     }
+    const blankAt = (r: number): boolean =>
+      !flat.slice(ls[r][0], ls[r][1]).trim();
+    const opens = (r: number): boolean => {
+      const it = lists ? itemAt(ls[r][0], ls[r][1]) : null;
+      return !!it && (it.num < 0 || it.num === 1 || r === 0 || blankAt(r - 1));
+    };
+    let pend = -1;
+    let block = false;
+    for (let r = 0; r < ls.length;) {
+      let t = r;
+      while (t < ls.length && blankAt(t)) t++;
+      if (t < ls.length && opens(t)) {
+        hide(pend < 0 ? ls[r][0] : pend, ls[t][0], out);
+        const end = list(ls, t, out);
+        let u = end + 1;
+        while (u < ls.length && blankAt(u)) u++;
+        hide(ls[end][1], u < ls.length ? ls[u][0] : b, out);
+        pend = -1;
+        block = u >= ls.length;
+        r = u;
+        continue;
+      }
+      const [s, e] = ls[r];
+      if (pend >= 0) keep(pend, s, out);
+      inline(s, e, out);
+      pend = e;
+      block = false;
+      r++;
+    }
+    return block;
   };
   // Each line's offset, then the fences by line: in "all" a fence's text
   // drawn as a block and the blank lines around it hidden with its markers,
-  // in "emphasis" the fence left as typed.
+  // in "nocode" the fence left as typed, but for the newline after a list.
   const starts = [0];
   for (let i = flat.indexOf("\n"); i >= 0; i = flat.indexOf("\n", i + 1))
     starts.push(i + 1);
@@ -19710,8 +19899,9 @@ export const ccupUserMdWeb = (
       if (line.trim()) last = i;
       continue;
     }
+    let tail = false;
     if (last >= 0 && endOf(last) > pos) {
-      prose(pos, endOf(last));
+      tail = prose(pos, endOf(last));
       pos = endOf(last);
     }
     const close = new RegExp(`^ {0,3}${m[1][0]}{${m[1].length},}[ \\t]*$`, "u");
@@ -19735,7 +19925,11 @@ export const ccupUserMdWeb = (
         ),
       );
       hide(b, next, out);
-    } else keep(pos, next, out);
+    } else {
+      const from = tail ? pos + 1 : pos;
+      hide(pos, from, out);
+      keep(from, next, out);
+    }
     pos = next;
     last = -1;
     i = k - 1;
@@ -19870,7 +20064,7 @@ function userMdFind(c: string): { unit: N; edits: Edit[] } | null {
   if (!plain) return null;
   const code = userMdCodeSite(c, plain.jsx);
   const at = code ? code.nodes : plain.call;
-  const mode = code ? `${code.text}!==""&&"emphasis"` : '"all"';
+  const mode = code ? `${code.text}!==""&&"nocode"` : '"all"';
   const render = `globalThis.${USERMD_GLOBAL}??=(${ccupUserMdWeb.toString()})`;
   return {
     unit: code ? code.fn : plain.fn,
@@ -19918,7 +20112,11 @@ function userMdSet(c: string, on: boolean): string {
 // bold at 600. A fence is a block of that fill in the code size that wraps
 // its lines, as the message's own text does, and keeps clear of the float
 // that saves the message's first line its room for the timestamp and the
-// actions button.
+// actions button. A list takes the look's list rules for a response: its
+// indent, the gaps between items and nested lists (wider after a blank line,
+// as the look sets items that hold paragraphs apart), tabular numbers, and a
+// dash for a bullet three deep. It keeps the fence's margin, none where it
+// opens or closes the message.
 function userMdCssBuild(css: string): string | undefined {
   const h = css.match(USERMD_BUBBLE_RE)?.[1];
   if (!h) return undefined;
@@ -19937,7 +20135,15 @@ function userMdCssBuild(css: string): string | undefined {
     "font-size:var(--chosen-code-size,var(--app-font-size-code));line-height:1.45;" +
     "white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}" +
     `${b} .ccup-md-pre>code{font:inherit}` +
-    `${b} strong{font-weight:600}`
+    `${b} strong{font-weight:600}` +
+    `${b} .ccup-md-list{margin:.35em 0;padding-inline-start:1.8em}` +
+    `${b} .ccup-md-list:first-child{margin-top:0}` +
+    `${b} .ccup-md-list:last-child{margin-bottom:0}` +
+    `${b} li>.ccup-md-list{margin:.25em 0 0}` +
+    `${b} .ccup-md-list>li+li{margin-top:.25em}` +
+    `${b} .ccup-md-list>li.ccup-md-gap{margin-top:.65em}` +
+    `${b} .ccup-md-list>li::marker{font-variant-numeric:tabular-nums}` +
+    `${b} li li>ul.ccup-md-list{list-style-type:"– "}`
   );
 }
 
@@ -21167,7 +21373,8 @@ interface InjectPoint {
   section: Section;
   label: string;
   key: string; // settings sub-key under the claudeCodeUiPatch namespace
-  // "em" is a size in em of chat.fontSize (the new look's response).
+  // "em" is a size in em of chat.fontSize (the new look's response and its
+  // code).
   kind: "size" | "family" | "rows" | "align" | "scale" | "weight" | "em";
   file: string;
   showInPanel: boolean; // size shows as a knob; strings/rows are settings-only
@@ -21187,6 +21394,8 @@ interface InjectPoint {
   // defaultRaw: its default became 0 = native, and older versions of this
   // extension read an explicit 0 as their minimum.
   clearAtNative?: boolean;
+  // An em knob's value while native, where that is not 1.
+  nativeEm?: () => number;
 }
 
 // chatHistoryFontSize: size the agent message body only (.root_<hash>), NOT the
@@ -21593,14 +21802,28 @@ function popupInputAnchor(c: string): RegExpMatchArray | undefined {
 // inherits from the root, so it gets the chat's family back, at no
 // specificity, so that a rule of the look's own about it still wins.
 //
+// Code. newLook.chatCodeFontSizeEm sizes the code in those roots, inline and
+// in blocks, in em of chat.fontSize as well. A block's code takes the size
+// the look gives chat.editor.fontSize (--chosen-code-size), declared on the
+// roots and on a row one of them opens, where the look reads it to put the
+// dot beside a code block that opens the row. Inline code is .9em of the text
+// around it in the look, and at least the code size, so it grows in a
+// heading: the point keeps both at its own ratio to the response's text,
+// which the size line hands over as a plain number (--ccup-reply-r, 1 while
+// the response keeps its native size). Thinking folds and tool output keep
+// the look's own code size.
+//
 // The child combinator is written spaced, `> .root_`, so that rawMd's copies
 // of the look's rules naming a root as a direct child (RAWMD_LOOK_CHILD) pass
 // these lines over: they reach a root through the host themselves.
 // ---------------------------------------------------------------------------
 const REPLY_EM_MARKER = "/*ccup:replyEm*/";
 const REPLY_FAMILY_MARKER = "/*ccup:replyFamily*/";
-// The scaled size, which each response declares for its own sizes.
+const REPLY_CODE_MARKER = "/*ccup:replyCode*/";
+// The scaled size, which each response declares for its own sizes, and its
+// ratio to chat.fontSize as a plain number, for the code's own ratio to it.
 const REPLY_BASE_VAR = "--ccup-reply-em";
+const REPLY_RATIO_VAR = "--ccup-reply-r";
 // The look's rule for a reply's root as its row's direct child (resetting the
 // row's variables there), whose hash names the row and the root.
 const REPLY_ROOT_RE =
@@ -21619,6 +21842,8 @@ const REPLY_EM_RE =
   /\/\*ccup:replyEm\*\/[^\n]*?--ccup-reply-em:calc\(var\(--vscode-chat-font-size,13px\)\*(\d+(?:\.\d+)?)\)/;
 const REPLY_FAMILY_RE =
   /\/\*ccup:replyFamily\*\/[^\n]*?\{font-family:(.+?)\}:where\(/;
+const REPLY_CODE_RE =
+  /\/\*ccup:replyCode\*\/[^\n]*?--chosen-code-size:calc\(var\(--vscode-chat-font-size,13px\)\*(\d+(?:\.\d+)?)\)/;
 // The knob's step and range, in em.
 export const EM_STEP = 0.05;
 const MIN_EM = 0.5;
@@ -21670,6 +21895,7 @@ function replyEmLine(css: string, r: number): string | undefined {
   const base = `calc(var(--vscode-chat-font-size,13px)*${r})`;
   const decls = [
     `${REPLY_BASE_VAR}:${base}`,
+    `${REPLY_RATIO_VAR}:${r}`,
     `font-size:var(${REPLY_BASE_VAR})`,
     ...s.vars.map(
       ([name, v]) =>
@@ -21691,13 +21917,41 @@ function replyFamilyLine(css: string, family: string): string | undefined {
     `:where(${labels})::before{font-family:var(--vscode-chat-font-family)}`
   );
 }
+// The code line for code `c` em of chat.fontSize, likewise. Inline code is
+// c/r of the text around it, where the response is r em, and the code size
+// at least, as the look's .9em and floor are at its own size.
+function replyCodeLine(css: string, c: number): string | undefined {
+  const s = replySites(css);
+  if (!s) return undefined;
+  const size = `calc(var(--vscode-chat-font-size,13px)*${c})`;
+  const inline = s.roots.map((sel) => `${sel} :not(pre)>code`).join(",");
+  return (
+    `${REPLY_CODE_MARKER}${[...s.roots, s.row].join(",")}{--chosen-code-size:${size}}` +
+    `${inline}{font-size:max(calc(1em*${c}/var(${REPLY_RATIO_VAR},1)),${size})}`
+  );
+}
 // A ratio as the setting asks for it: 0 or less is native, anything else is
 // clamped and rounded to hundredths, and 1, the look's own size, is native.
 function emEffective(raw: InjectValue): number | undefined {
+  const r = emClamped(raw);
+  return r === 1 ? undefined : r;
+}
+// The same for the code, whose native size is no fixed ratio: 1 sets it to
+// chat.fontSize.
+function emClamped(raw: InjectValue): number | undefined {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0)
     return undefined;
-  const r = Math.round(Math.min(MAX_EM, Math.max(MIN_EM, raw)) * 100) / 100;
-  return r === 1 ? undefined : r;
+  return Math.round(Math.min(MAX_EM, Math.max(MIN_EM, raw)) * 100) / 100;
+}
+// The size the look gives a response's code, in em of chat.fontSize, which
+// the code knob shows while native: chat.editor.fontSize where it is set
+// away from its default (the size of a block, while inline code keeps .9 of
+// the text), else .9 of the response's text.
+function nativeCodeEm(): number {
+  const chosen = chosenCodePx();
+  if (chosen !== null) return chosen / nativeChatFontSizePx();
+  const r = readInject(INJECT_POINTS.find((p) => p.id === "replyEm")!);
+  return 0.9 * (typeof r === "number" ? r : 1);
 }
 
 // The new look's stylesheet with the response's size and family set as
@@ -21708,10 +21962,11 @@ export function replyTypeCss(
   css: string,
   em: number | undefined,
   family: string | undefined,
+  code?: number,
 ): string | null {
-  let out = cssRemoveLine(
-    cssRemoveLine(css, REPLY_EM_MARKER),
-    REPLY_FAMILY_MARKER,
+  let out = [REPLY_EM_MARKER, REPLY_FAMILY_MARKER, REPLY_CODE_MARKER].reduce(
+    cssRemoveLine,
+    css,
   );
   if (!replySites(out)) return null;
   const r = em === undefined ? undefined : emEffective(em);
@@ -21723,6 +21978,9 @@ export function replyTypeCss(
       REPLY_FAMILY_MARKER,
       replyFamilyLine(out, family.trim())!,
     );
+  const c = code === undefined ? undefined : emClamped(code);
+  if (c !== undefined)
+    out = cssApplyLine(out, REPLY_CODE_MARKER, replyCodeLine(out, c)!);
   return out;
 }
 
@@ -22269,6 +22527,31 @@ const INJECT_POINTS: InjectPoint[] = [
     },
     remove: (c) => cssRemoveLine(c, REPLY_FAMILY_MARKER),
   },
+  {
+    id: "replyCode",
+    section: "Chat Panel or Tab",
+    label: "agent response code",
+    key: "chatCodeFontSizeEm",
+    kind: "em",
+    file: "webview/index.css",
+    showInPanel: true,
+    max: MAX_EM,
+    min: MIN_EM,
+    defaultRaw: 0,
+    clearAtNative: true,
+    effective: emClamped,
+    nativeEm: nativeCodeEm,
+    present: (c) => replySites(c) !== undefined,
+    current: (c) => {
+      const m = c.match(REPLY_CODE_RE);
+      return m ? Number(m[1]) : undefined;
+    },
+    apply: (c, v) => {
+      const line = replyCodeLine(c, Number(v));
+      return line ? cssApplyLine(c, REPLY_CODE_MARKER, line) : c;
+    },
+    remove: (c) => cssRemoveLine(c, REPLY_CODE_MARKER),
+  },
 ];
 
 // The point's value for the look whose settings are read (see withLook),
@@ -22385,6 +22668,9 @@ export interface PreviewModel {
     // The new look's response size in em of chat.fontSize (1 = native, and
     // the old look's).
     agentEm: number;
+    // The new look's response code size in em of chat.fontSize, null where
+    // native (never in the old look).
+    agentCodeEm: number | null;
     // The new look's sent messages in Markdown (never in the old look).
     userMarkdown: boolean;
     agentBoldWeight: number; // weight for <strong>/<b> runs (700 = native)
@@ -22444,8 +22730,9 @@ export function previewModel(
     const v = ip ? readInject(ip) : undefined;
     return typeof v === "number" ? v : 1;
   };
-  // A rows count, or null for native (no rows attribute on the textarea).
-  const effRows = (id: string): number | null => {
+  // A number, or null for native (a rows count: no rows attribute on the
+  // textarea).
+  const effOrNull = (id: string): number | null => {
     const ip = inj(id);
     const v = ip ? readInject(ip) : undefined;
     return typeof v === "number" ? v : null;
@@ -22473,6 +22760,7 @@ export function previewModel(
           ? effFamily("replyFamily")
           : effFamily("chatHistoryFamily"),
       agentEm,
+      agentCodeEm: look === "new" ? effOrNull("replyCode") : null,
       userMarkdown: look === "new" && readToggles()["userMd"] === true,
       agentBoldWeight: effNum("chatBoldWeight", NATIVE_BOLD_WEIGHT),
       paraSpacing: effScale("chatParaSpacing"),
@@ -22493,7 +22781,7 @@ export function previewModel(
       codeFamily,
       quoteSizePx: sizes["preview"],
       commentSizePx: sizes["input"],
-      commentRows: effRows("planCommentRows"),
+      commentRows: effOrNull("planCommentRows"),
       badgeSizePx: sizes["badge"],
     },
   };
@@ -22894,7 +23182,11 @@ function passCache(ext: ClaudeExt): ReadCache {
 // structural locators load (loadAcorn), and the KaTeX payloads the math point
 // embeds (initMathAssets). Together with the version they tell a rebuild
 // installed under the same version from the build that saved a snapshot.
-function ownBuildStamps(): string[] {
+// Read once, as this module loads: a reinstall under the same version puts
+// new files under a host that keeps running the code it loaded, and what that
+// host writes (a snapshot's key, a derived copy's stamp) has to name the
+// build that ran, never the files that landed beneath it.
+const OWN_BUILD_STAMPS: readonly string[] = (() => {
   const root = path.join(__dirname, "..");
   return [
     __filename,
@@ -22903,6 +23195,9 @@ function ownBuildStamps(): string[] {
     path.join(root, "assets", "katex", "katex.min.js"),
     path.join(root, "assets", "katex", "katex.min.css"),
   ].map(stampOf);
+})();
+function ownBuildStamps(): readonly string[] {
+  return OWN_BUILD_STAMPS;
 }
 
 // Each point's state on disk, for the reload cue (see Patcher.activationPx):
@@ -24170,7 +24465,8 @@ export class Patcher {
       // A weight knob is numeric like a size knob but is not a px measurement:
       // it has its own clamp, steps in hundreds, renders bare, and shows the
       // browser's 700 while native (as a size knob shows its inherited px).
-      // An em knob counts in chat.fontSize and shows 1 while native.
+      // An em knob counts in chat.fontSize and shows its native size while
+      // native (1 for the response, the code's own for the code).
       const weight = ip.kind === "weight";
       const em = ip.kind === "em";
       return {
@@ -24186,7 +24482,13 @@ export class Patcher {
         px: weight
           ? String(typeof eff === "number" ? eff : NATIVE_BOLD_WEIGHT)
           : em
-            ? String(typeof eff === "number" ? eff : 1)
+            ? String(
+                typeof eff === "number"
+                  ? eff
+                  : // A half up, as 0.9 times 1.15 (1.035) is in floating
+                    // point just under it.
+                    Math.round((ip.nativeEm?.() ?? 1) * 100 + 1e-6) / 100,
+              )
             : formatNativePx(
                 typeof eff === "number"
                   ? eff
@@ -24339,6 +24641,7 @@ export class Patcher {
   private activationSnapshotKey(ext: ClaudeExt): string {
     const c = vscode.workspace.getConfiguration();
     const inputs = {
+      format: ACTIVATION_SNAPSHOT_FORMAT,
       install: [ext.dir, ext.version],
       build: [
         this.context.extension?.packageJSON?.version ?? null,

@@ -403,7 +403,8 @@ const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
 // Markers only a build with the new look owes: those copies, the host's switch
 // to the look's script and that script's to its Monaco pair, the wheel
 // latch's sites for the look's own scrollers, and the settings written for
-// that look alone (the response's type, the sent messages' Markdown).
+// that look alone (the response's type and its code's size, the sent
+// messages' Markdown).
 const NEW_LOOK_MARKERS = [
   ...LOOK_COPY_MARKERS,
   "/*ccup:lookScript*/",
@@ -412,6 +413,7 @@ const NEW_LOOK_MARKERS = [
   "/*ccup:lookChunkEnd*/",
   "/*ccup:replyEm*/",
   "/*ccup:replyFamily*/",
+  "/*ccup:replyCode*/",
   "/*ccup:userMd*/",
   "/*ccup:userMdEnd*/",
   "/*ccup:userMdCss*/",

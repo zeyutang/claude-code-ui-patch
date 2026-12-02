@@ -43,8 +43,9 @@ chat.editor.fontSize                   # native VS Code setting, which the new l
 
 Chat Panel and Tab                     # settings under newLook.*, chat history only
    ├── chatHistoryFontSizeEm           # agent response, em of chat.fontSize, 0 -> native (1em)
+   │      └── chatCodeFontSizeEm       # its code, em of chat.fontSize, 0 -> native
    ├── chatHistoryFontFamily           # agent response font, empty -> native
-   └── chatInputHistoryMarkdown        # sent messages: code, bold, italic as Markdown, if On
+   └── chatInputHistoryMarkdown        # sent messages: code, bold, italic, lists as Markdown, if On
                                        #   (Claude Code 2.1.334+ draws the code itself)
 
 Behavior                               # settings under newLook.*, e.g. newLook.chatFindBar

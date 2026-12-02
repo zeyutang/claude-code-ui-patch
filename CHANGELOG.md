@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2
+
+- In the new look, a session list row stays highlighted while the pointer is on its buttons, the button under the pointer highlights on top of it, and the delete button keeps its size (always applied).
+
 ## 1.8.1
 
 - New in the new look's set:

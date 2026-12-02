@@ -3510,18 +3510,25 @@ function sheetClassOf(c: string, map: string, key: string): string | null {
 // trades its icon for a bold red "sure?" chip (the look of last turn delete's
 // chip), as tall as the group and flush with its right edge. A row whose
 // delete is out dims and takes no pointer.
-// The new look draws a row's icons at its own size and line, a 16px icon
-// (--app-icon) on a 1.25px line (--icon-line) in a 24px button, so the
-// trash, drawn on a 24-unit grid, takes both.
+// The new look draws a row's icons at its own size and line, --app-icon (16px
+// at the default chat size, up to 20px) on a 1.25px line (--icon-line), so
+// the trash, drawn on a 24-unit grid, takes both. The look's own tip moves a
+// hovered element's title into data-tip while it shows, so these rules find
+// the button by a mark of its own, which only the new look's build writes:
+// found by its title, the icon fell back to its class's 20px under the
+// pointer and pushed the other buttons aside.
+const SDEL_LOOK_MARK = "data-ccup-sdel";
 const SDEL_LOOK_ICON =
-  '[data-look=new] [title="Delete session"]>svg{width:var(--app-icon,16px);height:var(--app-icon,16px)}' +
-  '[data-look=new] [title="Delete session"]>svg>*{stroke-width:calc(var(--icon-line,1.25)*24/16)}';
+  `[data-look=new] [${SDEL_LOOK_MARK}]>svg{width:var(--app-icon,16px);height:var(--app-icon,16px)}` +
+  `[data-look=new] [${SDEL_LOOK_MARK}]>svg>*{stroke-width:calc(var(--icon-line,1.25)*24/16)}`;
 // The new look takes a row's highlight away while one of its buttons is under
-// the pointer, that button showing its own, and gives it back over the 2px
-// gaps between them, so a pointer sweeping across the group flashes the row,
-// once more for the delete button's gap. Hovering the group itself keeps it
-// away across the gaps. The active and the selected row keep theirs, as they
-// do natively. The row's classes come from the map the group's does.
+// the pointer, that button showing its own fill, and gives it back over the
+// 2px gaps between them. Here the row keeps its highlight while the pointer is
+// anywhere on the group, so the hovered button's fill, which is translucent,
+// shows on top of it, as it does on the active row, and a sweep across the
+// group never flashes the row. The active and the selected row keep their
+// own, as they do natively. The row's classes come from the map the group's
+// does.
 interface SdelRowClasses {
   item: string;
   active: string;
@@ -3538,7 +3545,7 @@ function sdelLookHoverCss(
   row: SdelRowClasses | null,
 ): string {
   if (settingsLook !== "new" || !group || !row) return "";
-  return `[data-look=new] .${row.item}:not(.${row.active},.${row.selected}):has(.${group}${HOVER}){background:none}`;
+  return `[data-look=new] .${row.item}:not(.${row.active},.${row.selected}):has(.${group}${HOVER}){background:var(--app-list-hover-background)}`;
 }
 function sdelCss(
   group: string | null,
@@ -3751,6 +3758,8 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `children:${jsx}("path",{strokeLinecap:"round",strokeLinejoin:"round",` +
     `d:${JSON.stringify(SDEL_TRASH_D)}})})`;
   // A held Enter repeats, and must not confirm what its first press armed.
+  // The new look's rules find the button by its mark (see SDEL_LOOK_ICON).
+  const mark = settingsLook === "new" ? `"${SDEL_LOOK_MARK}":"",` : "";
   const button =
     `${jsx}("span",{role:"button",tabIndex:0,` +
     `className:${c.slice(btnCls.start, btnCls.end)},` +
@@ -3758,7 +3767,7 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `onKeyDown:(${ev})=>{if(${ev}.key==="Enter"||${ev}.key===" "){${ev}.preventDefault(),${ev}.stopPropagation();` +
     `if(!${ev}.repeat)${fire}}},` +
     `onMouseLeave:${disarm},onBlur:${disarm},` +
-    `title:"Delete session",children:${svg}})`;
+    `title:"Delete session",${mark}children:${svg}})`;
   const helper =
     `(${ccupSessionDeleteWeb.toString()})` +
     `(${JSON.stringify(sdelCss(group, rowCls))},${JSON.stringify(SDEL_RESTART_NOTE)})`;

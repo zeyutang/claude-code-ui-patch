@@ -10,6 +10,10 @@
 - With the scroll-to-bottom, jump or prompt history buttons on, the input box's menus (add, slash commands, model, mode) open at full height again: in the new look they had shrunk to about one row, and in the old look the mode menu had.
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) shows a quieter label until hovered, and a reply's timestamp no longer shows through it.
 - In the prompt history, opening a compaction's fold shows that compaction alone rather than every compaction of the conversation, and those it had brought into view fold again (`chatPromptHistoryButton` and `newLook.chatPromptHistoryButton`).
+- In the new look with `editor.scrollbar.vertical` hidden (always applied):
+  - a sent message's Show less lines up with its Show more
+  - Bookmarks pane rows keep their note button in line with Remove bookmark
+  - with only that scrollbar hidden, the look's own scrollbars hide too
 
 ## 1.8.2
 

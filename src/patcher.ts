@@ -2747,6 +2747,16 @@ function wheelLatchBuild(c: string): string | undefined {
 // Monaco editor that shows scrollbars, the diff view a diff card opens: its
 // scrollbar option gains the hidden axes, so Monaco frees their room as it
 // does in the editors (the diff cards hide both already).
+// The new look keeps a stable gutter on its scrollers for its own 8px bars
+// and pads them by --bar-room, its room for a bar that takes none (8px less
+// the bar's width, which it sets itself only on an engine without
+// ::-webkit-scrollbar). A hidden vertical bar takes no gutter, so there the
+// line sets --bar-room to the 8px the look gives a bar of no width, which
+// keeps a sent message's "Show less" as far in as its "Show more" and the
+// input box as wide as its mention mirror. Hiding the vertical bar alone
+// takes !important there, since the look styles its own bars by class
+// (`.messageInput_<h>::-webkit-scrollbar{width:8px}`), which outranks the
+// bare pseudo-element.
 export const EDITOR_BARS_KEYS = [
   "editor.scrollbar.vertical",
   "editor.scrollbar.horizontal",
@@ -2768,12 +2778,18 @@ const editorBarsOff = (): boolean => {
 };
 
 const EDITOR_BARS_CSS_MARKER = "/*ccup:editorBarsCss*/";
+// The room the new look gives a bar of no width (its --bar-room, 8px less the
+// bar's width).
+const LOOK_BAR_ROOM = 8;
 function editorBarsCssBuild(): string | undefined {
   const { v, h } = editorBarsHidden();
+  const look = settingsLook === "new";
+  const room =
+    look && v ? `body[data-look=new]{--bar-room:${LOOK_BAR_ROOM}px}` : "";
   if (v && h)
-    return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-width:none!important}`;
+    return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-width:none!important}${room}`;
   if (v)
-    return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-color:auto!important}::-webkit-scrollbar:vertical{width:0}`;
+    return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-color:auto!important}::-webkit-scrollbar:vertical{width:0${look ? "!important" : ""}}${room}`;
   if (h)
     return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-color:auto!important;scrollbar-width:auto!important}::-webkit-scrollbar:horizontal{height:0}`;
   return undefined; // neither hidden: native (inert)

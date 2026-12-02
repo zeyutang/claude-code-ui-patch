@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Claude Code's "Autocompact now defaults to ..." card stays away in a workspace once you answer or close it there, and never shows for a model whose autocompact window your settings already set (always applied).
+- The Refresh Webviews hover now says that Claude Code's sessions restart.
 
 ## 1.8.3
 
@@ -296,7 +297,7 @@
 ## 1.5.0
 
 - Pending changes no longer always cost a window reload.
-  The panel banner, the status-bar link, and the update toast now offer the lightest restart that applies what is pending: **Refresh Webviews** for chat changes, which keeps your Claude Code session running, **Restart Extensions** when a Plan Mode Preview change needs a fresh extension host, and **Reload Window** when neither is safe (right after a Claude Code update, or with a Claude Code chat open in an editor tab).
+  The panel banner, the status-bar link, and the update toast now offer the lightest restart that applies what is pending: **Refresh Webviews** for chat changes, **Restart Extensions** when a Plan Mode Preview change needs a fresh extension host, and **Reload Window** when neither is safe (right after a Claude Code update, or with a Claude Code chat open in an editor tab).
 - After a **Refresh Webviews** apply, the chat rows go green on their own instead of staying amber until the next window reload.
 
 ## 1.4.12

@@ -24921,7 +24921,7 @@ const WEBVIEW_APPLY: ApplyAction = {
   label: "Refresh Webviews",
   icon: "$(refresh)",
   detail:
-    "Refresh the chat webview to apply the pending changes (the extension host and the Claude Code session stay up)",
+    "Refresh the webviews to apply the pending changes (the extension host stays up while Claude Code's sessions restart)",
 };
 
 const HOST_APPLY: ApplyAction = {

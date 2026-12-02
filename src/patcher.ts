@@ -186,6 +186,8 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "revealIfOpen",
   "heredoc",
   "heredocMonaco",
+  "copyFitCss",
+  "copyFit",
   "bannerStore",
   "usageDismiss",
   "settingsDismiss",
@@ -195,9 +197,10 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "agentRunClock",
 ]);
 // What only the new look takes: the host's switch to its script, its
-// script's switch to its Monaco pair, and the settings written for that look
+// script's switch to its Monaco pair, the settings written for that look
 // alone (the response's type and its code's size, in em of chat.fontSize,
-// and the sent messages' Markdown).
+// and the sent messages' Markdown), and the look's copy button pin carried
+// into a reply holding math.
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
@@ -205,6 +208,8 @@ const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "replyFamily",
   "replyCode",
   "userMd",
+  "copyFitCss",
+  "copyFit",
 ]);
 function inLook(id: string, look: Look): boolean {
   return look === "new" ? NEW_LOOK_POINTS.has(id) : !NEW_LOOK_ONLY.has(id);
@@ -7711,6 +7716,107 @@ export function copyPinWebview(
   const js = copyPinPatch(w, read);
   const out = copyPinCssPatch(s, read);
   return js && out ? { js, css: out } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Sticky copy button in a reply holding math (always on, new look only). The
+// new look pins a code block's copy button itself: on hover the button goes
+// sticky under the pinned prompt, through `--copy-place:sticky` and
+// `overflow:clip` on the reply's root. Its rule leaves out a root holding
+// typeset math (`:not(:where([data-may-hold-math]):has(.katex))`), which
+// scrolls sideways (overflow-x:auto) so that math wider than the chat can be
+// read, and a sticky box inside a scroll container that never scrolls up or
+// down never moves. So in a reply with any math, a formula that fits
+// included, the button scrolled away with the block's first lines (2.1.333
+// and 2.1.334). Here it stays pinned there too, as long as nothing in the
+// reply is wider than the reply. The old look pins its button its own way
+// (copyPin), and a thinking block's code keeps the look's own place.
+//
+// Two lines, each inert without the other:
+//   copyFitCss  newLook.css: the look's pin rule, its declarations copied as
+//               they stand, for a reply root marked data-ccup-copy-fit,
+//               directly in its row or inside the raw Markdown view's host.
+//               Its child combinators are spaced, so the host's copies of
+//               the look's `>.root_` rules (rawMdLookEdits) pass it over.
+//   copyFit     the look's script: a watch that marks each root that may
+//               hold math while it holds a code block and nothing in it is
+//               wider than it, and unmarks it while something is, so math
+//               wider than the chat keeps its sideways scroll and the block
+//               its button's native place. It rechecks a root as its content
+//               changes (math typesets lazily, near the view), as it resizes,
+//               and as fonts load, reading every width before it writes any
+//               mark. scrollWidth reads the content's width under clip as
+//               well, so a marked root still sees a formula come in too
+//               wide, and a root marked before its math typesets keeps its
+//               button from letting go when it does.
+// ---------------------------------------------------------------------------
+const COPYFIT_MARKER = "/*ccup:copyFit*/";
+const COPYFIT_CSS_MARKER = "/*ccup:copyFitCss*/";
+const COPYFIT_ATTR = "data-ccup-copy-fit";
+const COPYFIT_FLAG = "__ccupCopyFit";
+// The attribute a markdown root carries where math may render (2.1.333 on).
+const COPYFIT_MATH_ATTR = "data-may-hold-math";
+// The look's pin rule for a reply's root: its row's hash and its body.
+const COPYFIT_RULE_RE =
+  /\[data-look=new\] \.timelineMessage_([-\w]+)>\.root_\1:not\(:where\(\[data-may-hold-math\]\):has\(\.katex\)\)\{([^{}]*)\}/g;
+
+function copyFitCssBuild(css: string): string | undefined {
+  const rules = cssRulesNaming(
+    cssRemoveLine(css, COPYFIT_CSS_MARKER),
+    `[${COPYFIT_MATH_ATTR}]`,
+  );
+  const pins = [...rules.matchAll(COPYFIT_RULE_RE)];
+  if (pins.length !== 1) return undefined;
+  const [, h, body] = pins[0];
+  if (!/(?:^|;)--copy-place:sticky(?:;|$)/.test(body)) return undefined;
+  const row = `[data-look=${NEW_LOOK_ATTR}] .timelineMessage_${h} > `;
+  const root = `.root_${h}[${COPYFIT_ATTR}]`;
+  return (
+    COPYFIT_CSS_MARKER +
+    `${row}${root},${row}:where(.${RAWMD_HOST_CLASS}) > ${root}{${body}}`
+  );
+}
+
+function copyFitWatchBuild(c: string): string | undefined {
+  if (!c.includes(`"${COPYFIT_MATH_ATTR}":`)) return undefined;
+  const js =
+    `(function(){try{` +
+    `if(window.${COPYFIT_FLAG})return;window.${COPYFIT_FLAG}=1;` +
+    `var A="${COPYFIT_ATTR}",M="[${COPYFIT_MATH_ATTR}]",due=new Set,seen=new WeakSet,raf=0,` +
+    `ro=new ResizeObserver(function(es){for(var i=0;i<es.length;i++)due.add(es[i].target);que()});` +
+    `function que(){if(!raf&&due.size)raf=requestAnimationFrame(run)}` +
+    // Every width first, then every mark, so no read waits on a new layout.
+    `function run(){raf=0;var fits=[];due.forEach(function(o){` +
+    `if(!o.isConnected){ro.unobserve(o);seen.delete(o);return}` +
+    `fits.push([o,!!o.querySelector("pre")&&o.scrollWidth-o.clientWidth<=1])});due.clear();` +
+    `fits.forEach(function(f){if(f[1]!==f[0].hasAttribute(A)){if(f[1])f[0].setAttribute(A,"");else f[0].removeAttribute(A)}})}` +
+    `function add(o){if(!seen.has(o)){seen.add(o);ro.observe(o)}due.add(o)}` +
+    `function take(n){if(n.nodeType!==1)return;if(n.matches(M))add(n);var l=n.querySelectorAll(M);for(var i=0;i<l.length;i++)add(l[i])}` +
+    `new MutationObserver(function(rs){for(var i=0;i<rs.length;i++){var r=rs[i],t=r.target,` +
+    `e=t.nodeType===1?t:t.parentElement,o=e&&e.closest(M);if(o)add(o);` +
+    `for(var j=0;j<r.addedNodes.length;j++)take(r.addedNodes[j])}que()})` +
+    `.observe(document.documentElement,{childList:!0,subtree:!0,characterData:!0,attributes:!0,attributeFilter:["${COPYFIT_MATH_ATTR}"]});` +
+    `if(document.fonts)document.fonts.addEventListener("loadingdone",function(){take(document.documentElement);que()});` +
+    `take(document.documentElement);que()` +
+    `}catch(e){}})();`;
+  return `${COPYFIT_MARKER}${js}`;
+}
+
+// The new look's script and stylesheet as an apply writes them, both lines
+// in, or null when either is gone. scripts/repro's copy-pin-look.mjs serves
+// this, so it runs exactly what the patcher writes.
+export function copyFitWebview(
+  js: string,
+  css: string,
+): { js: string; css: string } | null {
+  const w = copyFitWatchBuild(js);
+  const s = copyFitCssBuild(css);
+  return w && s
+    ? {
+        js: cssApplyLine(js, COPYFIT_MARKER, w),
+        css: cssApplyLine(css, COPYFIT_CSS_MARKER, s),
+      }
+    : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -21222,6 +21328,22 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: COPYPIN_CSS_FILE,
     frags: COPYPIN_FRAG_RE,
     patch: copyPinCssPatch,
+  },
+  {
+    kind: "line",
+    id: "copyFitCss",
+    label: "sticky copy button with math",
+    file: INDEX_CSS,
+    marker: COPYFIT_CSS_MARKER,
+    build: copyFitCssBuild,
+  },
+  {
+    kind: "line",
+    id: "copyFit",
+    label: "sticky copy button with math watch",
+    file: INDEX_JS,
+    marker: COPYFIT_MARKER,
+    build: copyFitWatchBuild,
   },
   {
     kind: "inline",

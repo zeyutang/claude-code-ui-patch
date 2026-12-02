@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, a code block's copy button also stays in view while you scroll a reply that holds math, as it does in other replies (always applied).
+
 ## 1.8.2
 
 - Working again on Claude Code 2.1.334 and later:

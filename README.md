@@ -86,6 +86,7 @@ Always applied                         # no setting; installing this patch is th
    ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
    ├── file link reveal                # a file link goes to the file's open tab in any group
    ├── shell here-documents            # shell code blocks: a here-document's body reads as text
+   ├── sticky copy button              # math replies keep a code block's copy button in view too
    ├── banner dismissal                # a dismissed banner stays away until the window reloads
    ├── agent map run time              # Agent map: a resumed agent is timed from its resume
    └── reload during a turn            # a reload while Claude is working reopens that session

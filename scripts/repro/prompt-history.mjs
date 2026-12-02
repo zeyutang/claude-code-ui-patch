@@ -15,8 +15,9 @@
 //   geometry  right edge on the input box's, width between min(260px, input
 //             box) and the input box (a compact list of short prompts, a full
 //             width one of long prompts, a narrow panel capping the floor),
-//             list plus button row plus composer within two thirds of the
-//             viewport, the list scrolling inside itself
+//             the input box's corner, list plus button row plus composer
+//             within two thirds of the viewport, the list scrolling inside
+//             itself
 //   jump      a click lands the transcript on the message's natural header
 //             position, the same scrollTop the up button reaches, the list
 //             stays open (the jump buttons too), and the current entry follows:
@@ -69,6 +70,12 @@
 //   popup     a permission request hiding the composer closes an open list,
 //             and the button riding the popup's wrapper opens one aligned
 //             to that wrapper
+//   look      in the new look, where the bundle ships it, the list spans the
+//             input box edge to edge, a list of short prompts included, takes
+//             the box's corner while its rows take the corner of the look's
+//             menu rows, sits 6px over the look's button row, and over a card
+//             a list of short prompts spans the card and takes its corner, 6px
+//             over the row there
 //   settle    an open list over an idle transcript mutates nothing
 //   empty     with no user message the button dims and opens nothing
 //
@@ -80,8 +87,10 @@
 // found under ~/.vscode/extensions (newest Claude Code install) or via
 // $CCUP_BUNDLE (the webview directory). The live stylesheet carries your own
 // text settings, so every geometry check reads measured boxes, and the run
-// passes on a pristine bundle's native sizes as well.
-import { readFileSync, readdirSync } from "node:fs";
+// passes on a pristine bundle's native sizes as well. The new look's pass
+// builds on the look's own script where an apply derived it
+// (ccup-new-look.js), else on index.js, under newLook.css.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -240,9 +249,10 @@ const EXPECT = PROMPTS.map((p, i) => (i === 9 ? "/model opus" : shown(p)));
 // message form (?s=short picks the short one, ?s=empty none at all). The root names the session, so
 // the view opens it at boot, and the host reports no plugins, without which
 // every row stays hidden as "Waiting for your plugins". Responses go out
-// synchronously, or the first render races ahead of get_claude_state.
-const page = `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/wv/index.css">
+// synchronously, or the first render races ahead of get_claude_state. With
+// ?look=new the page boots the new look, its stylesheet and the body's mark.
+const page = (look) => `<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="/wv/${look ? "newLook" : "index"}.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -254,7 +264,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
 --vscode-list-hoverBackground:#2a2d2e;--vscode-widget-border:#313131;--vscode-menu-background:#1f1f1f;
 --vscode-toolbar-hoverBackground:#5a5d5e50;--vscode-icon-foreground:#cccccc;color-scheme:dark}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="vscode-dark">
+</style></head><body class="vscode-dark"${look ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script>
@@ -410,11 +420,25 @@ export async function run(ctx) {
     variants.full
       .replace(/\/\*ccup:cst:tail\*\/[\s\S]*?\/\*ccup:cstEnd\*\//, "")
       .replace(/\/\*ccup:cstCut:[-\w]+\*\/[\s\S]*?\/\*ccup:cstCutEnd\*\//g, "");
+  // The new look's set on the look's own script, where the bundle ships the
+  // look.
+  const lookFile = existsSync(join(dir, "ccup-new-look.js"))
+    ? "ccup-new-look.js"
+    : "index.js";
+  const lookLine = existsSync(join(dir, "newLook.css"))
+    ? P.promptHistWebview(
+        readFileSync(join(dir, lookFile), "utf8"),
+        true,
+        true,
+        "new",
+      )
+    : undefined;
   const cls = (key) =>
     native.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1];
   const SC = `.${cls("messagesContainer")}`;
   const HDR = `.${cls("stickyHeader")}`;
   const WRAP = `.${cls("inputWrapper")}`;
+  const CARD = `.${cls("permissionRequestContainer")}`;
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -454,7 +478,12 @@ export async function run(ctx) {
       } catch {
         res.writeHead(404).end();
       }
-    } else res.writeHead(200, { "content-type": "text/html" }).end(page);
+    } else {
+      const look = new URLSearchParams(req.url.split("?")[1] ?? "").get("look");
+      res
+        .writeHead(200, { "content-type": "text/html" })
+        .end(page(look === "new"));
+    }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -675,12 +704,18 @@ export async function run(ctx) {
       `(function(){var p=${q(PANE)},w=${q(WRAP)},f=w.querySelector("fieldset"),pr=p.getBoundingClientRect(),` +
         `wr=w.getBoundingClientRect(),fr=f.getBoundingClientRect();` +
         `return{pr:pr.right,pw:pr.width,pt:pr.top,pb:pr.bottom,fr:fr.right,fw:fr.width,fb:fr.bottom,wt:wr.top,wb:wr.bottom,` +
-        `vh:innerHeight,sh:p.scrollHeight,ch:p.clientHeight,st:p.scrollTop}})()`,
+        `vh:innerHeight,sh:p.scrollHeight,ch:p.clientHeight,st:p.scrollTop,` +
+        `pc:getComputedStyle(p).borderTopLeftRadius,fc:getComputedStyle(f).borderTopLeftRadius}})()`,
     );
     check(
       "geometry: right edge on the input box's",
       Math.abs(g.pr - g.fr) < 0.6,
       `${g.pr} vs ${g.fr}`,
+    );
+    check(
+      "geometry: it takes the input box's corner",
+      g.pc === g.fc,
+      `${g.pc} vs ${g.fc}`,
     );
     check(
       "geometry: long prompts widen it to the input box",
@@ -1523,6 +1558,104 @@ export async function run(ctx) {
       deviceScaleFactor: 2,
       mobile: false,
     });
+
+    // The new look: the list spans the input box whatever it holds, and the
+    // card over a card. The look's row stands 31px over the box, or over the
+    // card, so the list's bottom sits 37px over it.
+    if (lookLine === undefined)
+      console.log("look: skipped, the bundle has no new look (newLook.css)");
+    else if (
+      check("look: the patcher builds the line for the new look", !!lookLine)
+    ) {
+      serve = lookLine;
+      // The list against a box: edges, the corners of both and of a row, and
+      // the corner the look gives its own menus' rows.
+      const span = (host, box) =>
+        json(
+          `(function(){var p=${q(PANE)},h=${q(host)},b=h&&h.querySelector(${JSON.stringify(box)});` +
+            `if(!p||!b)return null;var pr=p.getBoundingClientRect(),br=b.getBoundingClientRect(),` +
+            `hr=h.getBoundingClientRect(),r=p.querySelector(".ccup-hist-row"),cs=getComputedStyle;` +
+            `return{pl:pr.left,pr:pr.right,pb:pr.bottom,bl:br.left,br:br.right,bt:br.top,ht:hr.top,` +
+            `pc:cs(p).borderTopLeftRadius,bc:cs(b).borderTopLeftRadius,rc:r?cs(r).borderTopLeftRadius:"",` +
+            `mc:cs(document.body).getPropertyValue("--corner-radius-medium").trim()}})()`,
+        );
+      const spans = (g) =>
+        !!g && Math.abs(g.pl - g.bl) < 0.6 && Math.abs(g.pr - g.br) < 0.6;
+      const edges = (g) => g && `${g.pl}-${g.pr} vs ${g.bl}-${g.br}`;
+      const corners = (g) => g && `${g.pc} vs ${g.bc}, rows ${g.rc} vs ${g.mc}`;
+      check(
+        "look: the transcript and the button mount in the new look",
+        !!(await boot("?look=new")) &&
+          (await ctx.evaluate("document.body.dataset.look")) === "new",
+      );
+      await ctx.sleep(300);
+      await clickSel(BTN);
+      await ctx.sleep(250);
+      const lg = await span(WRAP, "fieldset");
+      check(
+        "look: the list spans the input box, edge to edge",
+        spans(lg),
+        edges(lg),
+      );
+      check(
+        "look: it takes the input box's corner, its rows the corner of the look's menu rows",
+        !!lg && lg.pc === lg.bc && !!lg.mc && lg.rc === lg.mc,
+        corners(lg),
+      );
+      check(
+        "look: it clears the look's button row by 6px",
+        !!lg && Math.abs(lg.ht - 31 - 6 - lg.pb) < 0.6,
+        lg && `${(lg.ht - lg.pb).toFixed(1)}px above the wrapper`,
+      );
+      await ctx.shot("look");
+      check(
+        "look: the short session mounts",
+        !!(await boot("?look=new&s=short")),
+      );
+      await ctx.sleep(300);
+      await clickSel(BTN);
+      await ctx.sleep(250);
+      const sh = await span(WRAP, "fieldset");
+      check("look: a list of short prompts spans it too", spans(sh), edges(sh));
+      await ctx.shot("look-short");
+      check(
+        "look: the short session mounts again",
+        !!(await boot("?look=new&s=short")),
+      );
+      await ctx.sleep(300);
+      await ctx.evaluate(
+        `deliver({type:"request",channelId:window.__chan,requestId:"perm2",` +
+          `request:{type:"tool_permission_request",toolName:"Bash",` +
+          `inputs:{command:"ls -la",description:"List files"},suggestions:[],toolUseId:"toolu_2"}})`,
+      );
+      check(
+        "look: the button rides the card's wrapper",
+        !!(await until(
+          `!!document.querySelector(".ccup-btn-host ${BTN}[data-show]")`,
+        )),
+      );
+      await clickSel(`.ccup-btn-host ${BTN}`);
+      await ctx.sleep(250);
+      const cd = await span(".ccup-btn-host", CARD);
+      check(
+        "look: over a card a list of short prompts spans the card",
+        spans(cd),
+        edges(cd),
+      );
+      check(
+        "look: and takes the card's corner",
+        !!cd && cd.pc === cd.bc,
+        corners(cd),
+      );
+      check(
+        "look: it clears the row over the card by 6px",
+        !!cd && Math.abs(cd.bt - 31 - 6 - cd.pb) < 0.6,
+        cd && `${(cd.bt - cd.pb).toFixed(1)}px above the card`,
+      );
+      await ctx.shot("look-card");
+      await key("Escape", "Escape", 27);
+      await ctx.sleep(100);
+    }
 
     // Alone: with the jump and scroll lines out, the corner slot.
     serve = variants.alone;

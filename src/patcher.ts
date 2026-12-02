@@ -12110,12 +12110,20 @@ function jumpMsgSet(c: string, on: boolean): string {
 //           and 37px over the new look's top:-31px, see promptHistGap, which
 //           over a card in the new look count from the card's top edge, see
 //           floatCardCss).
-//   width   shrink-to-fit between min-width:min(260px,100%) and
-//           max-width:100%, the host's own width: a list of short messages
-//           stays a compact right-aligned popover, long ones widen it up to
-//           the input box, and an input box squeezed below 260px caps the
-//           floor too. The native composer menus anchored to one side size
-//           the same way.
+//   width   in the old look, shrink-to-fit between min-width:min(260px,100%)
+//           and max-width:100%, the host's own width: a list of short
+//           messages stays a compact right-aligned popover, long ones widen
+//           it up to the input box, and an input box squeezed below 260px
+//           caps the floor too. The native composer menus anchored to one
+//           side size the same way. In the new look, the host's whole width
+//           (left:0 beside the right:0), so the list is as wide as the input
+//           box, or as the card standing in for it, whatever it holds.
+//   corner  the input box's: the old look's box and list share the menu
+//           corner (--corner-radius-large, 8px), and in the new look the list
+//           takes the larger corner of the look's box and cards
+//           (--corner-radius-xlarge, 12px), its rows the corner the look
+//           gives the rows of its own menus under that one
+//           (--corner-radius-medium, 6px).
 //   height  JS-set max-height so the list, the 6px gap, the button row and
 //           the composer stack together stay within two thirds of the
 //           viewport (2/3 innerHeight - gap - host height), floored at 120px
@@ -12267,6 +12275,20 @@ const PROMPT_HIST_LINE_RE = /\n?\/\*ccup:promptHist\*\/[^\n]*/g;
 // Width floor of the list, and the pane's air above the button row.
 const PROMPT_HIST_MIN_W = 260;
 const PROMPT_HIST_AIR = 6;
+// The list's shape in each look (see width and corner above): shrink-to-fit
+// in the old look, and in the new look the host's whole width, the right edge
+// being set in both, and the corners of the box and of its rows.
+const PROMPT_HIST_SHAPE: Record<Look, { width: string; corner: string }> = {
+  old: {
+    width: `width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);max-width:100%;`,
+    corner: "border-radius:var(--corner-radius-large,8px)",
+  },
+  new: {
+    width: "left:0;",
+    corner:
+      "border-radius:var(--corner-radius-xlarge,12px);--app-list-border-radius:var(--corner-radius-medium,6px)",
+  },
+};
 // The pane's gap above the host: the row's offset in this look plus its air.
 function promptHistGap(): number {
   return FLOAT_TOP[settingsLook] + PROMPT_HIST_AIR;
@@ -12329,6 +12351,7 @@ function promptHistBuild(c: string): string | undefined {
       ((c.includes(JUMP_MSG_MARKER) ? 2 : 0) +
         (c.includes(SCROLL_DOT_MARKER) ? 1 : 0));
   const gap = promptHistGap();
+  const shape = PROMPT_HIST_SHAPE[settingsLook];
   const css =
     floatBox(".ccup-hist-btn", right) +
     ".ccup-hist-btn[data-show]{opacity:1;transform:none;pointer-events:auto}" +
@@ -12337,7 +12360,7 @@ function promptHistBuild(c: string): string | undefined {
     `.ccup-hist-btn[data-off]${HOVER}{${floatOffHover()}}` +
     ".ccup-hist-btn:not([data-off]):active{filter:brightness(.85)}" +
     floatIcon(".ccup-hist-btn") +
-    `.ccup-hist-pane{box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + ${gap}px);z-index:22;width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);max-width:100%;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);border-radius:var(--corner-radius-large,8px);background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
+    `.ccup-hist-pane{box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + ${gap}px);z-index:22;${shape.width}max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);${shape.corner};background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
     // Entries, folds and dividers alike: the row box, its shape, and the
     // dividing lines.
     ".ccup-hist-row{position:relative;border-radius:var(--app-list-border-radius,4px);cursor:pointer;outline:none}" +
@@ -12676,16 +12699,20 @@ function promptHistSet(c: string, on: boolean): string {
 }
 
 // The webview bundle with the prompt history line in and the scroll-to-bottom
-// and jump lines set as asked (the history button's slot follows them), or
-// null when an anchor is gone. scripts/repro's prompt-history.mjs serves this,
-// so it runs exactly what an apply writes and doubles as the drift canary.
+// and jump lines set as asked (the history button's slot follows them), as a
+// look's set writes them, or null when an anchor is gone. scripts/repro's
+// prompt-history.mjs serves this, so it runs exactly what an apply writes and
+// doubles as the drift canary.
 export function promptHistWebview(
   js: string,
   dot: boolean,
   jump: boolean,
+  look: Look = "old",
 ): string | null {
-  const out = promptHistSet(jumpMsgSet(scrollDotSet(js, dot), jump), true);
-  return promptHistCurrentOn(out) === true ? out : null;
+  return withLook(look, () => {
+    const out = promptHistSet(jumpMsgSet(scrollDotSet(js, dot), jump), true);
+    return promptHistCurrentOn(out) === true ? out : null;
+  });
 }
 
 // ---------------------------------------------------------------------------

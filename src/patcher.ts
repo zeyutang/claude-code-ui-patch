@@ -2757,6 +2757,13 @@ function wheelLatchBuild(c: string): string | undefined {
 // takes !important there, since the look styles its own bars by class
 // (`.messageInput_<h>::-webkit-scrollbar{width:8px}`), which outranks the
 // bare pseudo-element.
+// Where that room falls short of the look's own bars, the line adds the rest,
+// read off the look's sheet (lookBarRoomRest): the lane padding the look
+// writes for an engine without ::-webkit-scrollbar (the permission card's
+// command box, whose gutter it pulls out into the card's padding), and on the
+// lists whose bars reach past 8px for a wider grab (8px plus --bar-reach: the
+// slash command, model, file and output style lists) a --bar-room of that
+// whole width, which keeps their rows in line with the menu's other rows.
 export const EDITOR_BARS_KEYS = [
   "editor.scrollbar.vertical",
   "editor.scrollbar.horizontal",
@@ -2781,11 +2788,48 @@ const EDITOR_BARS_CSS_MARKER = "/*ccup:editorBarsCss*/";
 // The room the new look gives a bar of no width (its --bar-room, 8px less the
 // bar's width).
 const LOOK_BAR_ROOM = 8;
-function editorBarsCssBuild(): string | undefined {
+// The rules a hidden vertical bar needs in the new look past --bar-room, from
+// its sheet `c` (see EDITOR_BARS_KEYS): a --bar-room of each bar's whole width
+// where the width takes --bar-reach, and the lane padding of the rules under
+// @supports not selector(::-webkit-scrollbar).
+function lookBarRoomRest(c: string): string {
+  let out = "";
+  const bar = "::-webkit-scrollbar{width:";
+  for (let i = c.indexOf(bar); i >= 0; i = c.indexOf(bar, i + 1)) {
+    const width = c.slice(i + bar.length, c.indexOf("}", i));
+    if (!width.includes("var(--bar-reach")) continue;
+    const from = Math.max(c.lastIndexOf("}", i), c.lastIndexOf("{", i)) + 1;
+    out += `${c.slice(from, i).trim()}{--bar-room:${width}}`;
+  }
+  for (
+    let i = c.indexOf("@supports");
+    i >= 0;
+    i = c.indexOf("@supports", i + 1)
+  ) {
+    const open = c.indexOf("{", i);
+    if (!/not\s*selector\(::-webkit-scrollbar\)/.test(c.slice(i, open)))
+      continue;
+    let depth = 1;
+    let j = open + 1;
+    for (; j < c.length && depth > 0; j++)
+      depth += c[j] === "{" ? 1 : c[j] === "}" ? -1 : 0;
+    const rules = c.slice(open + 1, j - 1).matchAll(/([^{}]+)\{([^{}]*)\}/g);
+    for (const [, sel, body] of rules) {
+      const pad = body
+        .split(";")
+        .filter((d) => /^\s*padding-(?:right|inline-end)\s*:/.test(d));
+      if (pad.length) out += `${sel.trim()}{${pad.join(";")}}`;
+    }
+  }
+  return out;
+}
+function editorBarsCssBuild(c: string): string | undefined {
   const { v, h } = editorBarsHidden();
   const look = settingsLook === "new";
   const room =
-    look && v ? `body[data-look=new]{--bar-room:${LOOK_BAR_ROOM}px}` : "";
+    look && v
+      ? `body[data-look=new]{--bar-room:${LOOK_BAR_ROOM}px}${lookBarRoomRest(c)}`
+      : "";
   if (v && h)
     return `${EDITOR_BARS_CSS_MARKER}*{scrollbar-width:none!important}${room}`;
   if (v)

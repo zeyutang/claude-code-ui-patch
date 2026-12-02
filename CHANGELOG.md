@@ -14,6 +14,8 @@
 - In the new look with `editor.scrollbar.vertical` hidden (always applied):
   - a sent message's Show less lines up with its Show more
   - Bookmarks pane rows keep their note button in line with Remove bookmark
+  - a permission card's command box keeps its room on the right
+  - the slash command, model and output style lists keep their rows in line with the rest of their menu
   - with only that scrollbar hidden, the look's own scrollbars hide too
 - With `newLook.chatInputHistoryMarkdown` on, sent messages show `> ` quotes, nested ones included.
 

@@ -3030,6 +3030,31 @@ export function cardTextWebview(
 // on "Show less". An open prompt starts at its beginning, continuing from
 // where the clamp cut.
 //
+// The new look keeps its own open prompt (capped in the bubble, its "Show
+// less" row its own), so there the CSS half adds only the containment, and
+// both halves add the hold. Natively "Show more" on a prompt at its natural
+// place grows it in the flow: below the top it pushes the rest of the chat
+// down, and at the top (where a click on a prompt puts its turn) scroll
+// anchoring keeps the reply in place, so the prompt grows upward out of view.
+// Held, it opens downward in place over its reply, and nothing else moves, as
+// a pinned prompt's chevron opens it. On "Show more" for a header that is not
+// pinned (a pinned one opens over the chat natively), the JS half marks it
+// data-ccup-over, records its height and the room its reply gives below it,
+// and follows it with a ResizeObserver that sets on the turn --ccup-lift, the
+// growth up to that room; the CSS half pulls the header's next sibling up by
+// it (a negative margin on that sibling, not on the header, so the header's
+// own box stays whole and sticks and folds into its pinned line as natively),
+// and draws under the held header the look's own pinned ground (its rules
+// keyed on [data-pinned] alone, copied), so the reply under it reads as under
+// a pinned one. A reply shorter than the growth takes what it can, and the
+// rest pushes the chat on, so the open prompt never reaches the next turn. The
+// observer sets the lift before the first paint, but scroll anchoring would
+// already have moved the chat in the layout before it (and the margin change
+// suppresses the move back), so the scroller drops anchoring (data-ccup-still)
+// until two frames after the lift lands. Both rules key on the open state
+// (:has(Show less)), so "Show less" ends the hold in the same layout that
+// shrinks the prompt; the observer then drops the marks.
+//
 // An always-on fix rather than a knob: a header covering the chat is never the
 // wanted behavior, and a collapsed header behaves exactly as before. Anchors:
 // the stylesheet's sticky rule and its content/collapsed rule for the CSS half
@@ -3061,6 +3086,89 @@ const EXPANDED_OWN_ATTR = "data-ccup-own";
 // The JS half's once-only guard on window, and its observer expando.
 const EXPANDED_VIEW_FLAG = "__ccupExpandedView";
 const EXPANDED_RO_PROP = "__ccupExpandedRo";
+// The new look's hold: the held header's mark, the scroller's mark while its
+// anchoring waits, the turn's properties (the header's next sibling's own top
+// margin, and the lift), and the expando holding a hold's release.
+const EXPANDED_OVER_ATTR = "data-ccup-over";
+const EXPANDED_STILL_ATTR = "data-ccup-still";
+const EXPANDED_MT_VAR = "--ccup-mt0";
+const EXPANDED_LIFT_VAR = "--ccup-lift";
+const EXPANDED_HOLD_PROP = "__ccupOverHold";
+// A selector item of the look's pinned ground: a pinned header itself, or its
+// ::before or ::after, keyed on [data-pinned] alone (no state of the fold).
+const PINNED_GROUND_ITEM_RE =
+  /\[data-pinned\](?:\[data-frame-below\])?(?:::?(?:before|after))?$/;
+const PINNED_FOLD_STATE_RE = /data-(?:folds|tall|open|unpinned)|:hover|:focus/;
+
+// The brace depth at each of the ascending offsets `at`, in one pass. This
+// sheet's comments and strings carry no braces.
+function cssDepths(css: string, at: number[]): number[] {
+  const out: number[] = [];
+  let d = 0;
+  let k = 0;
+  for (let i = 0; i < css.length && k < at.length; i++) {
+    while (k < at.length && at[k] === i) {
+      out.push(d);
+      k++;
+    }
+    const ch = css.charCodeAt(i);
+    if (ch === 123) d++;
+    else if (ch === 125) d--;
+  }
+  while (k < at.length) {
+    out.push(d);
+    k++;
+  }
+  return out;
+}
+
+// The look's pinned ground, its top-level rules keyed on [data-pinned] alone,
+// with the selector's [data-pinned] made `held`.
+function pinnedGroundFor(c: string, held: string): string {
+  const rules = copyPinRules(c, "[data-pinned]").filter(
+    (r) =>
+      r.items.length > 0 &&
+      r.items.every(
+        (s) =>
+          PINNED_GROUND_ITEM_RE.test(s) &&
+          !PINNED_FOLD_STATE_RE.test(s) &&
+          s.indexOf("[data-pinned]") === s.lastIndexOf("[data-pinned]"),
+      ),
+  );
+  const depths = cssDepths(
+    c,
+    rules.map((r) => r.end - 1),
+  );
+  return rules
+    .filter((_, k) => depths[k] === 1) // top level: only its own block open
+    .map(
+      (r) =>
+        `${r.items.map((s) => s.replace("[data-pinned]", held)).join(",")}{${r.body}}`,
+    )
+    .join("");
+}
+
+// The new look's hold (see above), or "" when an anchor is gone: the
+// scroller's anchoring at rest while a hold starts, the next sibling pulled up
+// under the held header, and the look's pinned ground under it.
+function expandedOverCss(
+  c: string,
+  head: string,
+  sticky: string,
+  box: string,
+): string {
+  const turn = `.turn_${sticky}`;
+  const list = `.messagesContainer_${sticky}`;
+  const less = `.collapseButton_${box}`;
+  if (![`${turn}{`, `${list}{`, `${less}{`].every((s) => c.includes(s)))
+    return "";
+  const held = `[${EXPANDED_OVER_ATTR}]:has(${less})`;
+  return (
+    `${list}[${EXPANDED_STILL_ATTR}]{overflow-anchor:none!important}` +
+    `${turn}>${head}${held}+*{margin-top:calc(var(${EXPANDED_MT_VAR},0px) - var(${EXPANDED_LIFT_VAR},0px))!important}` +
+    pinnedGroundFor(c, held)
+  );
+}
 
 // The bubble's hash where the build caps the bubble itself (overflow-y:auto or
 // scroll under a max-height, 2.1.307 on), else undefined.
@@ -3087,12 +3195,15 @@ function expandedHeaderBuild(c: string): string | undefined {
     // The new look caps an open prompt in the stuck header itself, in the
     // bubble as its scroller (max(40vh, 224px)), and pins the button row to
     // that scroller's foot its own way, so its "Show more" stays native and
-    // the point adds only the containment.
+    // the point adds the containment and the hold.
     const own =
       bubble !== undefined
         ? `${head} .userMessage_${bubble}`
         : `${head} .content_${box}:not(.collapsed_${box})`;
-    return `${EXPANDED_HEADER_MARKER}${own}[${EXPANDED_OWN_ATTR}]{overscroll-behavior:contain}`;
+    return (
+      `${EXPANDED_HEADER_MARKER}${own}[${EXPANDED_OWN_ATTR}]{overscroll-behavior:contain}` +
+      expandedOverCss(c, head, sticky[2], box)
+    );
   }
   if (bubble !== undefined) {
     // The build's bubble is the scroller: pin the "Show less" row to it.
@@ -3114,23 +3225,59 @@ function expandedHeaderBuild(c: string): string | undefined {
   );
 }
 
+// The new look's hold (see above) as a function `over(h)` of the header, for a
+// header at its natural place; "" when an anchor is gone.
+function expandedOverJs(c: string, sticky: string, box: string): string {
+  if (
+    !c.includes(`turn:"turn_${sticky}"`) ||
+    !c.includes(`messagesContainer:"messagesContainer_${sticky}"`)
+  )
+    return "";
+  const lift = `"${EXPANDED_LIFT_VAR}"`;
+  return (
+    `function over(h){` +
+    `var t=h.parentElement,n=h.nextElementSibling,sc=h.closest(".messagesContainer_${sticky}");` +
+    `if(!t||!n||!sc||!t.classList.contains("turn_${sticky}")||!window.ResizeObserver)return;` +
+    `if(h.${EXPANDED_HOLD_PROP})h.${EXPANDED_HOLD_PROP}();` +
+    // The collapsed height, and the room the reply gives below the header.
+    `var r=h.getBoundingClientRect(),h0=r.height,room=t.getBoundingClientRect().bottom-r.bottom,seen=0,st=t.style,o;` +
+    `function still(){sc.removeAttribute("${EXPANDED_STILL_ATTR}")}` +
+    `function drop(){o.disconnect();if(h.${EXPANDED_HOLD_PROP}===drop)delete h.${EXPANDED_HOLD_PROP};h.removeAttribute("${EXPANDED_OVER_ATTR}");st.removeProperty(${lift});st.removeProperty("${EXPANDED_MT_VAR}");still()}` +
+    `st.setProperty("${EXPANDED_MT_VAR}",(parseFloat(getComputedStyle(n).marginTop)||0)+"px");st.setProperty(${lift},"0px");` +
+    `h.setAttribute("${EXPANDED_OVER_ATTR}","");sc.setAttribute("${EXPANDED_STILL_ATTR}","");` +
+    // Open: lift by the growth up to the room, then let anchoring back in;
+    // closed again (or gone): drop the hold.
+    `o=new ResizeObserver(function(){` +
+    `if(h.isConnected&&h.querySelector(".collapseButton_${box}")){st.setProperty(${lift},Math.max(0,Math.min(room,h.getBoundingClientRect().height-h0))+"px");` +
+    `if(!seen){seen=1;requestAnimationFrame(function(){requestAnimationFrame(still)})}}` +
+    `else if(seen||!h.isConnected)drop()});` +
+    `h.${EXPANDED_HOLD_PROP}=drop;o.observe(h);` +
+    `setTimeout(function(){if(!seen&&h.${EXPANDED_HOLD_PROP}===drop)drop()},1000)}`
+  );
+}
+
 function expandedViewBuild(c: string): string | undefined {
   const box = c.match(EXPANDABLE_MAP_RE)?.[1];
   const sticky = c.match(EXPANDED_STICKY_HASH_RE)?.[1];
   if (!box || !sticky) return undefined; // anchor gone: leave native
   if (!c.includes(`userMessage:"userMessage_${sticky}"`)) return undefined;
+  const over = settingsLook === "new" ? expandedOverJs(c, sticky, box) : "";
   const js =
     `(function(){try{` +
     `if(window.${EXPANDED_VIEW_FLAG})return;window.${EXPANDED_VIEW_FLAG}=1;` +
     `var RO="${EXPANDED_RO_PROP}";` +
     `function own(c){if(c.scrollHeight>c.clientHeight+1)c.setAttribute("${EXPANDED_OWN_ATTR}","");else c.removeAttribute("${EXPANDED_OWN_ATTR}")}` +
+    over +
     `document.addEventListener("click",function(e){` +
     `var el=e.target,b=el&&el.closest?el.closest(".expandButton_${box},.collapseButton_${box}"):null;if(!b)return;` +
     // The clicked expandable's own content, and the bubble holding it.
     `var h=b.closest(".stickyHeader_${sticky}"),x=h&&b.closest(".expandableContainer_${box}"),c=x&&x.querySelector(".content_${box}");if(!c)return;` +
     `var u=c.closest(".userMessage_${sticky}"),s=u&&h.contains(u)?[c,u]:[c];` +
-    // Show more: follow both boxes as the prompt opens, and mark each while it overflows.
-    `if(b.classList.contains("expandButton_${box}")){if(!c[RO]&&window.ResizeObserver){var o=c[RO]=new ResizeObserver(function(){s.forEach(own)});s.forEach(function(t){o.observe(t)})}}` +
+    // Show more: follow both boxes as the prompt opens, and mark each while
+    // it overflows; in the new look, hold a header at its natural place.
+    `if(b.classList.contains("expandButton_${box}")){if(!c[RO]&&window.ResizeObserver){var o=c[RO]=new ResizeObserver(function(){s.forEach(own)});s.forEach(function(t){o.observe(t)})}` +
+    (over ? `if(!h.hasAttribute("data-pinned"))over(h)` : "") +
+    `}` +
     // Show less: the preview shows the start again, and carries no contain.
     `else{s.forEach(function(t){t.scrollTop=0;t.removeAttribute("${EXPANDED_OWN_ATTR}")});if(c[RO]){c[RO].disconnect();delete c[RO]}}` +
     `},!0)` +

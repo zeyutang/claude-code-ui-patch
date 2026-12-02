@@ -72,7 +72,8 @@ Always applied                         # no setting; installing this patch is th
    ├── wheel reversal                  # chat and lists: turning the wheel back at the end scrolls
    ├── editor scrollbars               # hides scrollbars as editor.scrollbar.* hides them
    ├── permission text selection       # permission/question box: select and copy its text
-   ├── expanded prompt header          # an open prompt on top keeps the wheel in its own scroller
+   ├── expanded prompt header          # "Show more" opens over the reply below; the chat stays put
+   │                                   #   (an open prompt keeps the wheel in its own scroller)
    ├── hidden cursor                   # macOS: a cursor hidden by typing hovers nothing until moved
    ├── session delete button           # session list rows: move a conversation to the Trash
    ├── untitled session stays          # opening the history keeps you on an Untitled session

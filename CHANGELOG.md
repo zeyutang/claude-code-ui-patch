@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.3
 
 - Working again on Claude Code 2.1.334 and later:
   - a reopened conversation's compaction rows showing whether the compaction was automatic or manual, and from how many tokens

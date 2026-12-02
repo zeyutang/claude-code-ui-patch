@@ -84,13 +84,17 @@
 //   node scripts/cdp-driver.mjs scripts/repro/prompt-history.mjs 760 620
 //
 // The bundle served is the compiled patcher's own output for the live install
-// (promptHistWebview, out/, so compile first), so the scenario runs exactly
-// what an apply writes and doubles as the drift canary. The live bundle is
-// found under ~/.vscode/extensions (newest Claude Code install) or via
-// $CCUP_BUNDLE (the webview directory). The live stylesheet carries your own
-// text settings, so every geometry check reads measured boxes, and the run
-// passes on a pristine bundle's native sizes as well. The new look's pass
-// builds on the look's own script where an apply derived it
+// (turnRewindWebview, compactStitchWebview and promptHistWebview, out/, so
+// compile first), so the scenario runs exactly what an apply writes and
+// doubles as the drift canary. The last turn delete's view half (always on)
+// is part of that output: it stamps each header with its message's uuid,
+// which the list names hide marks by, and gives the entries their delete
+// buttons, so a pristine bundle gets it here as an applied one has it. The
+// live bundle is found under ~/.vscode/extensions (newest Claude Code
+// install) or via $CCUP_BUNDLE (the webview directory). The live stylesheet
+// carries your own text settings, so every geometry check reads measured
+// boxes, and the run passes on a pristine bundle's native sizes as well. The
+// new look's pass builds on the look's own script where an apply derived it
 // (ccup-new-look.js), else on index.js, under newLook.css.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
@@ -395,15 +399,17 @@ export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
   const native = readFileSync(join(dir, "index.js"), "utf8");
+  const host = readFileSync(join(dir, "..", "extension.js"), "utf8");
+  // The last turn delete's view half, rebuilt from the install's own bundles
+  // (see the note at the top), and on a build where it does not land the
+  // bundle as an apply leaves it.
+  const rewound = P.turnRewindWebview(native, host) ?? native;
   // The compacted history's points for the view, built against the install's
   // own host bundle, under the list. Where the chat makes a compaction row
   // of a loaded summary itself (Claude Code 2.1.332 on) they are the resume
   // decision and the row's details, and before that the rows and the
   // decision.
-  const stitched = P.compactStitchWebview(
-    native,
-    readFileSync(join(dir, "..", "extension.js"), "utf8"),
-  );
+  const stitched = P.compactStitchWebview(rewound, host);
   const variants = stitched && {
     full: P.promptHistWebview(stitched, true, true),
     alone: P.promptHistWebview(stitched, false, false),

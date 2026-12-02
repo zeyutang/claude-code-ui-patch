@@ -279,7 +279,8 @@ const NATIVE_MARKERS = {
 // where the math css line carries the size for the bundled renderer instead,
 // the inline math spans fix, which amends the native math guard, both halves
 // of bookmark notes, which amend the Bookmarks pane (2.1.286 on), the
-// credential warning dismissal, which amends that warning (2.1.322 on), and
+// credential warning dismissal, which amends that warning (2.1.322 on), the
+// autocompact card dismissal, which amends that card (2.1.334 on), and
 // the input box redraw fix, which amends a selection subscription that
 // 2.1.332 dropped, and the compacted history's points for the view, of which
 // a build takes one set: the rows and the decision swap before the chat made
@@ -325,6 +326,14 @@ const INERT_MARKERS = {
     "/*ccup:cdis:gate*/",
     "/*ccup:cdis:close*/",
     "/*ccup:cdisEnd*/",
+  ],
+  autoCardDismiss: [
+    "/*ccup:adis:open*/",
+    "/*ccup:adis:gate*/",
+    "/*ccup:adis:hold*/",
+    "/*ccup:adis:press*/",
+    "/*ccup:adis:close*/",
+    "/*ccup:adisEnd*/",
   ],
 };
 // The markers a point's per-file entries share (see MONACO_JS in the

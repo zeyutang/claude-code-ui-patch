@@ -193,6 +193,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "settingsDismiss",
   "credentialDismiss",
   "wrapUpDismiss",
+  "autoCardDismiss",
   "bannerDismissHost",
   "agentRunClock",
 ]);
@@ -8366,13 +8367,18 @@ export function chipWheelWebview(web: string): string | null {
 //   wrap-up     the notice some accounts get as a turn wraps up at a reached
 //               limit (usageLimitGrace), once for any limit
 // so a settings error or a conflict that names something different still
-// shows. The other notices that share the place keep their native close: a
-// failed action's error and the input box's own notices report one event, the
-// model fallback band one session's switch, the Remote Control error, browser
-// and notebook notices act when closed, the extension recommendation and
-// review prompts already remember "Don't show again", the feedback survey
-// keeps its own pacing, and the startup announcement already holds a
-// dismissal for the whole view.
+// shows. The autocompact card (2.1.334 on: "Autocompact now defaults to 400k
+// tokens", with two Apply choices and a Keep) keeps away for longer and for
+// more: once answered or closed it stays away in that workspace, across
+// reloads and restarts, and it never shows for a model whose autocompact
+// window the settings already set (a size or "auto", for that model or for
+// every model). The other notices that share the place keep their native
+// close: a failed action's error and the input box's own notices report one
+// event, the model fallback band one session's switch, the Remote Control
+// error, browser and notebook notices act when closed, the extension
+// recommendation and review prompts already remember "Don't show again", the
+// feedback survey keeps its own pacing, and the startup announcement already
+// holds a dismissal for the whole view.
 //
 // Natively each session object keeps its own dismissals: the usage banner's
 // set of `status:rateLimitType:resetsAt` keys, the settings and credential
@@ -8387,7 +8393,11 @@ export function chipWheelWebview(web: string): string | null {
 // settings and credential banners also come back in the same session after
 // the host reloads its config (a sign-in or sign-out, an account or workspace
 // trust change), since each session clears its record whenever the view's
-// config briefly lacks what it names.
+// config briefly lacks what it names. The autocompact card's close only
+// clears its session's copy and tells the CLI nothing, so the CLI, which reads
+// the card into each session from its context usage, offers it again in every
+// new session, and it offers it whatever size the user settings save for the
+// model, since its choices can replace those sizes.
 //
 // The store (bannerStore) is one line appended to webview/index.js:
 // window.__ccupBanners, made as the bundle finishes loading, around the
@@ -8400,11 +8410,26 @@ export function chipWheelWebview(web: string): string | null {
 //          value while the store holds the banner's dismissal
 //   close  in the banner's dismiss method: records the dismissal in the
 //          store, which reports it to the host as ccup_banner_dismiss
+// The autocompact card's point (adis) follows the card instead: a session
+// reads its announcement off the CLI's context usage (readCompactPoint) into
+// a signal of its own, a choice goes through the session's answer method, and
+// the close lives in the card. So its fragments are:
+//   open, gate  around the test that admits an announcement: refused while
+//               the store holds the card's dismissal, while the announcement
+//               names a size saved for the model, or while the settings set
+//               the window for the model or for every model
+//   hold        where an announcement is admitted: the session's signal goes
+//               to the store, which clears it once a dismissal lands from
+//               another session or view
+//   press       at the head of the answer method, since a choice answers it
+//   close       at the head of the card's close
+// and its dismissal is reported with keep, for the workspace.
 // The host half (bannerDismissHost) is three fragments in extension.js:
 //   route  at the end of the comms base's request switch: ccup_banner_dismiss
 //          adds a level or a key to the extension host's own record, kept on
 //          globalThis, so every view of the window shares it and a host
-//          restart drops it
+//          restart drops it, and a key reported with keep goes into Claude
+//          Code's workspace state too, from which the record starts
 //   stamp  around the message the comms subclass's send posts to its webview
 //          (closed by stampTail), the one way a message reaches a webview,
 //          whatever the method made of the message first (2.1.333 trims a
@@ -8424,9 +8449,9 @@ export function chipWheelWebview(web: string): string | null {
 // from the default, so it checks the type itself and otherwise falls out to
 // the native error. Every site is found by structure (src/derive.ts), and each
 // insertion is marked /*ccup:<family>:<site>*/.../*ccup:<family>End*/, the
-// families being udis, sdis, cdis, wdis and bdis (the host's, which also
-// strips the udis fragments 7da0828 wrote there), so stripping the fragments
-// restores the stock bytes.
+// families being udis, sdis, cdis, wdis, adis and bdis (the host's, which
+// also strips the udis fragments 7da0828 wrote there), so stripping the
+// fragments restores the stock bytes.
 // ---------------------------------------------------------------------------
 const BANNER_FILE = "webview/index.js";
 const BANNER_HOST_FILE = "extension.js";
@@ -8439,6 +8464,12 @@ const BANNER_REQ = "ccup_banner_dismiss";
 // A record holds at most this many dismissed keys, each at most this long.
 const BANNER_KEYS = 256;
 const BANNER_KEY_LEN = 8192;
+// The key of the workspace state, Claude Code's own, holding the keys kept for
+// the workspace.
+const BANNER_KEPT_KEY = "claudeCodeUiPatch.bannerDismissals";
+// The autocompact card's dismissal: one for whichever model and size it
+// names, as the CLI asks an account once.
+const AUTO_CARD_KEY = "autocompact:*";
 // The store line.
 const BSTORE_MARKER = "/*ccup:bannerStore*/";
 // The session fields whose initializer is the bundle's signal constructor
@@ -8477,6 +8508,13 @@ const WDIS_GATE = "/*ccup:wdis:gate*/";
 const WDIS_CLOSE = "/*ccup:wdis:close*/";
 const WDIS_END = "/*ccup:wdisEnd*/";
 const WDIS_FRAG_RE = /\/\*ccup:wdis:[-\w]+\*\/[\s\S]*?\/\*ccup:wdisEnd\*\//g;
+const ADIS_OPEN = "/*ccup:adis:open*/";
+const ADIS_GATE = "/*ccup:adis:gate*/";
+const ADIS_HOLD = "/*ccup:adis:hold*/";
+const ADIS_PRESS = "/*ccup:adis:press*/";
+const ADIS_CLOSE = "/*ccup:adis:close*/";
+const ADIS_END = "/*ccup:adisEnd*/";
+const ADIS_FRAG_RE = /\/\*ccup:adis:[-\w]+\*\/[\s\S]*?\/\*ccup:adisEnd\*\//g;
 const BDIS_ROUTE = "/*ccup:bdis:route*/";
 const BDIS_STAMP = "/*ccup:bdis:stamp*/";
 const BDIS_STAMP_TAIL = "/*ccup:bdis:stampTail*/";
@@ -8497,12 +8535,21 @@ const bannerEdit = (marker: string, end: string, e: Edit): Edit => ({
 // dismiss and dismissUsage record a dismissal and report it to the host,
 // ignoring any failure. The listener takes in what the host stamps on its
 // messages.
+// The autocompact card's three: hidesAuto says whether to refuse an
+// announcement, given the model it is for and the view's config, holdAuto
+// takes an admitted announcement's signal, and keepAuto records the card's
+// dismissal and reports it to be kept for the workspace. A merge bringing
+// that dismissal in clears every held signal but the dismissing session's,
+// which the card clears itself once its choice settles. A key of the
+// settings' per-model table stands for a model as the CLI matches one: its
+// dated, [1m], Bedrock and Vertex spellings all name it.
 const ccupBannerStoreWeb = (
   sig: (v: unknown) => any,
-  cfg: { req: string; stamp: string; keys: number; len: number },
+  cfg: { req: string; stamp: string; keys: number; len: number; auto: string },
 ) => {
   const state = sig({ u: 0, k: [] as string[] });
-  const merge = (s: any): void => {
+  const held = new Set<any>();
+  const merge = (s: any, own?: any): void => {
     if (!s || typeof s !== "object") return;
     const cur = state.peek();
     const u = (s.u === 1 || s.u === 2) && s.u > cur.u ? s.u : cur.u;
@@ -8517,6 +8564,14 @@ const ccupBannerStoreWeb = (
         add.push(k);
     if (u !== cur.u || add.length)
       state.value = { u, k: [...cur.k, ...add].slice(0, cfg.keys) };
+    if (add.includes(cfg.auto)) {
+      for (const g of held)
+        if (g !== own)
+          try {
+            g.value = undefined;
+          } catch {}
+      held.clear();
+    }
   };
   const report = (conn: any, s: object): void => {
     try {
@@ -8524,6 +8579,19 @@ const ccupBannerStoreWeb = (
     } catch {}
   };
   const rank = (shown: any): number => (shown.status === "rejected" ? 2 : 1);
+  const given = (v: unknown): boolean => v !== undefined && v !== null;
+  const canon = (m: string): string => {
+    const t = m
+      .trim()
+      .toLowerCase()
+      .replace(/\[\w+\]$/, "");
+    return t
+      .slice(t.lastIndexOf("/") + 1)
+      .replace(/@.*$/, "")
+      .replace(/^(?:[a-z-]+\.)?anthropic\./, "")
+      .replace(/-v\d+(?::\d+)?$/, "")
+      .replace(/-\d{8}$/, "");
+  };
   (globalThis as any).addEventListener(
     "message",
     (e: any) => {
@@ -8547,6 +8615,39 @@ const ccupBannerStoreWeb = (
       if (!shown) return;
       merge({ u: rank(shown) });
       report(conn, { level: rank(shown) });
+    },
+    hidesAuto: (a: any, model: unknown, conf: any): boolean => {
+      if (state.peek().k.includes(cfg.auto)) return true;
+      if (!a || typeof a !== "object") return false;
+      if (typeof a.savedTokens === "number") return true;
+      try {
+        const eff = conf?.claudeSettings?.effective;
+        if (!eff || typeof eff !== "object") return false;
+        if (given(eff.autoCompactWindow)) return true;
+        const per = eff.modelSettings;
+        if (!per || typeof per !== "object" || typeof model !== "string")
+          return false;
+        const want = canon(model);
+        return Object.keys(per).some(
+          (k) =>
+            !!per[k] &&
+            typeof per[k] === "object" &&
+            given(per[k].autoCompactWindow) &&
+            canon(k) === want,
+        );
+      } catch {
+        return false;
+      }
+    },
+    holdAuto: (g: any): void => {
+      try {
+        for (const x of held) if (x.peek() === undefined) held.delete(x);
+        if (g && typeof g.peek === "function") held.add(g);
+      } catch {}
+    },
+    keepAuto: (g: any, conn: any): void => {
+      merge({ k: [cfg.auto] }, g);
+      report(conn, { key: cfg.auto, keep: true });
     },
   };
 };
@@ -8591,6 +8692,7 @@ function bannerStoreBuild(c: string): string | undefined {
     stamp: BANNER_STAMP,
     keys: BANNER_KEYS,
     len: BANNER_KEY_LEN,
+    auto: AUTO_CARD_KEY,
   });
   return `${BSTORE_MARKER}try{${BANNER_STORE}??=(${store})(${sig},${cfg})}catch(ccupE){}`;
 }
@@ -8888,6 +8990,163 @@ function wrapUpDismissFind(c: string): BannerSites | null {
   };
 }
 
+// The autocompact card (2.1.334 on). The session admits an announcement in
+// the method reading the CLI's context usage,
+// let{autoWindowAnnouncement:<a>}=<usage>;if(<a>&&this.announcedFor===void 0)
+// this.announcedFor=...,this.lowerAutoAnnouncement.value=<a>
+// so the gate wraps that test, given the usage's model, and the hold opens
+// its consequent. The answer method reads the announcement and sends
+// `/autocompact <choice>`, and the press opens it. The card logs its close on
+// the session it is handed, <s>.logEvent("lower_auto_window_card_closed",{}),
+// in an arrow of its own, which the close opens.
+const AUTO_CARD_FIELD = "lowerAutoAnnouncement";
+const AUTO_CARD_CLOSED = "lower_auto_window_card_closed";
+// How far ahead of the close's event name the card may start (1.3KB on
+// 2.1.334, past two nested `function` keywords).
+const AUTO_CARD_REACH = 20000;
+function autoCardFind(c: string): BannerSites | null {
+  const cls = bannerSessionClass(c);
+  if (!cls || !bannerField(cls, AUTO_CARD_FIELD)) return null;
+  const onCard = (n: N): boolean =>
+    memberProp(n) === "value" && bannerThisProp(n.object) === AUTO_CARD_FIELD;
+
+  // The one assignment of a local to the announcement's signal, and the one
+  // method reading it and sending the command.
+  const sets: { at: N; fn: N; id: string }[] = [];
+  const answers: N[] = [];
+  for (const m of cls.body.body as N[]) {
+    if (m.type !== "MethodDefinition" || m.static || m.kind !== "method")
+      continue;
+    const fn = m.value;
+    let reads = false;
+    let sends = false;
+    walkOwn(fn, (n) => {
+      if (n.type === "AssignmentExpression" && onCard(n.left)) {
+        const id = idName(n.right);
+        if (n.operator === "=" && id) sets.push({ at: n, fn, id });
+      } else if (
+        onCard(n) &&
+        !(n.parent?.type === "AssignmentExpression" && n.parent.left === n)
+      )
+        reads = true;
+      else if (
+        n.type === "TemplateLiteral" &&
+        /^\/autocompact /.test(n.quasis[0]?.value.cooked ?? "")
+      )
+        sends = true;
+    });
+    if (reads && sends) answers.push(fn);
+  }
+  if (sets.length !== 1 || answers.length !== 1) return null;
+  const [set] = sets;
+  const answer = answers[0];
+  if (answer.body.type !== "BlockStatement") return null;
+
+  // The set's statement, the if's consequent or a statement of the block
+  // that is, and the if's test, which checks the announcement.
+  let stmt: N | null | undefined = set.at.parent;
+  while (stmt?.type === "SequenceExpression") stmt = stmt.parent;
+  if (stmt?.type !== "ExpressionStatement") return null;
+  const block = stmt.parent?.type === "BlockStatement" ? stmt.parent : null;
+  const iff = block ? block.parent : stmt.parent;
+  if (iff?.type !== "IfStatement" || iff.consequent !== (block ?? stmt))
+    return null;
+  let tests = false;
+  walk(iff.test, (n) => {
+    const p = n.parent;
+    if (
+      idName(n) === set.id &&
+      !(p?.type === "MemberExpression" && p.property === n && !p.computed)
+    )
+      tests = true;
+  });
+  if (!tests) return null;
+
+  // The usage the announcement is destructured from, in the block that binds
+  // it.
+  const scope = bindingSite(set.at, set.id, set.fn);
+  if (scope?.type !== "BlockStatement") return null;
+  const usages: string[] = [];
+  for (const st of scope.body as N[]) {
+    if (st.type !== "VariableDeclaration") continue;
+    for (const d of st.declarations as N[]) {
+      const u = idName(d.init);
+      if (
+        u &&
+        d.id.type === "ObjectPattern" &&
+        boundName(d.id, "autoWindowAnnouncement") === set.id
+      )
+        usages.push(u);
+    }
+  }
+  if (usages.length !== 1) return null;
+
+  // The card: the arrow logging its close, on the session the card reads the
+  // announcement off.
+  const cards = unitsWith(
+    c,
+    `"${AUTO_CARD_CLOSED}"`,
+    "function",
+    isFn,
+    AUTO_CARD_REACH,
+  );
+  if (cards.length !== 1) return null;
+  const card = cards[0];
+  const closes: { fn: N; s: string }[] = [];
+  walk(card, (n) => {
+    if (
+      n.type !== "CallExpression" ||
+      memberProp(n.callee) !== "logEvent" ||
+      !isStr(n.arguments[0], AUTO_CARD_CLOSED)
+    )
+      return;
+    const s = idName(n.callee.object);
+    let fn: N | null | undefined = n.parent;
+    while (fn && !isFn(fn)) fn = fn.parent;
+    if (s && fn && fn !== card && fn.body.type === "BlockStatement")
+      closes.push({ fn, s });
+  });
+  if (closes.length !== 1) return null;
+  const [close] = closes;
+  let readsCard = false;
+  walk(card, (n) => {
+    if (
+      memberProp(n) === "value" &&
+      memberProp(n.object) === AUTO_CARD_FIELD &&
+      idName(n.object.object) === close.s
+    )
+      readsCard = true;
+  });
+  if (!readsCard || bindingSite(close.fn, close.s, card) !== card) return null;
+
+  const sig = `this.${AUTO_CARD_FIELD}`;
+  return {
+    units: [
+      [cls, isClass],
+      [card, isFn],
+    ],
+    edits: [
+      bannerEdit(ADIS_OPEN, ADIS_END, { pos: iff.test.start, text: "(" }),
+      bannerEdit(ADIS_GATE, ADIS_END, {
+        pos: iff.test.end,
+        text: `)&&!${BANNER_STORE}?.hidesAuto(${set.id},${usages[0]}?.model,this.config?.value)`,
+      }),
+      bannerEdit(ADIS_HOLD, ADIS_END, {
+        pos: block ? block.start + 1 : stmt.start,
+        text: `${BANNER_STORE}?.holdAuto(${sig})${block ? ";" : ","}`,
+      }),
+      bannerEdit(ADIS_PRESS, ADIS_END, {
+        pos: answer.body.start + 1,
+        text: `${BANNER_STORE}?.keepAuto(${sig},this.connection.value);`,
+      }),
+      bannerEdit(ADIS_CLOSE, ADIS_END, {
+        pos: close.fn.body.start + 1,
+        text: `${BANNER_STORE}?.keepAuto(${close.s}.${AUTO_CARD_FIELD},${close.s}.connection?.value);`,
+      }),
+    ],
+  };
+}
+
 // The host's sites and their two insertions, or null.
 function bannerDismissHostFind(c: string): BannerSites | null {
   // The comms base and its request switch on <env>.request.type, with the
@@ -8952,7 +9211,24 @@ function bannerDismissHostFind(c: string): BannerSites | null {
   if (posts.length !== 1) return null;
   const post = posts[0];
 
+  // The record, made by whichever of the route and the stamp runs first: the
+  // keys kept for the workspace, read out of Claude Code's workspace state
+  // (this.context, the extension context the comms keep), and nothing else.
+  // A key reported with keep is written there too. A failure of either leaves
+  // the workspace's keys out and the rest as it was.
   const R = BANNER_HOST_RECORD;
+  const K = JSON.stringify(BANNER_KEPT_KEY);
+  const kept =
+    `Array.isArray(ccupL)?ccupL.filter((ccupX)=>typeof ccupX==="string"&&` +
+    `ccupX.length<=${BANNER_KEY_LEN}).slice(0,${BANNER_KEYS}):[]`;
+  const record =
+    `${R}??={u:0,k:(()=>{try{let ccupL=this.context?.workspaceState?.get(${K});` +
+    `return ${kept}}catch(ccupE){return[]}})()}`;
+  const keep =
+    `if(ccupQ.keep===!0&&typeof ccupQ.key==="string"&&ccupR.k.includes(ccupQ.key))try{` +
+    `let ccupW=this.context?.workspaceState,ccupL=ccupW?.get(${K});ccupL=${kept};` +
+    `if(ccupW&&!ccupL.includes(ccupQ.key)&&ccupL.length<${BANNER_KEYS})` +
+    `Promise.resolve(ccupW.update(${K},[...ccupL,ccupQ.key])).catch(()=>{})}catch(ccupE){}`;
   return {
     units: [
       [base, isClass],
@@ -8963,17 +9239,18 @@ function bannerDismissHostFind(c: string): BannerSites | null {
         pos: sw.end - 1,
         text:
           `case"${BANNER_REQ}":if(${env}.request.type==="${BANNER_REQ}"){` +
-          `let ccupR=${R}??={u:0,k:[]},ccupQ=${env}.request;` +
+          `let ccupR=${record},ccupQ=${env}.request;` +
           `if((ccupQ.level===1||ccupQ.level===2)&&ccupQ.level>ccupR.u)ccupR.u=ccupQ.level;` +
           `if(typeof ccupQ.key==="string"&&ccupQ.key.length<=${BANNER_KEY_LEN}&&` +
           `ccupR.k.length<${BANNER_KEYS}&&!ccupR.k.includes(ccupQ.key))ccupR.k.push(ccupQ.key);` +
+          keep +
           `return{type:"${BANNER_REQ}_response"}}`,
       }),
       bannerEdit(BDIS_STAMP, BDIS_END, {
         pos: post.value.start,
         text:
           (post.shorthand ? "message:" : "") +
-          `((ccupM)=>{let ccupBR=${R};` +
+          `((ccupM)=>{let ccupBR=${record};` +
           `return ccupBR&&(ccupBR.u||ccupBR.k.length)&&ccupM&&(ccupM.type!=="io_message"||` +
           `ccupM.message?.type==="rate_limit_event")?{...ccupM,${BANNER_STAMP}:ccupBR}:ccupM})(`,
       }),
@@ -9013,6 +9290,7 @@ const credentialDismissBuild = bannerBuild((c) =>
   }),
 );
 const wrapUpDismissBuild = bannerBuild(wrapUpDismissFind);
+const autoCardDismissBuild = bannerBuild(autoCardFind);
 const bannerDismissHostBuild = bannerBuild(bannerDismissHostFind);
 
 // The ALWAYS_POINTS patches. A banner point writes nothing where the store
@@ -9027,13 +9305,17 @@ const usageDismissPatch = bannerPatch(usageDismissBuild);
 const settingsDismissPatch = bannerPatch(settingsDismissBuild);
 const credentialDismissPatch = bannerPatch(credentialDismissBuild);
 const wrapUpDismissPatch = bannerPatch(wrapUpDismissBuild);
+const autoCardDismissPatch = bannerPatch(autoCardDismissBuild);
 function bannerDismissHostPatch(native: string): string | null {
   return bannerDismissHostBuild(native);
 }
 // Builds without the credential banner (before 2.1.322) give its point
-// nothing to change.
+// nothing to change, and so do builds without the autocompact card (before
+// 2.1.334).
 const credentialDismissInert = (native: string): boolean =>
   !native.includes("dismissAuthConflictWarning(");
+const autoCardDismissInert = (native: string): boolean =>
+  !native.includes(`"${AUTO_CARD_CLOSED}"`);
 
 // The webview points, in the order an apply writes them.
 const BANNER_WEB_POINTS = [
@@ -9042,6 +9324,7 @@ const BANNER_WEB_POINTS = [
   "settingsDismiss",
   "credentialDismiss",
   "wrapUpDismiss",
+  "autoCardDismiss",
 ];
 
 // The webview bundle with every banner point written as an apply writes it,
@@ -21862,6 +22145,15 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: BANNER_FILE,
     frags: WDIS_FRAG_RE,
     patch: wrapUpDismissPatch,
+  },
+  {
+    kind: "inline",
+    id: "autoCardDismiss",
+    label: "autocompact card dismissal",
+    file: BANNER_FILE,
+    frags: ADIS_FRAG_RE,
+    patch: autoCardDismissPatch,
+    inert: autoCardDismissInert,
   },
   {
     kind: "inline",

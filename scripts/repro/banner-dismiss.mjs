@@ -2,12 +2,14 @@
 // banner and both halves. The host half runs first, in Node: the comms base's
 // processRequest and the comms subclass's send are cut out of the patched host
 // bundle and rebuilt in a with-scope, then fed dismissal reports and messages,
-// checking the record the host keeps and the stamp its messages carry. The
-// webview half runs on the REAL webview bundle booted against a stub host with
-// two sessions, which raises each banner the way the host would (a rate-limit
-// frame for the usage banner and the wrap-up notice, the settings errors in the
-// view's state, the credential conflict in its config), and the scenario
-// dismisses each and checks where it shows again. Each mode runs:
+// checking the record the host keeps and the stamp its messages carry, and
+// the keys it keeps for the workspace in a stand-in for Claude Code's
+// workspace state. The webview half runs on the REAL webview bundle booted
+// against a stub host with two sessions, which raises each banner the way the
+// host would (a rate-limit frame for the usage banner and the wrap-up notice,
+// the settings errors in the view's state, the credential conflict in its
+// config), and the scenario dismisses each and checks where it shows again.
+// Each mode runs:
 //   native   the stock bundle, which has to reproduce the complaint: each
 //            banner comes back in the other session, the usage banner for
 //            another limit, the credential banner after a config reload
@@ -17,7 +19,8 @@
 // dismissals from stamped messages and starts with none without them, a
 // settings error and a conflict that name something new, and a host still
 // running its pre-patch code, which answers the report with an error the
-// store must swallow.
+// store must swallow. The autocompact card's webview half has a scenario of
+// its own, autocompact-card.mjs.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/banner-dismiss.mjs 600 700
 //
@@ -68,13 +71,15 @@ const A = "aaaaaaaa-1111-4111-8111-111111111111";
 const B = "bbbbbbbb-2222-4222-8222-222222222222";
 const TITLE = { [A]: "Alpha task", [B]: "Beta task" };
 const WEB_FRAG_RE =
-  /\/\*ccup:(?:udis|sdis|cdis|wdis):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:udis|sdis|cdis|wdis)End\*\//g;
+  /\/\*ccup:(?:udis|sdis|cdis|wdis|adis):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:udis|sdis|cdis|wdis|adis)End\*\//g;
 const HOST_FRAG_RE =
   /\/\*ccup:(?:bdis|udis):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:bdis|udis)End\*\//g;
 const STORE_LINE_RE = /\n?\/\*ccup:bannerStore\*\/[^\n]*/;
 const REQ = "ccup_banner_dismiss";
 const HOST_RECORD = "__ccupBannerDismissals";
 const STAMP = "ccupBanners";
+// The workspace state's key for the keys kept for the workspace.
+const KEPT = "claudeCodeUiPatch.bannerDismissals";
 
 // What the stub host raises: two sets of settings errors and two conflicts,
 // and the keys the store records for the first of each.
@@ -300,6 +305,67 @@ async function hostChecks(P, host, check) {
         String(posted.length - before),
       );
     }
+    // A host that starts again makes its record from the keys kept for the
+    // workspace, which a report with keep adds to.
+    const memo = new Map([
+      [KEPT, ["autocompact:*", 7, "x".repeat(9000), KEY.wrapUp]],
+    ]);
+    const writes = [];
+    self.context = {
+      workspaceState: {
+        get: (k) => memo.get(k),
+        update: (k, v) => {
+          writes.push(JSON.stringify(v));
+          memo.set(k, v);
+          return Promise.resolve();
+        },
+      },
+    };
+    delete globalThis[HOST_RECORD];
+    const seeded = await out(response());
+    check(
+      "host: a new record starts with the keys kept for the workspace, the ones it could not take left out",
+      JSON.stringify(seeded[STAMP]) ===
+        JSON.stringify({ u: 0, k: ["autocompact:*", KEY.wrapUp] }),
+      JSON.stringify(seeded[STAMP]),
+    );
+    await ask({ type: REQ, key: KEY.settings, keep: true });
+    await ask({ type: REQ, key: KEY.settings, keep: true });
+    check(
+      "host: a key reported with keep goes into the workspace state once, the entries it could not take dropped",
+      writes.length === 1 &&
+        JSON.stringify(memo.get(KEPT)) ===
+          JSON.stringify(["autocompact:*", KEY.wrapUp, KEY.settings]),
+      JSON.stringify({ writes, kept: memo.get(KEPT) }),
+    );
+    await ask({ type: REQ, key: KEY.credential });
+    await ask({ type: REQ, key: "x".repeat(9000), keep: true });
+    await ask({ type: REQ, level: 2, keep: true });
+    check(
+      "host: a key without keep, an overlong one and a level stay out of it",
+      writes.length === 1 && globalThis[HOST_RECORD].k.includes(KEY.credential),
+      JSON.stringify({ writes, record: record() }),
+    );
+    self.context = {
+      workspaceState: {
+        get: () => {
+          throw new Error("storage gone");
+        },
+        update: () => Promise.reject(new Error("storage gone")),
+      },
+    };
+    delete globalThis[HOST_RECORD];
+    const failed = await out(response());
+    const kept = await ask({ type: REQ, key: KEY.settings, keep: true });
+    check(
+      "host: a workspace state that fails leaves the record empty, the report answered and the message posted",
+      failed?.type === "response" &&
+        !(STAMP in failed) &&
+        kept?.type === `${REQ}_response` &&
+        record() === JSON.stringify({ u: 0, k: [KEY.settings] }),
+      JSON.stringify({ failed, kept, record: record() }),
+    );
+    delete self.context;
     const unknown = await ask({ type: "ccup_no_such_request" });
     check(
       "host: an unknown request still fails with the native error",
@@ -543,7 +609,8 @@ export async function run(ctx) {
     }
     return null;
   };
-  const DLG = `[role=dialog][aria-label="Past conversations"]`;
+  // The history dialog, renamed "Session history" in 2.1.334.
+  const DLG = `[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])`;
   const TITLE_EXPR = `document.querySelector('[class*="titleText_"]')?.getAttribute("title")`;
   // Every banner showing above the input box, by its text.
   const BANNERS = `[...document.querySelectorAll('[class*="inputWrapper_"] [class*="banner_"]')]`;

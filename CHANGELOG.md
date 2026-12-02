@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Claude Code's "Autocompact now defaults to ..." card stays away in a workspace once you answer or close it there, and never shows for a model whose autocompact window your settings already set (always applied).
+
 ## 1.8.3
 
 - Working again on Claude Code 2.1.334 and later:

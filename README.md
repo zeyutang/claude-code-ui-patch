@@ -88,6 +88,8 @@ Always applied                         # no setting; installing this patch is th
    ├── shell here-documents            # shell code blocks: a here-document's body reads as text
    ├── sticky copy button              # a code block's copy button stays in view as it scrolls
    ├── banner dismissal                # a dismissed banner stays away until the window reloads
+   ├── autocompact card                # stays away in a workspace once answered or closed there,
+   │                                   #   and for a model whose window your settings already set
    ├── agent map run time              # Agent map: a resumed agent is timed from its resume
    └── reload during a turn            # a reload while Claude is working reopens that session
 ```
@@ -188,6 +190,8 @@ Always applied                         # no setting; installing this patch is th
    ├── shell here-documents            # shell code blocks: a here-document's body reads as text
    ├── sticky copy button              # a code block's copy button stays in view as it scrolls
    ├── banner dismissal                # a dismissed banner stays away until the window reloads
+   ├── autocompact card                # stays away in a workspace once answered or closed there,
+   │                                   #   and for a model whose window your settings already set
    ├── agent map run time              # Agent map: a resumed agent is timed from its resume
    └── reload during a turn            # a reload while Claude is working reopens that session
 

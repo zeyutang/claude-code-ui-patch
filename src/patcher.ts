@@ -5863,6 +5863,10 @@ const BNOTE_MAX = 200;
 // start, and how far ahead of its addedAt key the record schema's call.
 const BNOTE_FN_REACH = 8000;
 const BNOTE_SCHEMA_REACH = 400;
+// The pane's token, its title as it hands it to its frame, which every build
+// with the pane holds once. Its link's label was the token until 2.1.334
+// renamed it, from "Show in conversation" to "Show in session".
+const BNOTE_PANE_TOKEN = 'title:"Bookmarks"';
 const BNOTE_HELPER_PROP = "__ccupBookmarkNote";
 const BNOTE_RELOAD_NOTE = "Reload the window to start using bookmark notes.";
 // A notepad bound by three rings, in the 24-unit outline style of the pane's
@@ -6216,8 +6220,8 @@ function bnoteSaveFind(
 }
 
 // The webview's sites and their three insertions, or null. The pane is the
-// one `function({session,bookmarks,selected,...})` around the "Show in
-// conversation" link, and its row the one
+// one `function({session,bookmarks,selected,...})` around its title (see
+// BNOTE_PANE_TOKEN), and its row the one
 // `<jsx>("li",{children:<jsxs>("button",{className,onClick,children:[
 // <jsx>("span",{className,children:<text>}),...]})},...)` that a map callback
 // taking `{bookmark,...}` returns.
@@ -6229,7 +6233,7 @@ function bnoteWebFind(
   if (!schema || !save) return null;
   const panes = unitsWith(
     c,
-    '"Show in conversation"',
+    BNOTE_PANE_TOKEN,
     "function",
     isFn,
     BNOTE_FN_REACH,
@@ -6379,12 +6383,18 @@ function bookmarkNoteHostPatch(
 
 // Either file as an apply writes this point into it given the other, or null
 // when either half's sites are gone. scripts/repro's bookmark-notes.mjs serves
-// the webview one, which builds only when the host's site is found too, so it
-// runs exactly what the patcher writes and doubles as the drift canary for
-// both halves.
-export function bookmarkNoteWebview(web: string, host: string): string | null {
-  return bookmarkNoteWebPatch(bnoteStrip(web), (rel) =>
-    rel === BNOTE_HOST_FILE ? host : undefined,
+// the webview one, in each look, which builds only when the host's site is
+// found too, so it runs exactly what the patcher writes and doubles as the
+// drift canary for both halves.
+export function bookmarkNoteWebview(
+  web: string,
+  host: string,
+  look: Look = "old",
+): string | null {
+  return withLook(look, () =>
+    bookmarkNoteWebPatch(bnoteStrip(web), (rel) =>
+      rel === BNOTE_HOST_FILE ? host : undefined,
+    ),
   );
 }
 export function bookmarkNoteHost(host: string, web: string): string | null {

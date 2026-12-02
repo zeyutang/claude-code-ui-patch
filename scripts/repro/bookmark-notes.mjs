@@ -1,13 +1,15 @@
 // Scenario for scripts/cdp-driver.mjs: bookmark notes, on the REAL webview
 // bundle booted against a stub host into a session of three replies, two of
 // them bookmarked (one with a note already), under the webview's own content
-// security policy, with real mouse and key events. The checks assert:
+// security policy, with real mouse and key events, in each look the install
+// ships (the new look from Claude Code 2.1.333, under newLook.css and the
+// body's data-look). The checks assert, in each look:
 //   rows      every Bookmarks row has a notepad button after its time, and a
 //             row with a note shows the note in place of the reply's opening
 //             line, its button shown
 //   button    hidden until its row is hovered, then shown as a 16px icon in
-//             a 24px square centered on the row, inside it and right of the
-//             time, without growing the row
+//             a 24px square centered on the row, right of the time and 8px in
+//             from the row's edge (3px in the new look), without growing it
 //   open      a click opens an empty, focused box over exactly the row,
 //             capped at 200 characters, and leaves the row unselected
 //   save      typing and Enter save: the row shows the note, its button
@@ -21,9 +23,9 @@
 //             and the row falls back to the reply's line
 //   fail      a host that fails the write shows why, and the reread list
 //             stands
-//   selected  a selected row's button reads in the selection's colors, and
-//             has the size of the pane's own Remove bookmark button, its
-//             icon standing above that button's
+//   selected  a selected row's button reads in the selection's colors, as
+//             the row's text does, and has the size of the pane's own Remove
+//             bookmark button, its icon standing above that button's
 //
 //   node scripts/cdp-driver.mjs scripts/repro/bookmark-notes.mjs 460 760
 //
@@ -32,9 +34,10 @@
 // what an apply writes and doubles as the drift canary for the webview half.
 // The live bundle is found under ~/.vscode/extensions (newest Claude Code
 // install) or via $CCUP_BUNDLE (the webview directory, with extension.js
-// beside it for the host half's gate). At 460px the pane stacks under the
-// chat, as in a sidebar.
-import { readFileSync, readdirSync } from "node:fs";
+// beside it for the host half's gate); the new look's script is CCUP's copy
+// (ccup-new-look.js) where an apply has derived one, else index.js. At 460px
+// the pane stacks under the chat, as in a sidebar.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -78,9 +81,10 @@ const replyOf = (i) => "a" + uuidOf(i).slice(1);
 const NOTICE = "Reload the window to start using bookmark notes.";
 const WRITE_ERR = "this session's bookmarks could not be written";
 
-const page = `<!doctype html><html><head><meta charset="utf-8">
+// The page in a look: its stylesheet, the body's mark, and its script.
+const page = (look) => `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'nonce-${NONCE}'; worker-src 'self'">
-<link rel="stylesheet" href="/wv/index.css">
+<link rel="stylesheet" href="/wv/${look === "new" ? "newLook" : "index"}.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -94,7 +98,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
 --vscode-menu-background:#1f1f1f;
 --vscode-toolbar-hoverBackground:#5a5d5e50;--vscode-icon-foreground:#cccccc;color-scheme:dark}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="vscode-dark">
+</style></head><body class="vscode-dark"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script nonce="${NONCE}">
@@ -192,7 +196,7 @@ window.acquireVsCodeApi = () => ({
   },
 });
 </script>
-<script type="module" nonce="${NONCE}" src="/wv/index.js"></script>
+<script type="module" nonce="${NONCE}" src="/wv/index.js?look=${look}"></script>
 </body></html>`;
 
 const TYPES = {
@@ -202,28 +206,49 @@ const TYPES = {
   ".woff2": "font/woff2",
 };
 
+// How far in from the row's right edge the button's square ends in each look,
+// as far in as the pane's own Remove bookmark button stands in its bar.
+const EDGE = { old: 8, new: 3 };
+
 export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
-  const native = readFileSync(join(dir, "index.js"), "utf8");
   const host = readFileSync(join(dirname(dir), "extension.js"), "utf8");
-  const serve = P.bookmarkNoteWebview(native, host);
   console.log(`live bundle: ${dir}`);
+  // Each look the install ships, and its script with this point's half in it.
+  const looks = existsSync(join(dir, "newLook.css")) ? ["old", "new"] : ["old"];
+  const serve = {};
+  for (const look of looks) {
+    const file =
+      look === "new" && existsSync(join(dir, "ccup-new-look.js"))
+        ? "ccup-new-look.js"
+        : "index.js";
+    const js = readFileSync(join(dir, file), "utf8");
+    serve[look] = P.bookmarkNoteWebview(js, host, look);
+    console.log(`${look} look: ${file}`);
+  }
 
   let ok = true;
+  // Where the install ships both looks, a check names its look.
+  let tag = "";
   const check = (name, cond, detail) => {
     console.log(
-      `${cond ? "PASS" : "FAIL"}  ${name}${detail !== undefined ? `  (${detail})` : ""}`,
+      `${cond ? "PASS" : "FAIL"}  ${tag}${name}${detail !== undefined ? `  (${detail})` : ""}`,
     );
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher builds the webview half", !!serve)) return false;
+  const built = looks.map((look) => {
+    tag = looks.length > 1 ? `${look} look: ` : "";
+    return check("the patcher builds the webview half", !!serve[look]);
+  });
+  if (!built.every(Boolean)) return false;
 
   const server = createServer((req, res) => {
-    const rel = req.url.split("?")[0];
+    const [rel, query] = req.url.split("?");
+    const look = new URLSearchParams(query ?? "").get("look") ?? "old";
     if (rel === "/wv/index.js") {
-      res.writeHead(200, { "content-type": TYPES[".js"] }).end(serve);
+      res.writeHead(200, { "content-type": TYPES[".js"] }).end(serve[look]);
     } else if (rel.startsWith("/wv/")) {
       let body;
       try {
@@ -237,7 +262,7 @@ export async function run(ctx) {
           "content-type": TYPES[extname(rel)] ?? "application/octet-stream",
         })
         .end(body);
-    } else res.writeHead(200, { "content-type": "text/html" }).end(page);
+    } else res.writeHead(200, { "content-type": "text/html" }).end(page(look));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -300,7 +325,7 @@ export async function run(ctx) {
         `R=function(e){if(!e)return null;var r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,r:r.right,b:r.bottom}};` +
         `return{text:t.textContent,on:s.hasAttribute("data-ccup-bnote-on"),title:s.title,` +
         `op:getComputedStyle(s).opacity,color:getComputedStyle(s).color,bg:getComputedStyle(s).backgroundColor,` +
-        `rowColor:getComputedStyle(b).color,rowBg:getComputedStyle(b).backgroundColor,` +
+        `textColor:getComputedStyle(t).color,rowBg:getComputedStyle(b).backgroundColor,` +
         `current:b.getAttribute("aria-current"),li:R(li),row:R(b),btn:R(s),icon:R(s.querySelector("svg")),` +
         `time:R(tm),text_:R(t),box:box&&{r:R(box),value:box.value,ph:box.placeholder,max:box.maxLength,` +
         `focused:document.activeElement===box,sel:[box.selectionStart,box.selectionEnd],` +
@@ -321,8 +346,12 @@ export async function run(ctx) {
     ctx.evaluate(`!!document.querySelector("li .ccup-bnote-btn")`);
   const away = () => mouse("mouseMoved", { x: 3, y: 3 });
 
-  try {
-    await ctx.navigate(base);
+  // One look's pass, on a fresh page.
+  const pass = async (look) => {
+    tag = looks.length > 1 ? `${look} look: ` : "";
+    const shot = (name) =>
+      ctx.shot(looks.length > 1 ? `${look}-${name}` : name);
+    await ctx.navigate(`${base}?look=${look}`);
     check(
       "boot: the transcript and the Bookmarks button mount",
       !!(await until(
@@ -366,14 +395,14 @@ export async function run(ctx) {
     check("button: shows while its row is hovered", a.op === "1", a.op);
     const inRow =
       a.btn.x >= a.time.r &&
-      a.btn.r <= a.row.r - 4 &&
+      Math.abs(a.row.r - a.btn.r - EDGE[look]) < 0.5 &&
       Math.abs(a.btn.y + a.btn.h / 2 - (a.row.y + a.row.h / 2)) < 0.75 &&
       a.btn.w === 24 &&
       a.btn.h === 24 &&
       a.icon.w === 16 &&
       a.icon.h === 16;
     check(
-      "button: a 16px icon in a 24px square centered on the row, right of the time, inside it",
+      `button: a 16px icon in a 24px square centered on the row, right of the time, ${EDGE[look]}px in from its edge`,
       inRow,
       JSON.stringify({ btn: a.btn, icon: a.icon, time: a.time, row: a.row }),
     );
@@ -387,7 +416,7 @@ export async function run(ctx) {
       grown.h === grown.n,
       `${grown.h} with, ${grown.n} without`,
     );
-    await ctx.shot("hover");
+    await shot("hover");
 
     await click(center(a.btn));
     a = await row(0);
@@ -416,7 +445,7 @@ export async function run(ctx) {
       a.current,
     );
     await ctx.insertText("axis tables");
-    await ctx.shot("editing");
+    await shot("editing");
     await key("Enter");
     a = await row(0);
     let up = await updates();
@@ -529,16 +558,19 @@ export async function run(ctx) {
     await away();
     await ctx.sleep(120);
     a = await row(0);
+    // Read against the row's text, which the selection paints: the new look
+    // gives the row itself an ink of its own that none of its text shows.
     check(
       "selected: a selected row's button reads in the selection's colors",
-      a.current === "true" && a.op === "1" && a.color === a.rowColor,
-      `${a.current} ${a.color} vs row ${a.rowColor} on ${a.rowBg}`,
+      a.current === "true" && a.op === "1" && a.color === a.textColor,
+      `${a.current} ${a.color} vs the row's text ${a.textColor} on ${a.rowBg}`,
     );
     // The selected bookmark's own Remove bookmark button, in the bar over its
-    // reprinted response (the one under the response in the chat is smaller).
+    // reprinted response (the one under the response in the chat is smaller),
+    // whose link reads "Show in session" since 2.1.334.
     const own = await json(
       `(function(){var n=Array.prototype.find.call(document.querySelectorAll('button[aria-label="Remove bookmark"]'),` +
-        `function(e){return /Show in conversation|No longer shown/.test(e.parentElement.textContent)});if(!n)return null;` +
+        `function(e){return /Show in (?:conversation|session)|No longer shown/.test(e.parentElement.textContent)});if(!n)return null;` +
         `var R=function(e){var r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,r:r.right,b:r.bottom}};` +
         `return{btn:R(n),icon:R(n.querySelector("svg"))}})()`,
     );
@@ -553,7 +585,11 @@ export async function run(ctx) {
         Math.abs(a.icon.x - own.icon.x) < 0.5,
       JSON.stringify({ note: { btn: a.btn, icon: a.icon }, own }),
     );
-    await ctx.shot("selected");
+    await shot("selected");
+  };
+
+  try {
+    for (const look of looks) await pass(look);
   } finally {
     server.close();
   }

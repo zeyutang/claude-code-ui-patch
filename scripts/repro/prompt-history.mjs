@@ -56,7 +56,9 @@
 //             just below the stuck header; a click on an earlier entry jumps
 //             to it like any entry; hiding an earlier entry stores its uuid
 //             and survives a reload; a compaction that happens live adds a
-//             folded entry at its row, reading its summary once it arrives
+//             folded entry at its row, reading its summary once it arrives,
+//             and opened, leaves the compaction whose row reads the same line
+//             folded
 //   resume    a reload that interrupted a running turn in a stitched session
 //             asks the CLI to resume it exactly when a native load would:
 //             a background agent launched before the compaction with no end
@@ -1391,6 +1393,18 @@ export async function run(ctx) {
       cr[cr.length - 1].t ===
         "This session is being continued from a previous conversation that ran out of context. Live.",
       JSON.stringify(cr[cr.length - 1]),
+    );
+    // Its row reads the same line as the manual compaction's (manual, 123k
+    // tokens), and that one stays folded: each keeps a mark of its own.
+    const lines = await json(
+      `[...document.querySelectorAll('details[class*="compact_"]')].map(function(d){return d.querySelector("summary").textContent})`,
+    );
+    check(
+      "compact: the compaction whose row reads the same line stays folded",
+      lines.length === 3 &&
+        lines[1] === lines[2] &&
+        cr.some((r) => r.k === "fold" && r.n === "6–8"),
+      `${JSON.stringify(lines)} ${cr.map((r) => `${r.k}:${r.n}`).join(" ")}`,
     );
     const want = await rowTop(2);
     await clickRow('.ccup-hist-item[data-i="10"]');

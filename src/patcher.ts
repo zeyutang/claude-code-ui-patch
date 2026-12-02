@@ -12344,9 +12344,14 @@ function jumpMsgSet(c: string, on: boolean): string {
 // order, or a summary header, told by its opening words, which a reopened
 // conversation shows when its earlier turns were not put back. A click lands
 // the row just below the stuck header, or jumps to the header. A row's entry
-// is named by the row's own line (its trigger and token count), since every
-// summary opens with the same words and a row carries no message id, and it
-// gets no delete button.
+// is named by the row's own line (its trigger and token count) and its place
+// among the rows reading the same line, since every summary opens with the
+// same words, a row carries no message id, and rows can read alike: auto
+// compactions fire near one threshold, so their counts repeat, and a row
+// without its details reads "Compacted" alone (from Claude Code 2.1.334 every
+// reopened conversation's row). Named by its line alone, opening one such
+// compaction's fold kept every one of them in view. A row's entry gets no
+// delete button.
 //
 // Every chat entry carries a delete button at its right end once the last turn
 // delete point is in (window.__ccupTurnRewind, see turnRewindWebFind): one
@@ -12627,13 +12632,15 @@ function promptHistBuild(c: string): string | undefined {
     `function legacy(x){return x.h?x.hi+":"+hsh(x.t):""}` +
     `function auto(x){return!!x.c||!x.t.trim()||AUTO.test(x.t)}` +
     // The list's items: the chat's headers and compaction rows in document
-    // order, a compaction (a row, or a summary header) an entry like any.
-    `function assemble(hs,cs){var it=[],nodes=[],i,n=0,nd,h,u,s;` +
+    // order, a compaction (a row, or a summary header) an entry like any, a
+    // row's named by its line and its place among the rows reading it.
+    `function assemble(hs,cs){var it=[],nodes=[],i,n=0,nd,h,u,s,ln,seen=Object.create(null);` +
     `for(i=0;i<hs.length;i++)nodes.push({h:hs[i],hi:i});for(i=0;i<cs.length;i++)nodes.push({c:cs[i]});` +
     `nodes.sort(function(a,b){var x=a.h||a.c,y=b.h||b.c;return x===y?0:x.compareDocumentPosition(y)&4?-1:1});` +
     `itemOfH=[];lastH=-1;` +
     `for(i=0;i<nodes.length;i++){nd=nodes[i];` +
-    `if(nd.c){it.push({k:"p",c:1,key:"c:"+hsh(rowLine(nd.c)),t:rowText(nd.c),h:null,el:nd.c,n:0});continue}` +
+    `if(nd.c){ln=rowLine(nd.c);seen[ln]=(seen[ln]||0)+1;` +
+    `it.push({k:"p",c:1,key:"c:"+hsh(ln)+"."+(seen[ln]-1),t:rowText(nd.c),h:null,el:nd.c,n:0});continue}` +
     `h=nd.h;u=h.getAttribute("data-ccup-uuid")||"";s=txt(h);itemOfH[nd.hi]=it.length;` +
     `if(s.indexOf(SUMP)===0){it.push({k:"p",c:1,u:u,t:s,h:h,hi:nd.hi,n:0});continue}` +
     `lastH=it.length;it.push({k:"p",u:u,t:s,h:h,hi:nd.hi,n:0})}` +

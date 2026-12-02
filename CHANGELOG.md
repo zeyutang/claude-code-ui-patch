@@ -4,6 +4,7 @@
 
 - In the new look, a code block's copy button also stays in view while you scroll a reply that holds math, as it does in other replies (always applied).
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) shows a quieter label until hovered, and a reply's timestamp no longer shows through it.
+- In the prompt history, opening a compaction's fold shows that compaction alone rather than every compaction of the conversation, and those it had brought into view fold again (`chatPromptHistoryButton` and `newLook.chatPromptHistoryButton`).
 
 ## 1.8.2
 

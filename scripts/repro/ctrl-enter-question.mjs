@@ -10,6 +10,10 @@
 //            answers button) Cmd+Enter or Ctrl+Enter sends the answers, as
 //            "1" does; with a question unanswered it sends nothing and picks
 //            or toggles nothing, and Shift+Cmd+Enter is no send
+//   guard    in the new look, on a card that came up while a fold in the
+//            transcript had focus, Cmd+Enter still sends, from an option and
+//            from the "Other" box, while plain Enter is refused (the look
+//            refuses every key but a digit there, and the chord is "1")
 //   errors   no send throws: since Claude Code 2.1.331 the accept call reads
 //            the key event, and a send without one threw there
 //   setting  with Claude Code's useCtrlEnterToSend off, the chord does
@@ -20,6 +24,10 @@
 //   native   the canaries: natively the chord sends nothing from the "Other"
 //            box or a picked option (once they send, Claude Code has taken
 //            the chord on itself)
+// Every check runs in each look the install ships: the old look, and the new
+// look (newLook.css, Claude Code 2.1.333 and later), whose page carries
+// data-look="new" and runs CCUP's copy of the script when an apply has
+// derived one (ccup-new-look.js).
 //
 //   node scripts/cdp-driver.mjs scripts/repro/ctrl-enter-question.mjs 520 760
 //
@@ -29,7 +37,7 @@
 // the live one with this point's fragments stripped. The live bundle is found
 // under ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE
 // (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -107,10 +115,30 @@ const TWO = [
   },
 ];
 
+// A Bash call whose 40 lines of output the chat folds behind a "more lines"
+// button, for the checks on a card that comes up while that button has focus.
+const FOLD_MESSAGES = `
+  { type: "assistant", uuid: "8b2d1f63-0000-4000-8000-000000000002", session_id: R,
+    parent_tool_use_id: null, timestamp: new Date(NOW - 50e3).toISOString(),
+    message: { id: "msg_fold", type: "message", role: "assistant", model: "claude-fable-5",
+      content: [{ type: "tool_use", id: "toolu_fold", name: "Bash",
+        input: { command: "ls /tmp", description: "List the temp directory" } }],
+      stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1 } } },
+  { type: "user", uuid: "8b2d1f63-0000-4000-8000-000000000003", session_id: R,
+    parent_tool_use_id: null, timestamp: new Date(NOW - 45e3).toISOString(),
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_fold",
+      content: Array.from({ length: 40 }, (_, i) => "line " + i).join(String.fromCharCode(10)) }] } },`;
+
 // The stub host, as in card-text.mjs, with the native useCtrlEnterToSend set
 // by the page's ctrl parameter and every posted message kept in __posted,
-// and page errors (an unhandled rejection included) in __errors.
-const page = (mode, ctrl) => `<!doctype html><html><head><meta charset="utf-8">
+// and page errors (an unhandled rejection included) in __errors. The server
+// serves the look's own sheet as index.css.
+const page = (
+  mode,
+  ctrl,
+  look,
+  fold,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/index.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
@@ -118,20 +146,23 @@ const page = (mode, ctrl) => `<!doctype html><html><head><meta charset="utf-8">
 --vscode-font-family:system-ui;--vscode-font-size:13px;--vscode-foreground:#cccccc;
 --vscode-sideBar-background:#181818;color-scheme:dark}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="vscode-dark">
+</style></head><body class="vscode-dark"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script>
 window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
 window.__posted = []; window.__errors = [];
-addEventListener("error", (e) => __errors.push(String(e.message || e.error)));
+// Chromium's notice for a ResizeObserver whose callback resizes what it
+// watches is no exception, and the new look's boot raises it natively.
+addEventListener("error", (e) => /^ResizeObserver loop/.test(e.message) ||
+  __errors.push(String(e.message || e.error)));
 addEventListener("unhandledrejection", (e) =>
   __errors.push(String((e.reason && (e.reason.message || e.reason)) || e.reason)));
 const R = "${R}", NOW = Date.now();
 const MESSAGES = [
   { type: "user", uuid: "8b2d1f63-0000-4000-8000-000000000001", session_id: R,
     parent_tool_use_id: null, timestamp: new Date(NOW - 60e3).toISOString(),
-    message: { role: "user", content: [{ type: "text", text: "Set up the key." }] } },
+    message: { role: "user", content: [{ type: "text", text: "Set up the key." }] } },${fold ? FOLD_MESSAGES : ""}
 ];
 const SESSION = { id: R, summary: "Key setup", customTitle: "Key setup",
   lastModified: NOW, lastActivity: NOW, archived: false, fileSize: 4096,
@@ -176,6 +207,12 @@ window.acquireVsCodeApi = () => ({
         resp = { type: "get_session_response",
           messages: r.sessionId === R ? MESSAGES : [], sessionDiffs: [] };
         break;
+      case "get_code_colors":
+        // The new look follows the theme's code colors; none keeps the
+        // page's own (an empty answer threw there).
+        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false,
+          thumbColors: {} };
+        break;
     }
     deliver({ type: "response", requestId: msg.requestId, response: resp });
   },
@@ -197,21 +234,44 @@ const CTRL = 2;
 const META = 4;
 const SHIFT = 8;
 
+// Each look the install ships, with the script and the sheet it loads: the
+// new look runs CCUP's derived copy where an apply has written one.
+function looksOf(dir) {
+  const looks = { old: { js: "index.js", css: "index.css" } };
+  if (existsSync(join(dir, "newLook.css")))
+    looks.new = {
+      js: existsSync(join(dir, "ccup-new-look.js"))
+        ? "ccup-new-look.js"
+        : "index.js",
+      css: "newLook.css",
+    };
+  return looks;
+}
+
 export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
-  const live = readFileSync(join(dir, "index.js"), "utf8");
+  console.log(`live bundle: ${dir}`);
+  let ok = true;
+  for (const [look, files] of Object.entries(looksOf(dir)))
+    if (!(await suite(ctx, P, dir, look, files))) ok = false;
+  return ok;
+}
+
+// Every check, in one look.
+async function suite(ctx, P, dir, look, files) {
+  const live = readFileSync(join(dir, files.js), "utf8");
   const native = P.uceWebview(live, false);
   const patched = P.uceWebview(live, true);
-  const css = readFileSync(join(dir, "index.css"), "utf8");
+  const css = readFileSync(join(dir, files.css), "utf8");
   const cls = (key) =>
     native.match(new RegExp(`[,{]${key}:"(${key}_[-\\w]+)"`))?.[1];
-  console.log(`live bundle: ${dir}`);
+  console.log(`${look} look: ${files.js}, ${files.css}`);
 
   let ok = true;
   const check = (name, cond, detail) => {
     console.log(
-      `${cond ? "PASS" : "FAIL"}  ${name}${detail !== undefined ? `  (${detail})` : ""}`,
+      `${cond ? "PASS" : "FAIL"}  ${look} look: ${name}${detail !== undefined ? `  (${detail})` : ""}`,
     );
     if (!cond) ok = false;
     return cond;
@@ -260,7 +320,14 @@ export async function run(ctx) {
     } else
       res
         .writeHead(200, head("text/html"))
-        .end(page(q.get("mode") ?? "native", q.get("ctrl") !== "0"));
+        .end(
+          page(
+            q.get("mode") ?? "native",
+            q.get("ctrl") !== "0",
+            look,
+            q.get("fold") === "1",
+          ),
+        );
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -319,14 +386,17 @@ export async function run(ctx) {
   const QT = `.${cls("questionTextLarge")}`;
   const FEEDBACK = `.${cls("rejectMessageInput")}`;
   const HEADER = `.${cls("permissionRequestHeader")}`;
-  // The card's primary button, by its label in question mode.
+  // The card's primary button, by its label in question mode (the new look
+  // says "Submit answer" for a single question since 2.1.334).
   const PRIMARY =
     `[...document.querySelectorAll(${JSON.stringify(`.${cls("permissionRequestContainer")} button`)})]` +
-    `.find(function(b){return /Submit answers/.test(b.textContent)})`;
+    `.find(function(b){return /Submit answers?/.test(b.textContent)})`;
 
   let rid = 0;
-  const boot = async (mode, ctrl = true) => {
-    await ctx.navigate(`${base}?mode=${mode}&ctrl=${ctrl ? 1 : 0}`);
+  const boot = async (mode, ctrl = true, fold = false) => {
+    await ctx.navigate(
+      `${base}?mode=${mode}&ctrl=${ctrl ? 1 : 0}${fold ? "&fold=1" : ""}`,
+    );
     if (
       !(await until(`!!document.querySelector('[aria-label="Message input"]')`))
     )
@@ -354,6 +424,21 @@ export async function run(ctx) {
       { command: "ls -la /tmp", description: "List the temp directory" },
       HEADER,
     ));
+  // The question card, raised while the transcript's "more lines" button
+  // (the folded Bash output) has focus.
+  const UNFOLD = "[data-unfold]";
+  const askFolded = async (questions) =>
+    (await boot("patched", true, true)) &&
+    !!(await until(`!!document.querySelector(${JSON.stringify(UNFOLD)})`)) &&
+    (await ctx.evaluate(
+      `(function(){var e=document.querySelector(${JSON.stringify(UNFOLD)});` +
+        `e.focus();return document.activeElement===e})()`,
+    )) &&
+    (await raise("AskUserQuestion", { questions }, OPTION));
+  const cardText = () =>
+    ctx.evaluate(
+      `(document.querySelector(${JSON.stringify(`.${cls("permissionRequestContainer")}`)})||{}).textContent||""`,
+    );
   // What the card answered: its result, or null while it has not.
   const answer = () =>
     json(
@@ -528,6 +613,52 @@ export async function run(ctx) {
       `${st.focus} ${JSON.stringify(a?.updatedInput?.answers)}`,
     );
 
+    // A card that comes up while a fold in the transcript has focus: the new
+    // look (2.1.333 on) refuses every key but a digit there until focus
+    // moves, as an Enter was meant for the fold, and the chord answers as
+    // "1" does. The old look has neither the fold button nor the guard.
+    if (
+      look === "new" &&
+      check(
+        'guard: the card comes up while the "more lines" button has focus',
+        await askFolded(ONE),
+      )
+    ) {
+      await click(await option(0));
+      await ctx.evaluate(`void ${PRIMARY}.focus()`);
+      await enter();
+      const said = await cardText();
+      check(
+        "guard: plain Enter on the Submit button is refused, as natively",
+        (await answer()) === null && /Key ignored/.test(said),
+        said.slice(0, 160),
+      );
+      await enter(META);
+      a = await answer();
+      check(
+        "guard: Cmd+Enter there sends the picked option, as 1 does",
+        a?.updatedInput?.answers?.[ONE[0].question] === "Keychain",
+        JSON.stringify(a?.updatedInput?.answers ?? a),
+      );
+      if (
+        check(
+          "guard: a second card comes up over the focused button",
+          await askFolded(ONE),
+        )
+      ) {
+        await click(await option(2));
+        await type("in a file");
+        await enter(META);
+        a = await answer();
+        check(
+          'guard: Cmd+Enter in the "Other" box sends the typed answer',
+          a?.updatedInput?.answers?.[ONE[0].question] === "in a file",
+          JSON.stringify(a?.updatedInput?.answers ?? a),
+        );
+        await errorsNone("guard");
+      }
+    }
+
     // The native setting off: the chord stays native.
     await ask("patched", ONE, false);
     await click(await option(0));
@@ -576,7 +707,7 @@ export async function run(ctx) {
       JSON.stringify(a),
     );
     await errorsNone("feedback");
-    await ctx.shot("ctrl-enter-question");
+    await ctx.shot(`ctrl-enter-question-${look}`);
 
     const err = await ctx.evaluate(
       `document.getElementById("claude-error").textContent`,

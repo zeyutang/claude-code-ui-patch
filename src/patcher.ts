@@ -18234,11 +18234,12 @@ function planSendSet(c: string, on: Record<Look, boolean>): string {
 //   natively and Cmd/Ctrl+Enter keeps submitting (which it already did: the
 //   native condition never checked modifiers).
 // - The question component receives no context prop at all, so the
-//   AskUserQuestion render site (the one `permissionRequest` method whose body
-//   is exactly `return b(Comp,{input,onInputChange,options})`) threads it
-//   through as a `ccupCtx` prop, the component signature picks it up as
-//   `ccupQCtx`, and the "Other" box's Enter branch (preventDefault + advance to
-//   the next question) runs only without the setting or with a modifier held.
+//   AskUserQuestion render site (the one `permissionRequest` method returning
+//   `b(Comp,{input,onInputChange,options})`, since 2.1.334 as an argument of
+//   the new look's wrapper call) threads it through as a `ccupCtx` prop, the
+//   component signature picks it up as `ccupQCtx`, and the "Other" box's
+//   Enter branch (preventDefault + advance to the next question) runs only
+//   without the setting or with a modifier held.
 //   Plain Enter then falls through to a native newline; the handler's existing
 //   stopPropagation (any unmodified key) already keeps the container's own
 //   Enter/digit shortcuts out of the way while typing. When the modifier chord
@@ -18259,8 +18260,12 @@ function planSendSet(c: string, on: Record<Look, boolean>): string {
 //   The keydown is handed to the accept call, which since 2.1.331 reads it to
 //   tell a key from a click (its guards refuse a keyboard answer right after
 //   VS Code's own Find, and since 2.1.332 one typed in a burst of keys), so
-//   the chord meets the same guards as the native "1" and Enter answers. An
-//   accept called with no event threw there, and the chord did nothing.
+//   the chord meets the same guards as the native "1" answer. An accept
+//   called with no event threw there, and the chord did nothing. Its key
+//   reads "1" (UCE_AS_ONE): the new look's guard (2.1.333 on) refuses every
+//   key but a digit on a card that came up while focus sat on a transcript
+//   fold, until focus moves, since an Enter there was meant for the fold, and
+//   with the real key it refused the chord as well ("Key ignored").
 // - Elsewhere in a question card (an option row, the Submit answers button,
 //   a question tab) the chord is that "1": a capture-phase handler on the
 //   card's container takes it before the option row, which would otherwise
@@ -18313,6 +18318,9 @@ const UCE_PERM_KEYS = ["request", "context", "onPermissionModeChange"];
 // far ahead of a render site its class may start.
 const UCE_PARAMS_REACH = 2000;
 const UCE_CLASS_REACH = 200000;
+// The chord's keydown as the accept is handed it, its key reading "1", so the
+// chord answers as the "1" key does (see the header above).
+const UCE_AS_ONE = 'Object.create(ccupE,{key:{value:"1"}})';
 
 // `ev.key==="Enter"&&!ev.shiftKey`, in either operand order and with the
 // comparison written either way round.
@@ -18531,8 +18539,11 @@ function uceBuild(c: string): string | null {
   const { k, branch, gate, advance } = keys[0];
   if (bindingSite(advance, opts, q) !== q) return null;
 
-  // The render site: the call rendering that same component, returned from a
-  // class's permissionRequest method and handed that method's params.
+  // The render site: the call rendering that same component in what a class's
+  // permissionRequest method returns, handed that method's params. It is the
+  // returned call itself through 2.1.333, and from 2.1.334 an argument of the
+  // call that wraps it for the new look (`return W(qs,allowed,b(Comp,{...}))`,
+  // W returning its last argument as it is in the old look).
   const renders: { cls: N; obj: N; ctx: string }[] = [];
   const tok = `(${qName},`;
   for (let i = c.indexOf(tok); i >= 0; i = c.indexOf(tok, i + 1)) {
@@ -18547,22 +18558,24 @@ function uceBuild(c: string): string | null {
       if (n.computed || idName(n.key) !== "permissionRequest") return false;
       if (!(m.start <= at && at < m.end)) return false;
       const ps: (string | null)[] = m.params.map(idName);
-      walk(m.body, (r) => {
-        if (r !== m.body && isFn(r)) return false;
-        if (r.type !== "ReturnStatement" || r.argument?.start !== at) return;
-        const call = r.argument;
-        const obj = call.type === "CallExpression" ? call.arguments[1] : null;
-        if (
-          idName(call.arguments?.[0]) === qName &&
-          hasKeys(obj, UCE_Q_KEYS) &&
-          ps.length >= 4 &&
-          ps[0] &&
-          UCE_Q_KEYS.every(
-            (key, j) => idName(propOf(obj, key)!.value) === ps[j + 1],
-          ) &&
-          bindingSite(obj, ps[0], m) === m
-        )
-          renders.push({ cls, obj, ctx: ps[0] });
+      walkOwn(m.body, (r) => {
+        if (r.type !== "ReturnStatement" || !r.argument) return;
+        walkOwn(r.argument, (call) => {
+          if (call.type !== "CallExpression" || call.start !== at) return;
+          const obj = call.arguments[1];
+          if (
+            idName(call.arguments[0]) === qName &&
+            hasKeys(obj, UCE_Q_KEYS) &&
+            ps.length >= 4 &&
+            ps[0] &&
+            UCE_Q_KEYS.every(
+              (key, j) => idName(propOf(obj, key)!.value) === ps[j + 1],
+            ) &&
+            bindingSite(obj, ps[0], m) === m
+          )
+            renders.push({ cls, obj, ctx: ps[0] });
+        });
+        return false;
       });
       return false;
     });
@@ -18681,7 +18694,7 @@ function uceBuild(c: string): string | null {
     `var ccupT=ccupE.target;if(ccupT&&(ccupT.isContentEditable||` +
     `ccupT.tagName==="INPUT"||ccupT.tagName==="TEXTAREA"))return;` +
     `ccupE.preventDefault();ccupE.stopPropagation();` +
-    `if(!ccupE.repeat&&!${btn.pending}&&${btn.answered})${btn.accept}(ccupE)}`;
+    `if(!ccupE.repeat&&!${btn.pending}&&${btn.answered})${btn.accept}(${UCE_AS_ONE})}`;
 
   const edits: Edit[] = [
     uceEdit("render", appendProp(render.obj, `ccupCtx:${render.ctx}`)),
@@ -18701,7 +18714,7 @@ function uceBuild(c: string): string | null {
       "submit",
       appendProp(
         content,
-        `ccupSubmit:(ccupE)=>{if(${btn.pending}||!${btn.answered})return!1;return ${btn.accept}(ccupE),!0}`,
+        `ccupSubmit:(ccupE)=>{if(${btn.pending}||!${btn.answered})return!1;return ${btn.accept}(${UCE_AS_ONE}),!0}`,
       ),
     ),
     uceEdit("perm", {

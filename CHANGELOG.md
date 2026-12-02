@@ -5,6 +5,7 @@
 - Working again on Claude Code 2.1.334 and later:
   - a reopened conversation's compaction rows showing whether the compaction was automatic or manual, and from how many tokens
   - bookmark notes in the Bookmarks pane
+- The new look's set leaves out last turn delete, so its prompt history list (`newLook.chatPromptHistoryButton`) has no delete buttons.
 - In the new look, a code block's copy button stays in view while you scroll, wherever the pointer is, in a reply that holds math too (always applied).
 - With the scroll-to-bottom, jump or prompt history buttons on, the input box's menus (add, slash commands, model, mode) open at full height again: in the new look they had shrunk to about one row, and in the old look the mode menu had.
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) shows a quieter label until hovered, and a reply's timestamp no longer shows through it.

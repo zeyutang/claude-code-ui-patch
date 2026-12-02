@@ -133,7 +133,8 @@ function lookKey(key: string, look: Look = settingsLook): string {
 // out natively and does not restyle: behavior it lacks, and fixes it needs,
 // each worked out for that look where its build says so. A fix that every
 // build with the look makes needless (the input box redraw and the diff card
-// release, both native by 2.1.333) stays out.
+// release, both native by 2.1.333) stays out, and so does the last turn
+// delete, whose place the look's own queue takes for a message still waiting.
 const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   // Settings.
   "replyEm",
@@ -175,8 +176,6 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "untitledStays",
   "busyStamp",
   "mathSpans",
-  "turnRewind",
-  "turnRewindHost",
   "compactStitch",
   "compactStitchHost",
   "compactStitchCut",

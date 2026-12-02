@@ -81,7 +81,6 @@ Always applied                         # no setting; installing this patch is th
    ├── session view on return          # a session you go back to shows where you left it
    ├── selection on a session switch   # a session you switch to shows your current selection
    ├── inline math spans               # fix for math rendering
-   ├── last turn delete                # prompt history: delete the last turn within 30s
    ├── compacted history               # a reopened session shows its turns from before compactions
    ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
    ├── file link reveal                # a file link goes to the file's open tab in any group
@@ -233,5 +232,5 @@ This extension works with that setup and can itself stay in the default host.
   Matches count from the latest message, so `Enter` steps back toward the start of the conversation and `Shift`+`Enter` forward.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
-- Last turn delete in the prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
+- Last turn delete in the old look's prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.

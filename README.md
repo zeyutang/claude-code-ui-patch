@@ -45,8 +45,8 @@ Chat Panel and Tab                     # settings under newLook.*, chat history 
    ├── chatHistoryFontSizeEm           # agent response, em of chat.fontSize, 0 -> native (1em)
    │      └── chatCodeFontSizeEm       # its code, em of chat.fontSize, 0 -> native
    ├── chatHistoryFontFamily           # agent response font, empty -> native
-   └── chatInputHistoryMarkdown        # sent messages: code, bold, italic, lists as Markdown, if On
-                                       #   (Claude Code 2.1.334+ draws the code itself)
+   └── chatInputHistoryMarkdown        # sent messages in Markdown, if On: code, bold, italic,
+                                       #   lists, quotes (Claude Code 2.1.334+ draws the code itself)
 
 Behavior                               # settings under newLook.*, e.g. newLook.chatFindBar
    ├── chatFindBar                     # working Cmd/Ctrl+F find bar in the chat, if On

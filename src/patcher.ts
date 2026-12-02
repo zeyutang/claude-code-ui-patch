@@ -19966,7 +19966,7 @@ function rawMdCssBuild(css: string): string | undefined {
 // of the text with @-mentions made file chips, for the message in the
 // transcript and for the one-line preview a pinned message shows. When ON a
 // message reads a very small Markdown: fenced code blocks, inline code,
-// **bold**, *italic*, and bullet and numbered lists. Headings, quotes and
+// **bold**, *italic*, bullet and numbered lists, and quotes. Headings and
 // links stay the text you typed. Emphasis is stricter than CommonMark: a run
 // of asterisks opens only at the start of a word and closes only at the end
 // of one, so 2*3*4, x**2 and *args, **kwargs stay as typed, and underscores
@@ -19987,6 +19987,15 @@ function rawMdCssBuild(css: string): string | undefined {
 // CommonMark would take it as a lazy continuation: a chat message's lines
 // are as typed. A list takes a line break, so the one-line preview of a
 // pinned message, whose lines Claude Code folds into one, never reads one.
+//
+// Quotes. A line opening with `>` and a blank (or nothing after it), indented
+// at most 3 spaces, is a quote's line, and the lines in a row so marked make
+// one quote, which reads what follows the marks as a message does: its lines,
+// its lists, and a quote nested in it (`> > `). A line without the mark,
+// blank or not, ends it, with no lazy continuation, as with lists. The mark
+// asks for the blank after `>`, so `>>>` (a REPL's prompt) and `>text` stay
+// as typed; a fence inside a quote stays as typed too, and a quote, like a
+// list, takes a line break.
 //
 // Claude Code 2.1.334 draws the code in a message you typed itself
 // (PromptCode, which marks inline code and fences in the linkifier's nodes,
@@ -20035,10 +20044,11 @@ const USERMD_BUBBLE_RE = /\.userMessage_([-\w]+)\{white-space:pre-wrap/;
 // indent, the blank lines a block takes in) goes in hidden spans, so the
 // message's text content is the text as typed (the prompt history reads it),
 // while a search and a copy, which keep to what is shown, leave them out. A
-// list is `ul` or `ol` elements (the item numbers are the browser's), built
-// from the inside out, so no element changes once made. The top level stays
-// a flat list whose untouched text is whole strings, as the look's own pass
-// over a message's strings wants them (it marks runs of blank lines there).
+// list is `ul` or `ol` elements (the item numbers are the browser's) and a
+// quote a `blockquote`, each built from the inside out, so no element changes
+// once made. The top level stays a flat list whose untouched text is whole
+// strings, as the look's own pass over a message's strings wants them (it
+// marks runs of blank lines there).
 export const ccupUserMdWeb = (
   nodes: any,
   mode: string | false,
@@ -20058,9 +20068,16 @@ export const ccupUserMdWeb = (
   // blanks before its text. A thematic break of bullets is no item.
   const itemRe = /^([ \t]*)(?:[*+-]|(\d{1,9})[.)])[ \t]+(?=\S)/u;
   const ruleRe = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
+  // A quote's mark: `>` and a blank, or the line's end, at most 3 spaces in.
+  const quoteRe = /^ {0,3}>(?:[ \t]|$)/u;
   const lists =
-    flat.includes("\n") && /^[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+\S/mu.test(flat);
-  if (flat.length > 20000 || !(lists || (all ? /[`*~]/ : /\*/).test(flat)))
+    flat.includes("\n") &&
+    /^(?: {0,3}>[ \t])*[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+\S/mu.test(flat);
+  const quotes = flat.includes("\n") && /^ {0,3}>(?:[ \t]|$)/mu.test(flat);
+  if (
+    flat.length > 20000 ||
+    !(lists || quotes || (all ? /[`*~]/ : /\*/).test(flat))
+  )
     return nodes;
   const word = /[\p{L}\p{N}_]/u;
   const space = /\s/u;
@@ -20254,12 +20271,17 @@ export const ccupUserMdWeb = (
       text: s + m[0].length,
     };
   };
-  // The list whose first item is line q of `ls`, drawn into `into`. It
-  // returns the last line it takes. Each open list keeps its marker's
-  // column, its first number, the items made so far and the one being
-  // filled. A line's newline goes where its text went, hidden, unless the
-  // next line goes on with the same item, which then breaks there as typed.
-  const list = (ls: [number, number][], q: number, into: any[]): number => {
+  // The list whose first item is line q of `ls` (lines as `blocks` takes
+  // them), drawn into `into`. It returns the last line it takes. Each open
+  // list keeps its marker's column, its first number, the items made so far
+  // and the one being filled. A line's newline goes where its text went,
+  // hidden, unless the next line goes on with the same item, which then
+  // breaks there as typed.
+  const list = (
+    ls: [number, number, number][],
+    q: number,
+    into: any[],
+  ): number => {
     type Open = {
       ind: number;
       num: number;
@@ -20293,20 +20315,20 @@ export const ccupUserMdWeb = (
       );
     };
     const blankAt = (r: number): boolean =>
-      !flat.slice(ls[r][0], ls[r][1]).trim();
+      !flat.slice(ls[r][1], ls[r][2]).trim();
     let last = q;
     let nl = -1;
     let nlIn: any[] = into;
     let gap = false;
     for (let r = q; r < ls.length; r++) {
-      const [s, e] = ls[r];
+      const [a, s, e] = ls[r];
       if (blankAt(r)) {
         let t = r + 1;
         while (t < ls.length && blankAt(t)) t++;
         if (
           t >= ls.length ||
-          (!itemAt(ls[t][0], ls[t][1]) &&
-            columns(lead(ls[t][0], ls[t][1])) <= open[0].ind)
+          (!itemAt(ls[t][1], ls[t][2]) &&
+            columns(lead(ls[t][1], ls[t][2])) <= open[0].ind)
         )
           break;
         gap = true;
@@ -20341,8 +20363,10 @@ export const ccupUserMdWeb = (
         let d = open.length - 1;
         while (d > 0 && open[d].ind >= ind) d--;
         const to = open[d].item;
-        if (to === nlIn) keep(nl, s, to);
-        else hide(nl, s, nlIn);
+        if (to === nlIn) {
+          keep(nl, a, to);
+          hide(a, s, to);
+        } else hide(nl, s, nlIn);
         while (open.length - 1 > d) closeList();
         const text = s + lead(s, e).length;
         hide(s, text, to);
@@ -20356,22 +20380,51 @@ export const ccupUserMdWeb = (
     while (open.length) closeList();
     return last;
   };
-  // Lines [a, b) of prose: each line's code spans and emphasis and its
-  // newline as typed, and its lists drawn as blocks, the newlines and blank
-  // lines around each giving way to the list's margin. Returns whether the
-  // text ends in a list, whose newline after it is the caller's to hide.
-  const prose = (a: number, b: number): boolean => {
-    const ls: [number, number][] = [];
-    for (let i = a; i <= b;) {
-      let e = flat.indexOf("\n", i);
-      if (e < 0 || e > b) e = b;
-      ls.push([i, e]);
-      i = e + 1;
+  // The length of the quote's mark opening line [s, e), or 0.
+  const quoteAt = (s: number, e: number): number => {
+    const m = quotes ? quoteRe.exec(flat.slice(s, e)) : null;
+    return m ? m[0].length : 0;
+  };
+  // The quote whose first line is line q of `ls`, drawn into `into`: the
+  // lines in a row with the mark, read past it as a message's lines are, in
+  // a blockquote. It returns the last line it takes. A line's marks (its
+  // quotes' and its own) go hidden where its text starts, the first line's
+  // inside the quote.
+  const quote = (
+    ls: [number, number, number][],
+    q: number,
+    into: any[],
+  ): number => {
+    const inner: [number, number, number][] = [];
+    let r = q;
+    for (; r < ls.length; r++) {
+      const [a, s, e] = ls[r];
+      const m = quoteAt(s, e);
+      if (!m) break;
+      inner.push([r === q ? s : a, s + m, e]);
     }
+    const kids: any[] = [];
+    blocks(inner, kids);
+    into.push(
+      jsx(
+        "blockquote",
+        { className: "ccup-md-quote", children: kids },
+        "q" + key++,
+      ),
+    );
+    return r - 1;
+  };
+  // Lines `ls` of a message or a quote, each its start, where its text
+  // starts (past its quotes' marks) and its end: each line's code spans and
+  // emphasis and its newline as typed, and its lists and quotes drawn as
+  // blocks, the newlines and blank lines around each giving way to the
+  // block's margin. Returns whether the lines end in a block, whose newline
+  // after it is the caller's to hide.
+  const blocks = (ls: [number, number, number][], into: any[]): boolean => {
     const blankAt = (r: number): boolean =>
-      !flat.slice(ls[r][0], ls[r][1]).trim();
+      !flat.slice(ls[r][1], ls[r][2]).trim();
     const opens = (r: number): boolean => {
-      const it = lists ? itemAt(ls[r][0], ls[r][1]) : null;
+      const it = lists ? itemAt(ls[r][1], ls[r][2]) : null;
       return !!it && (it.num < 0 || it.num === 1 || r === 0 || blankAt(r - 1));
     };
     let pend = -1;
@@ -20379,25 +20432,38 @@ export const ccupUserMdWeb = (
     for (let r = 0; r < ls.length;) {
       let t = r;
       while (t < ls.length && blankAt(t)) t++;
-      if (t < ls.length && opens(t)) {
-        hide(pend < 0 ? ls[r][0] : pend, ls[t][0], out);
-        const end = list(ls, t, out);
+      const q = t < ls.length && quoteAt(ls[t][1], ls[t][2]) > 0;
+      if (t < ls.length && (q || opens(t))) {
+        hide(pend < 0 ? ls[r][0] : pend, ls[t][1], into);
+        const end = q ? quote(ls, t, into) : list(ls, t, into);
         let u = end + 1;
         while (u < ls.length && blankAt(u)) u++;
-        hide(ls[end][1], u < ls.length ? ls[u][0] : b, out);
+        hide(ls[end][2], u < ls.length ? ls[u][0] : ls[ls.length - 1][2], into);
         pend = -1;
         block = u >= ls.length;
         r = u;
         continue;
       }
-      const [s, e] = ls[r];
-      if (pend >= 0) keep(pend, s, out);
-      inline(s, e, out);
+      const [a, s, e] = ls[r];
+      if (pend >= 0) keep(pend, a, into);
+      hide(a, s, into);
+      inline(s, e, into);
       pend = e;
       block = false;
       r++;
     }
     return block;
+  };
+  // Lines [a, b) of prose, as `blocks` reads them.
+  const prose = (a: number, b: number): boolean => {
+    const ls: [number, number, number][] = [];
+    for (let i = a; i <= b;) {
+      let e = flat.indexOf("\n", i);
+      if (e < 0 || e > b) e = b;
+      ls.push([i, i, e]);
+      i = e + 1;
+    }
+    return blocks(ls, out);
   };
   // Each line's offset, then the fences by line: in "all" a fence's text
   // drawn as a block and the blank lines around it hidden with its markers,
@@ -20662,7 +20728,16 @@ function userMdCssBuild(css: string): string | undefined {
     `${b} .ccup-md-list>li+li{margin-top:.25em}` +
     `${b} .ccup-md-list>li.ccup-md-gap{margin-top:.65em}` +
     `${b} .ccup-md-list>li::marker{font-variant-numeric:tabular-nums}` +
-    `${b} li li>ul.ccup-md-list{list-style-type:"– "}`
+    `${b} li li>ul.ccup-md-list{list-style-type:"– "}` +
+    // A quote as the look draws one in a response: its bar, inset and ink.
+    `${b} .ccup-md-quote{margin:.35em 0;padding-inline-start:10px;` +
+    "border-inline-start:2px solid var(--app-control-border);" +
+    "color:var(--app-primary-foreground)}" +
+    `${b} .ccup-md-quote .ccup-md-quote{margin:.25em 0}` +
+    `${b} .ccup-md-quote:first-child{margin-top:0}` +
+    `${b} .ccup-md-quote:last-child{margin-bottom:0}` +
+    // A block that opens a quote, past the quote's hidden mark.
+    `${b} .ccup-md-quote>[hidden]:first-child+*{margin-top:0}`
   );
 }
 

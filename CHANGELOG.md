@@ -15,6 +15,7 @@
   - a sent message's Show less lines up with its Show more
   - Bookmarks pane rows keep their note button in line with Remove bookmark
   - with only that scrollbar hidden, the look's own scrollbars hide too
+- With `newLook.chatInputHistoryMarkdown` on, sent messages show `> ` quotes, nested ones included.
 
 ## 1.8.2
 

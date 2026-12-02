@@ -23,7 +23,8 @@
 //   markdown  (1) a sent message shows inline code, bold, italic, a fenced
 //             block, its mention chip, and a bullet list with a nested one
 //             and a numbered list typed all 1., numbered by the browser,
-//             indented and with no blank line around them, (2) its text
+//             indented and with no blank line around them, and a quote with
+//             a nested one in the look's quote bar, (2) its text
 //             content is still the text as typed, (3) asterisks inside words,
 //             underscores and dunders stay as typed, (4) the pinned preview
 //             reads the fence as inline code and draws no list, and (5)
@@ -102,6 +103,8 @@ const MD_TEXT = [
   "  * nested",
   "1. one",
   "1. two",
+  "> a quoted line",
+  "> > a nested quote",
 ].join("\n");
 const LONG =
   "A paragraph long enough to wrap onto a second line in this chat column at the size under test.";
@@ -292,9 +295,25 @@ window.__rt = {
       codeBg: code && getComputedStyle(code).backgroundColor,
       strongWeight: span.querySelector("strong") && getComputedStyle(span.querySelector("strong")).fontWeight,
       pin: pin && { codes: pin.querySelectorAll(".ccup-md-code").length, pre: pin.querySelectorAll(".ccup-md-pre").length,
-        native: pin.querySelectorAll("[data-code]").length, lists: pin.querySelectorAll(".ccup-md-list").length },
+        native: pin.querySelectorAll("[data-code]").length, lists: pin.querySelectorAll(".ccup-md-list").length,
+        quotes: pin.querySelectorAll(".ccup-md-quote").length },
       lists: this.lists(span),
+      quotes: this.quotes(span),
     };
+  },
+  // The message's quotes: each one's text as shown (its nested quotes left
+  // out), whether it sits in another, and its bar and inset.
+  quotes(span) {
+    return [...span.querySelectorAll(".ccup-md-quote")].map((b) => {
+      let t = "";
+      for (const n of b.childNodes) {
+        if (n.nodeType === 3) t += n.textContent;
+        else if (n.nodeType === 1 && !n.hidden && !n.matches(".ccup-md-quote")) t += n.innerText;
+      }
+      const cs = getComputedStyle(b);
+      return { tag: b.tagName.toLowerCase(), nested: !!b.parentElement.closest(".ccup-md-quote"), text: t,
+        bar: cs.borderInlineStartWidth, inset: cs.paddingInlineStart };
+    });
   },
   // The message's lists: each list's tag, start, its items' texts as shown,
   // its marker style and indent, and the gaps around the outermost one.
@@ -670,6 +689,17 @@ export async function run(ctx) {
         !u.inner.includes("1. two"),
       JSON.stringify(u.inner),
     );
+    check(
+      "markdown: a quote with a nested one, in the look's quote bar, its marks hidden",
+      JSON.stringify(
+        u.quotes.map((q) => [q.tag, q.nested, q.text.trim(), q.bar, q.inset]),
+      ) ===
+        JSON.stringify([
+          ["blockquote", false, "a quoted line", "2px", "10px"],
+          ["blockquote", true, "a nested quote", "2px", "10px"],
+        ]) && !u.inner.includes("> a quoted"),
+      JSON.stringify(u.quotes),
+    );
     const nu = n13.user;
     check(
       nocode
@@ -678,6 +708,7 @@ export async function run(ctx) {
       !!u.pin &&
         u.pin.pre === 0 &&
         u.pin.lists === 0 &&
+        u.pin.quotes === 0 &&
         (nocode
           ? u.pin.codes === 0 && u.pin.native === nu?.pin?.native
           : u.pin.codes === 2),
@@ -687,7 +718,11 @@ export async function run(ctx) {
       "markdown: natively the message keeps the text as typed, its emphasis markers shown",
       !!nu &&
         nu.text === MD_TEXT &&
-        nu.codes.length + nu.strong.length + nu.pre.length + nu.lists.length ===
+        nu.codes.length +
+          nu.strong.length +
+          nu.pre.length +
+          nu.lists.length +
+          nu.quotes.length ===
           0 &&
         nu.inner.includes("**fix**"),
     );

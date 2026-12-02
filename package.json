@@ -336,7 +336,7 @@
           "claudeCodeUiPatch.newLook.chatScrollToBottomDot": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show a button above the chat input box's top-right corner that scrolls to the latest message, dimmed when already there. With `#claudeCodeUiPatch.newLook.chatJumpToMessageButtons#` on, the jump buttons line up on its left."
+            "markdownDescription": "Show a button above the chat input box's top-right corner that scrolls to the latest message, dimmed when already there, in place of Claude Code's own Jump to bottom button. With `#claudeCodeUiPatch.newLook.chatJumpToMessageButtons#` on, the jump buttons line up on its left."
           },
           "claudeCodeUiPatch.newLook.chatJumpToMessageButtons": {
             "type": "boolean",

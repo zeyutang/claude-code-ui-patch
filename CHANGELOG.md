@@ -9,6 +9,8 @@
 - In the new look:
   - the buttons above the input box and the session cards below it sit closer to the box
   - the buttons above a permission or question card sit just as close to it, and move aside for the mascot on its top edge
+  - the scroll-to-bottom button (`newLook.chatScrollToBottomDot`) shows in place of Claude Code's own Jump to bottom button
+  - the tips of the buttons above the input box and of the session cards take the look's own tip size and style
   - a session list row's highlight no longer flickers as the pointer crosses its buttons (always applied)
 
 ## 1.8.0

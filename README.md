@@ -59,6 +59,7 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatRawMarkdownButton           # "Show raw Markdown" under a response on hover, if On
    │                                   #   (stays in view above the input box on a long response)
    ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
+   │                                   #   (in place of Claude Code's own Jump to bottom button)
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
    ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
    ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On

@@ -11046,16 +11046,27 @@ export function mathSpansWebview(web: string): string | null {
 // ON state detectable; a marked line that no longer matches the current build
 // (an older patch version) reads as OFF, so the next apply rebuilds it in place
 // or strips it.
-// Custom hover tip shared by the scroll-to-bottom and jump buttons (the find
-// bar carries its own below-the-button variant): the native title tooltip is
-// unreliable inside the webview (long OS delay, often absent), so a small
-// fixed-delay tip shows ABOVE the button (they sit at the viewport's bottom
-// edge). One copy is embedded per toggle line so each stays self-contained;
-// the duplicate CSS rule is byte-identical and harmless. A cursor hidden by
-// typing never arms it, since no mouseenter gets past window while the cursor
-// is hidden (see hiddenCursorWatchBuild).
-const HOVER_TIP_CSS =
-  ".ccup-hover-tip{position:fixed;display:none;padding:2px 8px;border:1px solid var(--vscode-editorHoverWidget-border,var(--vscode-widget-border,#454545));border-radius:4px;background:var(--vscode-editorHoverWidget-background,var(--vscode-editorWidget-background,#252526));color:var(--vscode-editorHoverWidget-foreground,var(--vscode-editorWidget-foreground,#cccccc));font-size:11px;white-space:nowrap;z-index:1300;pointer-events:none;box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.36))}";
+// Custom hover tip shared by the scroll-to-bottom and jump buttons, the
+// prompt history button and the session cards (the find bar carries its own
+// below-the-button variant): the native title tooltip is unreliable inside
+// the webview (long OS delay, often absent), so a small fixed-delay tip shows
+// ABOVE the button (they sit at the viewport's bottom edge). One copy is
+// embedded per toggle line so each stays self-contained; the duplicate CSS
+// rule is byte-identical and harmless, each look's file holding that look's.
+// A cursor hidden by typing never arms it, since no mouseenter gets past
+// window while the cursor is hidden (see hiddenCursorWatchBuild).
+// The old look draws it in the editor hover's colors at 11px. The new look
+// draws a tip of its own for whatever carries a title there, and the tip
+// takes that one's box: its text size (the look's secondary size, 12/13 of
+// chat.fontSize), padding, line height, hairline, corner, fill and shadow,
+// all from the look's own variables on <body>, where the tip mounts.
+const HOVER_TIP_CSS: Record<Look, string> = {
+  old: ".ccup-hover-tip{position:fixed;display:none;padding:2px 8px;border:1px solid var(--vscode-editorHoverWidget-border,var(--vscode-widget-border,#454545));border-radius:4px;background:var(--vscode-editorHoverWidget-background,var(--vscode-editorWidget-background,#252526));color:var(--vscode-editorHoverWidget-foreground,var(--vscode-editorWidget-foreground,#cccccc));font-size:11px;white-space:nowrap;z-index:1300;pointer-events:none;box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.36))}",
+  new: ".ccup-hover-tip{position:fixed;display:none;box-sizing:border-box;padding:5px 10px;border:1px solid var(--app-control-border);border-radius:var(--corner-radius-large,8px);background:var(--app-float);color:var(--app-ink-read);font-size:var(--app-font-size-secondary);line-height:1.4;white-space:nowrap;z-index:1300;pointer-events:none;box-shadow:var(--app-menu-shadow)}",
+};
+function hoverTipCss(): string {
+  return HOVER_TIP_CSS[settingsLook];
+}
 const HOVER_TIP_JS =
   `var tip=null,tipT=0;` +
   `function showTip(b,t){if(!tip){tip=document.createElement("div");tip.className="ccup-hover-tip";document.body.appendChild(tip)}` +
@@ -11683,6 +11694,21 @@ const SCROLL_DOT_LINE_RE = /\n?\/\*ccup:scrollDot\*\/[^\n]*/g;
 const SCROLL_DOT_INPUT_HASH_RE = /messageInput:"messageInput_([-\w]+)"/;
 const SCROLL_DOT_CHAT_HASH_RE =
   /messagesContainer:"messagesContainer_([-\w]+)"/;
+// The new look's own jump-to-bottom button (Claude Code 2.1.334 and later), a
+// circle centered above the composer while the view is away from the end,
+// which this button stands in for: while the line is in, the circle stays
+// hidden, so the view never shows both. Hidden by visibility, which the
+// circle's own code reads as not shown: it records where it shows, to take a
+// press landing where it stood a moment before it moved, and records nothing
+// while hidden. Found by its prop, which no line of this patch holds. Nothing
+// in the old look, where the build renders no circle (it sits behind the
+// look's test).
+const NATIVE_JUMP_PROP = '"data-jump-to-bottom":';
+function nativeJumpCss(c: string): string {
+  return settingsLook === "new" && c.includes(NATIVE_JUMP_PROP)
+    ? "button[data-jump-to-bottom]{visibility:hidden!important}"
+    : "";
+}
 
 // The full marked line for this bundle, or undefined when a class-map anchor is
 // gone. Deterministic given the bundle content, so equality against the on-disk
@@ -11714,8 +11740,9 @@ function scrollDotBuild(c: string): string | undefined {
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
     floatCardCss(preq, ".ccup-scroll-btn") +
+    nativeJumpCss(c) +
     dimCss(chat, preq) +
-    HOVER_TIP_CSS;
+    hoverTipCss();
   // Down arrow, drawn with currentColor strokes; single-quoted attributes so the
   // whole markup embeds in a double-quoted JS string below without escaping.
   const arrow =
@@ -11942,7 +11969,7 @@ function jumpMsgBuild(c: string): string | undefined {
     floatStepCss(c) +
     floatCardCss(preq, ".ccup-nav-btn") +
     dimCss(chat, preq) +
-    HOVER_TIP_CSS;
+    hoverTipCss();
   // Chevron up / down (no stem), distinct from the scroll button's stemmed arrow;
   // single-quoted attributes embed in the double-quoted JS strings below unescaped.
   const up =
@@ -12359,7 +12386,7 @@ function promptHistBuild(c: string): string | undefined {
     (settingsLook === "new" && preq
       ? `.ccup-btn-host>.ccup-hist-pane{bottom:calc(${floatCardTop("100%")} + ${gap}px)}`
       : "") +
-    HOVER_TIP_CSS;
+    hoverTipCss();
   // Three bars in currentColor, stroked like the chevrons. Single-quoted
   // attributes embed in the double-quoted JS string below unescaped.
   const bars =
@@ -15297,7 +15324,7 @@ function scardCss(chat: string, look: ScardLook): string {
     ".ccup-card[data-active][data-away]::before,.ccup-card[data-active][data-away]::after{display:none}" +
     ".ccup-card:focus-visible,.ccup-cards-btn:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}" +
     `[data-ccup-cards] .inputContainer_${chat}{bottom:${SCARD_GAP[settingsLook]}px}` +
-    HOVER_TIP_CSS
+    hoverTipCss()
   );
 }
 

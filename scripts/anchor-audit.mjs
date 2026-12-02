@@ -404,7 +404,8 @@ const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
 // to the look's script and that script's to its Monaco pair, the wheel
 // latch's sites for the look's own scrollers, the settings written for that
 // look alone (the response's type and its code's size, the sent messages'
-// Markdown), and the look's copy button pin in a reply holding math.
+// Markdown), and the look's copy button pin in a reply holding math and at
+// rest.
 const NEW_LOOK_MARKERS = [
   ...LOOK_COPY_MARKERS,
   "/*ccup:lookScript*/",
@@ -419,6 +420,7 @@ const NEW_LOOK_MARKERS = [
   "/*ccup:userMdCss*/",
   "/*ccup:copyFit*/",
   "/*ccup:copyFitCss*/",
+  "/*ccup:copyRestCss*/",
   "/*ccup:wheelLatch:sidePane*/",
   "/*ccup:wheelLatch:noticeList*/",
   "/*ccup:wheelLatch:noticeWell*/",

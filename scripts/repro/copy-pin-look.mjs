@@ -4,26 +4,36 @@
 // the view: in a plain reply under a prompt that wraps, in a reply with math
 // that fits, in one whose math is wider than the chat, in a list item, and
 // in an open thinking block. Both bundles, native and patched, are measured
-// with the same scrolls and the pointer on the block, and the checks assert:
+// with the same scrolls, first with the pointer away from every block (at
+// rest), then with it on the block, and the checks assert:
 //   native   the look pins a plain reply's button under the pinned prompt,
 //            and a math reply's button scrolls away with its block (the
-//            canary: once it pins, Claude Code has taken math replies on)
+//            canary: once it pins, Claude Code has taken math replies on),
+//            and at rest the plain reply's button scrolls away too (the
+//            canary of the rest pin)
 //   pinned   patched, the buttons of the plain, list and math blocks sit
 //            under the pinned prompt where the look's own pin puts them,
 //            on top for a click, over real wheel steps too, and the math
 //            block's button stops at its block's end
+//   rest     patched, with the pointer away the same buttons sit under the
+//            pinned prompt by the turn's reach, a stuck one with the look's
+//            fill under it and one at its place without, a hovered one with
+//            the look's own fill alone, and after a typed key hides the
+//            cursor wheel steps over a block keep its button pinned
 //   wide     a reply whose math is wider than the chat keeps its sideways
-//            scroll and its button's native place, a formula coming in too
-//            wide unmarks a pinned root, and its leaving marks it again
-//   think    a thinking block's code keeps the look's own place
+//            scroll and its button's native place, at rest too, a formula
+//            coming in too wide unmarks a pinned root, and its leaving marks
+//            it again
+//   think    a thinking block's code keeps the look's own place, at rest too
 //   errors   nothing threw
 //
 //   node scripts/cdp-driver.mjs scripts/repro/copy-pin-look.mjs 600 700
 //
 // The patched files served are the compiled patcher's own output for the
-// live install (copyFitWebview, out/, so compile first), so the scenario runs
-// exactly what an apply writes and doubles as the drift canary. The native
-// ones are the live ones with this point's lines stripped. The live bundle is
+// live install (copyFitWebview and copyRestWebview, out/, so compile first),
+// so the scenario runs exactly what an apply writes and doubles as the drift
+// canary. The native ones are the live ones with these points' lines
+// stripped. The live bundle is
 // found under ~/.vscode/extensions (newest Claude Code install) or via
 // $CCUP_BUNDLE (the webview directory); the new look's script is CCUP's copy
 // (ccup-new-look.js) where an apply has derived one, else index.js.
@@ -230,7 +240,10 @@ const TYPES = {
 // tag, a scroll putting a block's top `at` px below the scroller's top, and
 // one block's geometry relative to that top. The pin's own offset is the
 // button's --below-pinned (the pinned prompt's reach, which the look sets)
-// plus the root's --copy-top.
+// plus the root's --copy-top, and at rest, before any hover has set that, the
+// reach the look keeps on the turn (a property that does not inherit, so it
+// is read off the turn itself). The fill is what the button's ::before
+// paints, and the button's own background beside it.
 const HELPERS = (cls) => `(function(){
 var SC=${JSON.stringify(`.${cls.chat}`)},W=${JSON.stringify(`.${cls.wrap}`)},RT=${JSON.stringify(`.${cls.root}`)};
 window.__sc=function(){return document.querySelector(SC)};
@@ -242,9 +255,13 @@ window.__geom=function(tag){var w=__block(tag),s=__sc().getBoundingClientRect(),
 b=w.querySelector(":scope > button")||w.querySelector("button"),br=b.getBoundingClientRect(),
 o=__root(tag),r=function(v){return Math.round(v*10)/10},
 hit=document.elementFromPoint(br.left+br.width/2,br.top+br.height/2),
-pin=(parseFloat(b.style.getPropertyValue("--below-pinned"))||0)+(o?parseFloat(getComputedStyle(o).getPropertyValue("--copy-top"))||0:0);
+turn=w.closest('[style*="--pinned-reach"]'),below=b.style.getPropertyValue("--below-pinned"),
+copyTop=o?parseFloat(getComputedStyle(o).getPropertyValue("--copy-top"))||0:0,
+reach=turn?parseFloat(getComputedStyle(turn).getPropertyValue("--pinned-reach"))||0:0,
+pin=(below?parseFloat(below)||0:reach)+copyTop,pb=getComputedStyle(b,"::before");
 return{top:r(wr.top-s.top),bottom:r(wr.bottom-s.top),btnTop:r(br.top-s.top),btnBottom:r(br.bottom-s.top),
-pin:r(pin),pos:getComputedStyle(b).position,onTop:!!hit&&b.contains(hit),
+pin:r(pin),below:below,pos:getComputedStyle(b).position,onTop:!!hit&&b.contains(hit),
+fill:pb.content==="none"?null:pb.backgroundColor,bg:getComputedStyle(b).backgroundColor,
 fit:!!o&&o.hasAttribute("data-ccup-copy-fit"),ovx:o?getComputedStyle(o).overflowX:null,
 wide:!!o&&o.scrollWidth-o.clientWidth>1,math:!!o&&!!o.querySelector(".katex")}};
 window.__over=function(tag){var w=__block(tag),r=w.getBoundingClientRect(),s=__sc().getBoundingClientRect();
@@ -265,11 +282,16 @@ export async function run(ctx) {
   const native = {
     js: strip(readFileSync(join(dir, jsFile), "utf8"), "/*ccup:copyFit*/"),
     css: strip(
-      readFileSync(join(dir, "newLook.css"), "utf8"),
-      "/*ccup:copyFitCss*/",
+      strip(
+        readFileSync(join(dir, "newLook.css"), "utf8"),
+        "/*ccup:copyFitCss*/",
+      ),
+      "/*ccup:copyRestCss*/",
     ),
   };
-  const patched = P.copyFitWebview(native.js, native.css);
+  const fit = P.copyFitWebview(native.js, native.css);
+  const rest = fit && P.copyRestWebview(fit.css);
+  const patched = rest && { js: fit.js, css: rest };
   const hash = (key) =>
     native.js.match(new RegExp(`[,{]${key}:"(${key}_[-\\w]+)"`))?.[1];
   const cls = {
@@ -288,7 +310,7 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher builds both lines", !!patched)) return false;
+  if (!check("the patcher builds all three lines", !!patched)) return false;
 
   const server = createServer((req, res) => {
     const [rel, qs] = req.url.split("?");
@@ -341,6 +363,13 @@ export async function run(ctx) {
   // A block's geometry with its top `at` px below the scroller's top
   // (negative: scrolled under it) and the pointer on its visible middle, as
   // the look pins a button only while its block is hovered.
+  // The same with the pointer parked away from every block.
+  const rested = async (tag, at) => {
+    await mouse("mouseMoved", { x: 2, y: 2 });
+    await ctx.evaluate(`void __to(__block(${JSON.stringify(tag)}),${at})`);
+    await ctx.sleep(300);
+    return json(`__geom(${JSON.stringify(tag)})`);
+  };
   const hovered = async (tag, at) => {
     await mouse("mouseMoved", { x: 2, y: 2 });
     await ctx.evaluate(`void __to(__block(${JSON.stringify(tag)}),${at})`);
@@ -389,7 +418,11 @@ export async function run(ctx) {
         )
       )
         return false;
-      seen[mode] = {};
+      // At rest first, while no hover has given a button the look's copy of
+      // the reach, then at its place, then hovered.
+      seen[mode] = { rest: {} };
+      for (const tag of TAGS) seen[mode].rest[tag] = await rested(tag, -300);
+      seen[mode].home = await rested("plain", 200);
       for (const tag of TAGS) seen[mode][tag] = await hovered(tag, -300);
     }
     const n = seen.native;
@@ -405,6 +438,47 @@ export async function run(ctx) {
       "native: a math reply's button scrolls away with its block",
       n.math.math && n.math.btnBottom < 0,
       `math ${n.math.math}, button bottom ${n.math.btnBottom}`,
+    );
+
+    check(
+      "native: at rest a plain reply's button scrolls away with its block",
+      n.rest.plain.btnBottom < 0,
+      `button bottom ${n.rest.plain.btnBottom}`,
+    );
+
+    // Rest: plain, list and math alike, by the turn's reach, the fill under
+    // a stuck button only.
+    for (const tag of ["plain", "list", "math"]) {
+      const g = p.rest[tag];
+      check(
+        `rest: the ${tag} block's button stays under the pinned prompt with the pointer away`,
+        g.pos === "sticky" &&
+          !g.below &&
+          g.pin > 0 &&
+          near(g.btnTop, g.pin) &&
+          g.onTop,
+        `button top ${g.btnTop}, pin ${g.pin}, below "${g.below}", ${g.pos}, on top ${g.onTop}`,
+      );
+    }
+    const clear = "rgba(0, 0, 0, 0)";
+    check(
+      "rest: a stuck button takes the look's own fill, drawn under it",
+      !!p.rest.plain.fill &&
+        p.rest.plain.fill === p.plain.bg &&
+        p.rest.plain.bg === clear,
+      `fill ${p.rest.plain.fill}, hovered ${p.plain.bg}, own ${p.rest.plain.bg}`,
+    );
+    check(
+      "rest: at its place the button keeps the look's resting look",
+      !p.home.fill &&
+        p.home.bg === n.home.bg &&
+        near(p.home.btnTop, n.home.btnTop),
+      `fill ${p.home.fill}, ${p.home.btnTop} against native ${n.home.btnTop}`,
+    );
+    check(
+      "rest: a hovered block's button shows the look's own fill alone",
+      !p.plain.fill && p.plain.bg !== clear && p.plain.bg === n.plain.bg,
+      `fill ${p.plain.fill}, own ${p.plain.bg} against native ${n.plain.bg}`,
     );
 
     // Pinned: plain, list and math alike.
@@ -441,6 +515,18 @@ export async function run(ctx) {
       "wide: and its block's button keeps its native place",
       near(p.wide.btnTop, n.wide.btnTop) && p.wide.btnBottom < 0,
       `${p.wide.btnTop} against native ${n.wide.btnTop}`,
+    );
+    check(
+      "wide: at rest too",
+      near(p.rest.wide.btnTop, n.rest.wide.btnTop) && !p.rest.wide.fill,
+      `${p.rest.wide.btnTop} against native ${n.rest.wide.btnTop}`,
+    );
+    check(
+      "think: at rest a thinking block's code keeps the look's own place",
+      near(p.rest.think.btnTop, n.rest.think.btnTop) &&
+        p.rest.think.pos === n.rest.think.pos &&
+        !p.rest.think.fill,
+      `${p.rest.think.btnTop} ${p.rest.think.pos} against native ${n.rest.think.btnTop} ${n.rest.think.pos}`,
     );
     check(
       "think: a thinking block's code keeps the look's own place",
@@ -518,6 +604,46 @@ export async function run(ctx) {
       "wide: and its leaving marks the root again",
       back.fit && back.ovx === "clip" && !back.wide,
       JSON.stringify({ fit: back.fit, wide: back.wide, ovx: back.ovx }),
+    );
+
+    // A typed key hides the cursor, which the hidden cursor pair makes hover
+    // nothing (where the build carries it): wheel steps over a block keep its
+    // button pinned all the same, with its fill.
+    await mouse("mouseMoved", { x: 2, y: 2 });
+    await ctx.evaluate(`void __to(__block("plain"),40)`);
+    await ctx.sleep(300);
+    const over = await json(
+      `(function(){var r=__block("plain").getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+120}})()`,
+    );
+    await mouse("mouseMoved", over);
+    await ctx.sleep(300);
+    await ctx.evaluate(
+      `document.querySelector('[aria-label="Message input"]').focus()`,
+    );
+    for (const type of ["keyDown", "keyUp"])
+      await ctx.cdp("Input.dispatchKeyEvent", {
+        type,
+        key: "a",
+        code: "KeyA",
+        windowsVirtualKeyCode: 65,
+        ...(type === "keyDown" ? { text: "a" } : {}),
+      });
+    await ctx.sleep(300);
+    for (let i = 0; i < 4; i++) {
+      await mouse("mouseWheel", over, { deltaX: 0, deltaY: 120 });
+      await ctx.sleep(300);
+    }
+    const hid = await json(`__geom("plain")`);
+    const gated = await ctx.evaluate(
+      `document.querySelectorAll("[data-ccup-nohover]").length`,
+    );
+    check(
+      "rest: after a typed key hides the cursor, wheel steps keep the button pinned",
+      hid.top < 0 &&
+        hid.pos === "sticky" &&
+        near(hid.btnTop, hid.pin) &&
+        (gated === 0 || !!hid.fill),
+      `block top ${hid.top}, button top ${hid.btnTop}, pin ${hid.pin}, fill ${hid.fill}, ${gated} gated`,
     );
 
     const errors = await json(`window.__errors`);

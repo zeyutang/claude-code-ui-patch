@@ -188,6 +188,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "heredocMonaco",
   "copyFitCss",
   "copyFit",
+  "copyRestCss",
   "bannerStore",
   "usageDismiss",
   "settingsDismiss",
@@ -200,7 +201,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
 // script's switch to its Monaco pair, the settings written for that look
 // alone (the response's type and its code's size, in em of chat.fontSize,
 // and the sent messages' Markdown), and the look's copy button pin carried
-// into a reply holding math.
+// into a reply holding math and kept at rest.
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
@@ -210,6 +211,7 @@ const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "userMd",
   "copyFitCss",
   "copyFit",
+  "copyRestCss",
 ]);
 function inLook(id: string, look: Look): boolean {
   return look === "new" ? NEW_LOOK_POINTS.has(id) : !NEW_LOOK_ONLY.has(id);
@@ -7817,6 +7819,97 @@ export function copyFitWebview(
         css: cssApplyLine(css, COPYFIT_CSS_MARKER, s),
       }
     : null;
+}
+
+// ---------------------------------------------------------------------------
+// Sticky copy button at rest (always on, new look only). The look pins a
+// reply's copy button under the pinned prompt only while its block is hovered
+// or holds focus, though it shows the button at rest as well, at the block's
+// top. So a block scrolled with the pointer elsewhere, or with the cursor
+// hidden by typing (which hovers nothing, see hiddenCursorWatchBuild), took
+// its button away with its first lines. Here the button is pinned at rest too,
+// wherever the look pins it on hover (its root's --copy-place, which
+// copyFitCss carries into a reply holding math), and while it stands stuck
+// away from its place with its block not hovered it takes the fill and
+// hairline the look gives it on hover, so it reads over the code beneath it.
+// At rest it stands below the pinned prompt by the reach the look keeps
+// current on the turn (--pinned-reach), unless the pointer has been on the
+// block: the look then copies the reach onto the button (--below-pinned) for
+// its hover pin, and the rest pin takes that copy too, so the button holds
+// still as the pointer comes and goes. The look registers the reach as a
+// property that does not inherit, so the turn hands it down under a name of
+// this line's own (COPYREST_REACH_COPY), the turn found as the look finds it
+// for its copy, by the reach in its inline style. Whether the button is stuck
+// is a scroll-state container query on it, which its ::before reads (a box
+// cannot query itself), so the line sits behind @supports, and an engine
+// without scroll-state queries (Chromium before 133) keeps the look's hover
+// pin alone.
+// Its child combinators are spaced, as copyFitCss's are, so the raw Markdown
+// view's copies of the look's `>.root_` rules pass it over.
+// ---------------------------------------------------------------------------
+const COPYREST_CSS_MARKER = "/*ccup:copyRestCss*/";
+// The look's pin rule for a hovered or focused block's button: its row's
+// hash and its body.
+const COPYREST_RULE_RE =
+  /\[data-look=new\] \.timelineMessage_([-\w]+)>\.root_\1 \.codeBlockWrapper_\1:hover>\.copyButton_\1,\[data-look=new\] \.timelineMessage_\1>\.root_\1 \.codeBlockWrapper_\1:focus-within>\.copyButton_\1\{([^{}]*)\}/g;
+// The offset the look's rule takes below the pinned prompt, the turn's reach
+// the rest pin falls back on, and the copy of it the turn hands down.
+const COPYREST_BELOW = "var(--below-pinned,0px)";
+const COPYREST_REACH = "--pinned-reach";
+const COPYREST_REACH_COPY = "--ccup-pinned-reach";
+// A stuck button's fill and hairline, as the look draws them on hover.
+const COPYREST_FILL =
+  'content:"";position:absolute;inset:-1px;z-index:-1;border:1px solid var(--app-hairline-strong);' +
+  "border-radius:inherit;background:var(--app-raised);pointer-events:none";
+
+function copyRestCssBuild(css: string): string | undefined {
+  const sheet = cssRemoveLine(css, COPYREST_CSS_MARKER);
+  if (!sheet.includes(`var(${COPYREST_REACH})`)) return undefined;
+  const rules = cssRulesNaming(sheet, ":focus-within>.copyButton_").replace(
+    NOHOVER_FRAG_RE,
+    "",
+  );
+  const pins = [...rules.matchAll(COPYREST_RULE_RE)];
+  if (pins.length !== 1) return undefined;
+  const [, h, body] = pins[0];
+  if (
+    !body.includes("position:var(--copy-place") ||
+    !body.includes(COPYREST_BELOW)
+  )
+    return undefined;
+  const rest = body.replace(
+    COPYREST_BELOW,
+    `var(--below-pinned,var(${COPYREST_REACH_COPY},0px))`,
+  );
+  const turn = `[data-look=${NEW_LOOK_ATTR}] [style*="${COPYREST_REACH}"]{${COPYREST_REACH_COPY}:var(${COPYREST_REACH})}`;
+  const row = `[data-look=${NEW_LOOK_ATTR}] .timelineMessage_${h} > `;
+  const roots = [
+    `${row}.root_${h}`,
+    `${row}:where(.${RAWMD_HOST_CLASS}) > .root_${h}`,
+  ];
+  const button = (state: string, after = "") =>
+    roots
+      .map(
+        (r) => `${r} .codeBlockWrapper_${h}${state} > .copyButton_${h}${after}`,
+      )
+      .join(",");
+  const away = `:not(:is(${HOVER},:focus-within))`;
+  return (
+    COPYREST_CSS_MARKER +
+    `@supports (container-type:scroll-state){` +
+    turn +
+    `${button("")}{${rest};container-type:scroll-state}` +
+    `@container scroll-state(stuck:top){${button(away, "::before")}{${COPYREST_FILL}}}` +
+    `}`
+  );
+}
+
+// The new look's stylesheet as an apply writes this line into it, or null
+// when its rule is gone. scripts/repro's copy-pin-look.mjs serves this, so it
+// runs exactly what the patcher writes.
+export function copyRestWebview(css: string): string | null {
+  const s = copyRestCssBuild(css);
+  return s ? cssApplyLine(css, COPYREST_CSS_MARKER, s) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -21414,6 +21507,14 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: INDEX_JS,
     marker: COPYFIT_MARKER,
     build: copyFitWatchBuild,
+  },
+  {
+    kind: "line",
+    id: "copyRestCss",
+    label: "sticky copy button at rest",
+    file: INDEX_CSS,
+    marker: COPYREST_CSS_MARKER,
+    build: copyRestCssBuild,
   },
   {
     kind: "inline",

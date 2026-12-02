@@ -55,6 +55,8 @@
 //             entry reads its summary, has no delete button and lands its row
 //             just below the stuck header; a click on an earlier entry jumps
 //             to it like any entry; hiding an earlier entry stores its uuid
+//             (its position and text where the last turn delete does not
+//             land, as on 2.1.334, and then no entry has a delete button)
 //             and survives a reload; a compaction that happens live adds a
 //             folded entry at its row, reading its summary once it arrives,
 //             and opened, leaves the compaction whose row reads the same line
@@ -404,6 +406,8 @@ export async function run(ctx) {
   // (see the note at the top), and on a build where it does not land the
   // bundle as an apply leaves it.
   const rewound = P.turnRewindWebview(native, host) ?? native;
+  // Whether the served bundle stamps headers with their uuids.
+  const rewind = rewound.includes("/*ccup:trw:row*/");
   // The compacted history's points for the view, built against the install's
   // own host bundle, under the list. Where the chat makes a compaction row
   // of a loaded summary itself (Claude Code 2.1.332 on) they are the resume
@@ -1226,25 +1230,36 @@ export async function run(ctx) {
     check(
       "compact: each marked summary is the chat's compaction row, its summary inside",
       crows.length === 2 &&
-        /^Compacted chat · auto · (?:974k tokens freed|from 974k tokens)$/.test(
+        /^Compacted(?: chat)? · auto · (?:974k tokens freed|from 974k tokens)$/.test(
           crows[0].row,
         ) &&
-        /^Compacted chat · manual · (?:123k tokens freed|from 123k tokens)$/.test(
+        /^Compacted(?: chat)? · manual · (?:123k tokens freed|from 123k tokens)$/.test(
           crows[1].row,
         ) &&
         crows[0].body.includes("the retry pipeline") &&
         crows[1].body.includes("the open items"),
       JSON.stringify(crows.map((x) => [x.row, x.body.slice(-20)])),
     );
+    // Headers by their uuid where the bundle stamps them, else by place.
+    if (!rewind)
+      console.log(
+        "  the last turn delete's view half does not land: headers carry no uuid, marks name an entry by its position and text",
+      );
     const order = chat
-      .map((x) => ("row" in x ? x.row.split(" · ")[1] : x.h.slice(0, 8)))
+      .map((x) =>
+        "row" in x ? x.row.split(" · ")[1] : rewind ? x.h.slice(0, 8) : "h",
+      )
       .join(" ");
     check(
       "compact: the auto row sits in the turn it interrupted, the manual one in its /compact turn",
       order ===
         [0, 2, 4, "auto", 8, 10, "manual", 13, 15, 17]
           .map((k) =>
-            typeof k === "string" ? k : `c${String(k).padStart(7, "0")}`,
+            typeof k === "string"
+              ? k
+              : rewind
+                ? `c${String(k).padStart(7, "0")}`
+                : "h",
           )
           .join(" "),
       order,
@@ -1259,8 +1274,10 @@ export async function run(ctx) {
       shape,
     );
     check(
-      "compact: every prompt entry in view has a delete button",
-      cr.filter((r) => r.k === "item").every((r) => r.del),
+      rewind
+        ? "compact: every prompt entry in view has a delete button"
+        : "compact: no entry has a delete button without the last turn delete",
+      cr.filter((r) => r.k === "item").every((r) => r.del === rewind),
       JSON.stringify(cr.map((r) => r.del)),
     );
     check(
@@ -1339,10 +1356,17 @@ export async function run(ctx) {
     await hideVia(0);
     cs = await stored();
     cr = await rowsOf();
+    // The mark an entry's header names it by: its uuid, or its position and
+    // the hash of its text.
+    const markOf = (i) =>
+      rewind ? (k) => k === "u:" + heads[i].h : (k) => k.startsWith(`${i}:`);
     check(
-      "compact: hiding an earlier entry stores its uuid, and it joins the /model fold",
+      rewind
+        ? "compact: hiding an earlier entry stores its uuid, and it joins the /model fold"
+        : "compact: hiding an earlier entry stores its position and text, and it joins the /model fold",
       !!cs[R] &&
-        JSON.stringify(cs[R].k) === JSON.stringify(["u:" + heads[0].h]) &&
+        cs[R].k.length === 1 &&
+        markOf(0)(cs[R].k[0]) &&
         cr[0].k === "fold" &&
         cr[0].n === "1–2",
       JSON.stringify(cs),
@@ -1368,7 +1392,8 @@ export async function run(ctx) {
         cr[1].t === "/model opus" &&
         !!cs[R] &&
         cs[R].k.length === 0 &&
-        JSON.stringify(cs[R].u) === JSON.stringify(["u:" + heads[1].h]),
+        cs[R].u.length === 1 &&
+        markOf(1)(cs[R].u[0]),
       JSON.stringify(cs),
     );
     await ctx.evaluate(`localStorage.removeItem("ccup-prompt-history-hidden")`);

@@ -13172,6 +13172,9 @@ const CST_READER_REACH = 4000;
 // How far ahead of the token that names it the function building a row from
 // a loaded summary frame starts, and the row's component.
 const CST_ROW_REACH = 4000;
+// The opening of the row's label, as a string literal: "Compacted chat"
+// through 2.1.333, "Compacted" since 2.1.334.
+const CST_ROW_LABEL = '"Compacted';
 
 // A list of frames a session read hands the view, with the epochs before its
 // compactions put back ahead of it, or the list as it was. Compiled into
@@ -14015,19 +14018,23 @@ function cstCutFind(
 // The sites that show a stored summary's trigger and token count, and their
 // insertions, or null: the row cstConverter finds, which takes the frame's
 // ccupCompact as ccupMeta, and in the row's component (the function holding
-// the "Compacted chat" label) every read of <row>.compactMetadata, where
+// the row's label, CST_ROW_LABEL) every read of <row>.compactMetadata, where
 // ccupMeta stands in for an absent one. The row's own compactMetadata stays
-// absent, which is what makes it a stored summary to the chat.
+// absent, which is what makes it a stored summary to the chat. Where the
+// component reads the metadata for more than the line, as 2.1.334 does to
+// keep an automatic compaction's summary plain text until the row is opened
+// by a click, the row does that too, as a live one does.
 function cstMetaFind(
   c: string,
 ): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
   const conv = cstConverter(c);
   if (!conv) return null;
   // The label alone does not name the component: the prompt history's own
-  // line holds it as well, for a row with no line of its own.
+  // line holds it as well, for a row with no line of its own, and the
+  // compact button's states hold "Compacted" in a table of their own.
   const comps = unitsWith(
     c,
-    '"Compacted chat"',
+    CST_ROW_LABEL,
     "function",
     isFn,
     CST_ROW_REACH,

@@ -19072,8 +19072,9 @@ const RAWMD_GAP = 6;
 // The jump pair's square, so the two read as one family.
 const RAWMD_BTN_SIZE = 26;
 const RAWMD_ICON_SIZE = 16;
-// Opacity of the button in raw mode with nothing hovered, the one state where
-// it stays visible, faint enough to let the dot and thread line under it show.
+// Opacity of the old look's button in raw mode with nothing hovered, the one
+// state where it stays visible, faint enough to let the dot and thread line
+// under it show. The new look's stays at rest there (see rawMdLookCssBuild).
 const RAWMD_DIM = 0.4;
 // The turn's timeline gutter in webview/index.css: an assistant message's own
 // padding-left, and the thread line its :after draws down through the dots
@@ -19532,16 +19533,22 @@ function splitTopLevel(list: string): string[] {
 // it, so the control's own place is the row's right end, level with the copy
 // button at its left; a reply without the row keeps it at its own foot. The
 // control sticks to the view's foot, above the composer (the pin line's
-// measure), while its reply runs on below. It shows as the old look's button
-// does: on the reply's hover, on keyboard focus, and in raw mode, dimmed
-// there with nothing hovered. Every rule names the look, so the look's own
+// measure), while its reply runs on below. It shows on the reply's hover, on
+// keyboard focus, and in raw mode, where it stays with nothing hovered, at
+// rest rather than dimmed as the old look's is, since a dimmed button lets
+// what it covers show through. Every rule names the look, so the look's own
 // button rules (one at a class and an element) never outweigh it.
 // It is drawn as the look draws its Run in background button, the line a
 // running Bash card shows as a button (`.cardLine_<h>>div[role=button]`, the
-// same on 2.1.333 and 2.1.334): its hairline, fill, corner, ink and weight
-// at the look's secondary size, and that line's height of 1.5, so the button
-// is 24px tall at most chat sizes and grows as that one does past them. Its
-// hover swaps the fill as that one's does, and in a high-contrast theme
+// same on 2.1.333 and 2.1.334): its hairline, fill, corner and weight at the
+// look's secondary size, and that line's height of 1.5, so the button is
+// 24px tall at most chat sizes and grows as that one does past them. Two
+// things differ. Its label takes the look's quiet ink at rest (the reply's
+// timestamp's, and the action row's at rest) and that button's ink on hover.
+// And its fill lies over the view's own background (--app-root-background,
+// which the look puts behind that timestamp too), so the timestamp, which
+// sits at the action row's right end under the button, never shows through.
+// Its hover swaps the fill as that one's does, and in a high-contrast theme
 // draws the border in the focus ring's color. A <button> where that one is a
 // div, it takes the focus ring inside its edge as that one does, not outside
 // where the look rings a <button>.
@@ -19558,7 +19565,9 @@ function rawMdLookCssBuild(): string {
     `bottom:calc(var(${RAWMD_BOTTOM_VAR},0px) + ${RAWMD_LOOK_GAP}px);` +
     "align-items:center;flex:none;min-height:24px;margin:0;padding:0 8px;" +
     "border:1px solid var(--app-hairline-strong);border-radius:var(--corner-radius-medium);" +
-    "background:var(--app-fill-control);color:var(--app-ink-read);font-family:inherit;" +
+    "background-color:var(--app-root-background,var(--app-primary-background));" +
+    "background-image:linear-gradient(var(--app-fill-control)0 0);" +
+    "color:var(--app-quiet-foreground);font-family:inherit;" +
     "font-size:var(--app-font-size-secondary);font-weight:500;line-height:1.5;" +
     "white-space:nowrap;cursor:pointer;user-select:none;opacity:0;pointer-events:none;" +
     "transition:opacity .15s ease;z-index:2";
@@ -19574,9 +19583,7 @@ function rawMdLookCssBuild(): string {
     `{bottom:calc(-1*(var(--actions-gap,0px) + var(--actions-height,24px)))}` +
     `${btn}{${pill}}` +
     `${row}${HOVER} .${RAWMD_BTN_CLASS},${btn}:focus-visible,${raw}{${lit}}` +
-    `${raw}{opacity:${RAWMD_DIM}}` +
-    `${row}${HOVER} .${RAWMD_BTN_CLASS}[${RAWMD_RAW_ATTR}],${raw}:focus-visible{${lit}}` +
-    `${btn}${HOVER}{background:var(--app-fill-hover);color:var(--app-ink-read)}` +
+    `${btn}${HOVER}{background-image:linear-gradient(var(--app-fill-hover)0 0);color:var(--app-ink-read)}` +
     `.vscode-high-contrast${btn}${HOVER}{border-color:var(--app-focus-ring)}` +
     `${btn}:focus-visible{outline-offset:-2px}`
   );

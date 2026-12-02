@@ -11163,11 +11163,20 @@ const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 // so its 8px band shows 5px clear. The new look draws the box with no ring,
 // so there the band is those 5px, and over a card it counts from the card's
 // own top edge (see floatCardCss).
+// Along the row the buttons stand FLOAT_GAP apart, from FLOAT_INSET in from
+// the composer's right edge (the send button's own inset, the footer's
+// padding): 4px apart in the old look, and in the new look the band's own
+// 5px, so the row keeps as much air between its buttons as below them.
 const FLOAT_STEP_VAR = "--ccup-float-step";
+const FLOAT_SIZE = 26;
 const FLOAT_TOP: Record<Look, number> = { old: 34, new: 31 };
+const FLOAT_INSET = 5;
+const FLOAT_GAP: Record<Look, number> = {
+  old: 4,
+  new: FLOAT_TOP.new - FLOAT_SIZE,
+};
 const FLOAT_HEAD = "box-sizing:border-box;position:absolute;";
-const FLOAT_BODY =
-  "display:flex;align-items:center;justify-content:center;width:26px;height:26px;margin:0;padding:0;";
+const FLOAT_BODY = `display:flex;align-items:center;justify-content:center;width:${FLOAT_SIZE}px;height:${FLOAT_SIZE}px;margin:0;padding:0;`;
 const FLOAT_SKIN: Record<Look, string> = {
   old:
     "border:1px solid var(--app-input-border);border-radius:5px;background:var(--app-input-secondary-background);" +
@@ -11180,6 +11189,11 @@ const FLOAT_MOTION =
   "cursor:pointer;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .15s ease,transform .15s ease,filter .15s ease;z-index:21";
 const FLOAT_GHOST =
   "linear-gradient(var(--app-ghost-button-hover-background),var(--app-ghost-button-hover-background)),linear-gradient(var(--app-ghost-button-hover-background),var(--app-ghost-button-hover-background))";
+// The offset from the row's right end of a button with `n` buttons to its
+// right.
+function floatSlot(n: number): number {
+  return FLOAT_INSET + n * (FLOAT_SIZE + FLOAT_GAP[settingsLook]);
+}
 // A button's offset in the row, as a declaration.
 function floatRight(right: number): string {
   return settingsLook === "new"
@@ -11743,7 +11757,7 @@ function scrollDotBuild(c: string): string | undefined {
   // despite the 1px border; it stays hidden (opacity 0, no pointer events, nudged
   // down) until data-show is set. currentColor drives the arrow's stroke.
   const css =
-    floatBox(".ccup-scroll-btn", 5) +
+    floatBox(".ccup-scroll-btn", floatSlot(0)) +
     ".ccup-scroll-btn[data-show]{opacity:1;transform:none;pointer-events:auto}" +
     ".ccup-scroll-btn[data-show][data-off]{opacity:.35;cursor:default}" +
     `.ccup-scroll-btn${HOVER}{${floatHover()}}` +
@@ -11859,7 +11873,8 @@ function scrollDotSet(c: string, on: boolean): string {
 // top-right corner (anchored to .inputWrapper_<hash>, see btnHostSel), in the
 // same row (FLOAT_TOP) as the scroll-to-bottom button and to its left: with that button
 // ON the trio reads up/down/bottom at right:65/35/5px (a 30px pitch off the
-// send button's 5px inset); with it OFF the pair slides into right:35/5px. The
+// send button's 5px inset, 31px in the new look, see FLOAT_GAP); with it OFF
+// the pair slides into right:35/5px. The
 // slot choice is baked at patch time by checking the bundle for the scrollDot
 // marker, which is sound because toggles apply in TOGGLE_POINTS order
 // (scrollDot precedes jumpMsg), so this build always sees the other's final
@@ -11963,14 +11978,14 @@ function jumpMsgBuild(c: string): string | undefined {
   const host = btnHostSel(input, wrap);
   // Two 26px squares matching the scroll-to-bottom button, above the composer
   // stack's top-right corner: left of the scroll button's right:5px slot when
-  // its marker is in the bundle, slid into its place otherwise (30px pitch
-  // either way);
+  // its marker is in the bundle, slid into its place otherwise (one slot
+  // apart either way, see floatSlot);
   // box-sizing keeps the 1px border from inflating them. data-show fades a button
   // in; data-show+data-off dims an exhausted direction.
   const withDot = c.includes(SCROLL_DOT_MARKER);
   const css =
     floatBox(".ccup-nav-btn") +
-    `.ccup-nav-prev{${floatRight(withDot ? 65 : 35)}}.ccup-nav-next{${floatRight(withDot ? 35 : 5)}}` +
+    `.ccup-nav-prev{${floatRight(floatSlot(withDot ? 2 : 1))}}.ccup-nav-next{${floatRight(floatSlot(withDot ? 1 : 0))}}` +
     ".ccup-nav-btn[data-show]{opacity:1;transform:none;pointer-events:auto}" +
     ".ccup-nav-btn[data-show][data-off]{opacity:.35;cursor:default}" +
     `.ccup-nav-btn${HOVER}{${floatHover()}}` +
@@ -12083,10 +12098,11 @@ function jumpMsgSet(c: string, on: boolean): string {
 // away instead of a run of jump clicks. When ON we append a marked,
 // self-contained IIFE at the end of webview/index.js, the jumpMsg pattern.
 //
-// The button sits left of every other button in the row, on the same 30px
-// pitch: right:95px with both the jump pair and the scroll-to-bottom button
-// on, 65px with the pair alone, 35px with the scroll button alone, 5px with
-// neither. The slot is baked at patch time from the jumpMsg and scrollDot
+// The button sits left of every other button in the row, on the row's pitch
+// (see floatSlot): right:95px with both the jump pair and the scroll-to-bottom
+// button on, 65px with the pair alone, 35px with the scroll button alone, 5px
+// with neither, and 98, 67, 36 and 5px in the new look, whose pitch is 31px.
+// The slot is baked at patch time from the jumpMsg and scrollDot
 // markers in the bundle, which is sound because toggles apply in TOGGLE_POINTS
 // order (both precede this point), and a later flip of either re-applies this
 // line through the staleness check, exactly as jumpMsg follows scrollDot. The
@@ -12344,12 +12360,11 @@ function promptHistBuild(c: string): string | undefined {
   const preq = c.match(PERM_REQ_HASH_RE)?.[1];
   const wrap = c.match(BTN_WRAP_HASH_RE)?.[1];
   const host = btnHostSel(input, wrap);
-  // One 30px slot per button already in the row to its right.
-  const right =
-    5 +
-    30 *
-      ((c.includes(JUMP_MSG_MARKER) ? 2 : 0) +
-        (c.includes(SCROLL_DOT_MARKER) ? 1 : 0));
+  // One slot per button already in the row to its right.
+  const right = floatSlot(
+    (c.includes(JUMP_MSG_MARKER) ? 2 : 0) +
+      (c.includes(SCROLL_DOT_MARKER) ? 1 : 0),
+  );
   const gap = promptHistGap();
   const shape = PROMPT_HIST_SHAPE[settingsLook];
   const css =
@@ -19009,9 +19024,9 @@ const RAWMD_TIP = "Show raw markdown";
 const RAWMD_TIP_ON = "Show rendered response";
 // The new look's control is a labeled button at the right end of a reply's
 // action row, beside the look's own copy button, in the family of the look's
-// "Show more": its label names what a click shows, so it carries no pressed
-// state (a toggle's name must not change with it), and an attribute marks
-// raw mode for the CSS instead.
+// Run in background button: its label names what a click shows, so it
+// carries no pressed state (a toggle's name must not change with it), and an
+// attribute marks raw mode for the CSS instead.
 const RAWMD_LABEL = "Show raw Markdown";
 const RAWMD_LABEL_ON = "Show rendered Markdown";
 const RAWMD_RAW_ATTR = "data-ccup-raw";
@@ -19411,11 +19426,19 @@ function splitTopLevel(list: string): string[] {
 // it, so the control's own place is the row's right end, level with the copy
 // button at its left; a reply without the row keeps it at its own foot. The
 // control sticks to the view's foot, above the composer (the pin line's
-// measure), while its reply runs on below. It is drawn as the look draws
-// "Show more", and shows as the old look's button does: on the reply's
-// hover, on keyboard focus, and in raw mode, dimmed there with nothing
-// hovered. Every rule names the look, so the look's own button rules (one at
-// a class and an element) never outweigh it.
+// measure), while its reply runs on below. It shows as the old look's button
+// does: on the reply's hover, on keyboard focus, and in raw mode, dimmed
+// there with nothing hovered. Every rule names the look, so the look's own
+// button rules (one at a class and an element) never outweigh it.
+// It is drawn as the look draws its Run in background button, the line a
+// running Bash card shows as a button (`.cardLine_<h>>div[role=button]`, the
+// same on 2.1.333 and 2.1.334): its hairline, fill, corner, ink and weight
+// at the look's secondary size, and that line's height of 1.5, so the button
+// is 24px tall at most chat sizes and grows as that one does past them. Its
+// hover swaps the fill as that one's does, and in a high-contrast theme
+// draws the border in the focus ring's color. A <button> where that one is a
+// div, it takes the focus ring inside its edge as that one does, not outside
+// where the look rings a <button>.
 function rawMdLookCssBuild(): string {
   const L = "[data-look=new] ";
   const row = `${L}${RAWMD_ROW_SEL}`;
@@ -19427,13 +19450,10 @@ function rawMdLookCssBuild(): string {
   const pill =
     "box-sizing:border-box;display:flex;position:sticky;" +
     `bottom:calc(var(${RAWMD_BOTTOM_VAR},0px) + ${RAWMD_LOOK_GAP}px);` +
-    "align-items:center;flex:none;" +
-    "min-height:max(24px,var(--vscode-chat-font-size,13px)*1.5 + 3px);" +
-    "margin:0;padding:0 7px;border:none;border-radius:var(--corner-radius-medium);" +
-    "background-color:var(--app-input-background);" +
-    "box-shadow:inset 0 0 0 1px var(--app-fill-border);" +
-    "color:var(--app-primary-foreground);font-family:inherit;" +
-    "font-size:var(--app-font-size-meta);font-weight:400;line-height:1;" +
+    "align-items:center;flex:none;min-height:24px;margin:0;padding:0 8px;" +
+    "border:1px solid var(--app-hairline-strong);border-radius:var(--corner-radius-medium);" +
+    "background:var(--app-fill-control);color:var(--app-ink-read);font-family:inherit;" +
+    "font-size:var(--app-font-size-secondary);font-weight:500;line-height:1.5;" +
     "white-space:nowrap;cursor:pointer;user-select:none;opacity:0;pointer-events:none;" +
     "transition:opacity .15s ease;z-index:2";
   const lit = "opacity:1;pointer-events:auto";
@@ -19450,7 +19470,9 @@ function rawMdLookCssBuild(): string {
     `${row}${HOVER} .${RAWMD_BTN_CLASS},${btn}:focus-visible,${raw}{${lit}}` +
     `${raw}{opacity:${RAWMD_DIM}}` +
     `${row}${HOVER} .${RAWMD_BTN_CLASS}[${RAWMD_RAW_ATTR}],${raw}:focus-visible{${lit}}` +
-    `${btn}${HOVER}{background-image:linear-gradient(var(--app-fill-hover)0 0);color:var(--app-ink-strong)}`
+    `${btn}${HOVER}{background:var(--app-fill-hover);color:var(--app-ink-read)}` +
+    `.vscode-high-contrast${btn}${HOVER}{border-color:var(--app-focus-ring)}` +
+    `${btn}:focus-visible{outline-offset:-2px}`
   );
 }
 

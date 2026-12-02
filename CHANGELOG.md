@@ -7,6 +7,8 @@
 - In the new look, with `newLook.useCtrlEnterToSendEverywhere` on, `Cmd`/`Ctrl`+`Enter` sends a question card's answers as `1` does, also on a card that came up while an expand button in the chat had focus.
 - In the new look, the prompt history list (`newLook.chatPromptHistoryButton`) takes the input box's width and corners.
 - In the new look, a session list row stays highlighted while the pointer is on its buttons, the button under the pointer highlights on top of it, and the delete button keeps its size (always applied).
+- In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) takes the style of Claude Code's own Run in background button.
+- In the new look, the buttons above the input box stand as far apart from each other as from the box.
 
 ## 1.8.1
 

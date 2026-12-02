@@ -11246,15 +11246,29 @@ const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 // edge by a margin-bottom:-8px. Anchored to the box, the buttons land squarely
 // inside a banner's box and cover its text and close button; anchored to the
 // wrapper they ride 8px (5px in the new look) above whatever is topmost,
-// banner or box. The wrapper is natively unpositioned, so the rule below makes
-// it the containing block. It is
-// also unbordered and unpadded, unlike the box (a 1px border, and the box's
+// banner or box. The wrapper is natively unpositioned, and it stays so: the
+// buttons count their insets from it as an anchor (see FLOAT_HOST_ANCHOR). It
+// is also unbordered and unpadded, unlike the box (a 1px border, and the box's
 // containing block is its PADDING box), so the move settles the buttons 1px
 // further out in both axes, exactly matching where they already sit on the
 // permission popup's wrapper. The wrapper class comes from the same class map as
 // messageInput; if a future bundle drops the entry the host falls back to the
 // box and the banner overlap comes back, which is the old behavior rather than a
 // broken toggle.
+// Why an anchor rather than a containing block: Claude Code sizes the menus
+// its composer opens (add, slash, model, mode) by the room above the box,
+// which it measures from the box's offsetParent and that one's own offsetParent
+// (the composer's stack and the chat). A positioned wrapper became the box's
+// offsetParent, so the measure stopped at the stack, the box's own height: the
+// new look's menus shrank to their 3em floor, about one row, and the old
+// look's mode menu to 64px. So the wrapper names itself an anchor, scoped to
+// itself so each composer's buttons find their own, and each inset of a
+// button or of the history pane is written twice, plain and then counted from
+// that anchor with the plain value's edge as its fallback. Over a card the
+// buttons ride the card's wrapper (.ccup-btn-host, positioned, see btnHostsJs),
+// where the name is out of scope and the fallback gives the plain inset. An
+// engine without anchor positioning (Chromium before 125, so VS Code 1.94)
+// drops the second declaration and gets the positioned wrapper back.
 // The square the buttons above the composer share (the scroll-to-bottom dot,
 // the jump pair and the prompt history button), each with its own place in
 // the row (`right`, in px from the row's right end). The old look's square is
@@ -11295,21 +11309,50 @@ const FLOAT_MOTION =
   "cursor:pointer;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .15s ease,transform .15s ease,filter .15s ease;z-index:21";
 const FLOAT_GHOST =
   "linear-gradient(var(--app-ghost-button-hover-background),var(--app-ghost-button-hover-background)),linear-gradient(var(--app-ghost-button-hover-background),var(--app-ghost-button-hover-background))";
+// The composer wrapper's anchor name, and the query telling an engine that
+// resolves it (see btnHostSel for why the wrapper is no containing block).
+const FLOAT_HOST_ANCHOR = "--ccup-host";
+const FLOAT_HOST_SUPPORT = `(top:anchor(${FLOAT_HOST_ANCHOR} top))`;
+// An inset of a box in the composer wrapper, as two declarations: `plain`, as
+// written for a positioned wrapper, then the same inset counted from the
+// wrapper's `side` (its `edge` of the containing block as the fallback) plus
+// `add`.
+function hostInset(
+  prop: string,
+  plain: string,
+  side: string,
+  edge: string,
+  add: string,
+): string {
+  return (
+    `${prop}:${plain};` +
+    `${prop}:calc(anchor(${FLOAT_HOST_ANCHOR} ${side},${edge})${add})`
+  );
+}
 // The offset from the row's right end of a button with `n` buttons to its
 // right.
 function floatSlot(n: number): number {
   return FLOAT_INSET + n * (FLOAT_SIZE + FLOAT_GAP[settingsLook]);
 }
-// A button's offset in the row, as a declaration.
+// A button's offset in the row, as declarations.
 function floatRight(right: number): string {
-  return settingsLook === "new"
-    ? `right:calc(${right}px + var(${FLOAT_STEP_VAR},0px))`
-    : `right:${right}px`;
+  if (settingsLook !== "new")
+    return hostInset("right", `${right}px`, "right", "0px", ` + ${right}px`);
+  const add = ` + ${right}px + var(${FLOAT_STEP_VAR},0px)`;
+  return hostInset(
+    "right",
+    `calc(${right}px + var(${FLOAT_STEP_VAR},0px))`,
+    "right",
+    "0px",
+    add,
+  );
 }
 // The square's rule, its offset in it when given.
 function floatBox(sel: string, right?: number): string {
   const at = right === undefined ? "" : `${floatRight(right)};`;
-  return `${sel}{${FLOAT_HEAD}top:-${FLOAT_TOP[settingsLook]}px;${at}${FLOAT_BODY}${FLOAT_SKIN[settingsLook]}${FLOAT_MOTION}}`;
+  const t = FLOAT_TOP[settingsLook];
+  const top = hostInset("top", `-${t}px`, "top", "0px", ` - ${t}px`);
+  return `${sel}{${FLOAT_HEAD}${top};${at}${FLOAT_BODY}${FLOAT_SKIN[settingsLook]}${FLOAT_MOTION}}`;
 }
 // The lit hover's and a dimmed button's hover's declarations.
 function floatHover(): string {
@@ -11389,8 +11432,10 @@ function btnHostCss(
   preq: string | undefined,
 ): string {
   return (
-    (wrap ? `.inputWrapper_${wrap}{position:relative}` : "") +
-    (perm && preq ? ".ccup-btn-host{position:relative}" : "")
+    (wrap
+      ? `.inputWrapper_${wrap}{anchor-name:${FLOAT_HOST_ANCHOR};anchor-scope:${FLOAT_HOST_ANCHOR}}` +
+        `@supports not ${FLOAT_HOST_SUPPORT}{.inputWrapper_${wrap}{position:relative}}`
+      : "") + (perm && preq ? ".ccup-btn-host{position:relative}" : "")
   );
 }
 // Shared hide rule for the scroll-to-bottom and jump buttons: whatever native
@@ -12404,14 +12449,20 @@ const PROMPT_HIST_MIN_W = 260;
 const PROMPT_HIST_AIR = 6;
 // The list's shape in each look (see width and corner above): shrink-to-fit
 // in the old look, and in the new look the host's whole width, the right edge
-// being set in both, and the corners of the box and of its rows.
+// being set in both, and the corners of the box and of its rows. The host's
+// width is the composer wrapper's, read through its anchor where the engine
+// has one (see btnHostSel).
+const PROMPT_HIST_HOST_W = `anchor-size(${FLOAT_HOST_ANCHOR} width,100%)`;
 const PROMPT_HIST_SHAPE: Record<Look, { width: string; corner: string }> = {
   old: {
-    width: `width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);max-width:100%;`,
+    width:
+      `width:max-content;min-width:min(${PROMPT_HIST_MIN_W}px,100%);` +
+      `min-width:min(${PROMPT_HIST_MIN_W}px,${PROMPT_HIST_HOST_W});` +
+      `max-width:100%;max-width:${PROMPT_HIST_HOST_W};`,
     corner: "border-radius:var(--corner-radius-large,8px)",
   },
   new: {
-    width: "left:0;",
+    width: `${hostInset("left", "0", "left", "0px", "")};`,
     corner:
       "border-radius:var(--corner-radius-xlarge,12px);--app-list-border-radius:var(--corner-radius-medium,6px)",
   },
@@ -12478,6 +12529,11 @@ function promptHistBuild(c: string): string | undefined {
   );
   const gap = promptHistGap();
   const shape = PROMPT_HIST_SHAPE[settingsLook];
+  // Its right edge at the host's, its bottom the gap above the host's top.
+  const at =
+    hostInset("right", "0", "right", "0px", "") +
+    ";" +
+    hostInset("bottom", `calc(100% + ${gap}px)`, "top", "100%", ` + ${gap}px`);
   const css =
     floatBox(".ccup-hist-btn", right) +
     ".ccup-hist-btn[data-show]{opacity:1;transform:none;pointer-events:auto}" +
@@ -12486,7 +12542,7 @@ function promptHistBuild(c: string): string | undefined {
     `.ccup-hist-btn[data-off]${HOVER}{${floatOffHover()}}` +
     ".ccup-hist-btn:not([data-off]):active{filter:brightness(.85)}" +
     floatIcon(".ccup-hist-btn") +
-    `.ccup-hist-pane{box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + ${gap}px);z-index:22;${shape.width}max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);${shape.corner};background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
+    `.ccup-hist-pane{box-sizing:border-box;position:absolute;${at};z-index:22;${shape.width}max-height:50vh;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:4px;border:1px solid var(--app-input-border);${shape.corner};background:var(--app-menu-background);color:var(--app-primary-foreground);box-shadow:0 4px 12px var(--vscode-widget-shadow,#0000005c);font-family:var(--vscode-chat-font-family);font-size:var(--vscode-chat-font-size,13px);text-align:left;outline:none;animation:fadeIn .15s ease-out}` +
     // Entries, folds and dividers alike: the row box, its shape, and the
     // dividing lines.
     ".ccup-hist-row{position:relative;border-radius:var(--app-list-border-radius,4px);cursor:pointer;outline:none}" +

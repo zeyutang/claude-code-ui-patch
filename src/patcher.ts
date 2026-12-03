@@ -17607,8 +17607,16 @@ function ccupFindBarWebview(): void {
             return !!r && r.top > vh + winM;
           }, lo) - 1;
         if (hi - lo + 1 > WINMAX) {
+          // Centered on the matches in view, between the first one showing
+          // and the first one below the view, so that a view holding more
+          // than half the cap still has every match painted.
           const vis = bottomAt(0);
-          const mid = firstWhere((k) => (k < plo || k > phi) && vis(k), lo);
+          const first = firstWhere((k) => (k < plo || k > phi) && vis(k), lo);
+          const past = firstWhere((k) => {
+            const r = rectOf(k);
+            return !!r && r.top > vh;
+          }, first);
+          const mid = (first + past) >> 1;
           lo = Math.max(lo, Math.min(mid - (WINMAX >> 1), hi - WINMAX + 1));
           hi = lo + WINMAX - 1;
         }

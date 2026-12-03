@@ -82,8 +82,10 @@ function liveBundleDir() {
 const A = "66666666-6666-4666-8666-666666666666";
 const B = "55555555-5555-4555-8555-555555555555";
 const TITLE = { [A]: "Alpha long", [B]: "Beta short" };
-// The long turn of session A, whose prompt and forty extra paragraphs carry
-// MARK, and a token no transcript holds.
+// The long turn of session A, whose prompt and seventy extra paragraphs
+// carry MARK (the last thirty a repeat of the first thirty, which keeps the
+// seeded words of every other turn as they were and the turn taller than the
+// jump into it at native text sizes too), and a token no transcript holds.
 const LONG = 10;
 const MARK = "zebraquux";
 const NONE = "qqzzxv";
@@ -118,6 +120,13 @@ function transcript(id, turns, seed, long) {
   };
   const para = () =>
     Array.from({ length: 2 + Math.floor(rnd() * 4) }, sentence).join(" ");
+  // The long turn's paragraphs: forty seeded, then the first thirty again.
+  const longParas = () => {
+    const seeded = Array.from({ length: 40 }, () => para());
+    return [...seeded, ...seeded.slice(0, 30)].map(
+      (p, i) => `\n\nLong ${i} ${MARK} ${p}`,
+    );
+  };
   const code = (n) =>
     Array.from(
       { length: n },
@@ -186,13 +195,7 @@ function transcript(id, turns, seed, long) {
     user([
       { type: "tool_result", tool_use_id: `toolu_r${tool}`, content: code(40) },
     ]);
-    const extra =
-      t === long
-        ? Array.from(
-            { length: 40 },
-            (_, i) => `\n\nLong ${i} ${MARK} ${para()}`,
-          )
-        : [];
+    const extra = t === long ? longParas() : [];
     asst([
       {
         type: "text",
@@ -569,13 +572,18 @@ const PROBES = `(() => {
       return { want, miss };
     },
     // A sampler of the counter and the ruler through a session switch.
+    // Samples every 20ms, each with the count of frames run since the watch
+    // began, so a check can tell a state no frame has painted yet.
     watch() {
       window.__seen = [];
+      window.__frames = 0;
+      const tick = () => { window.__frames++; window.__tick = requestAnimationFrame(tick); };
+      window.__tick = requestAnimationFrame(tick);
       window.__watch = setInterval(() => window.__seen.push({
         count: __fg.count(), ruler: __fg.ruler(), sc: !!sc(), loading: __fg.loading(),
-        painted: __fg.painted(), act: !!__fg.act() }), 20);
+        painted: __fg.painted(), act: !!__fg.act(), frame: window.__frames }), 20);
     },
-    seen() { clearInterval(window.__watch); return window.__seen; },
+    seen() { clearInterval(window.__watch); cancelAnimationFrame(window.__tick); return window.__seen; },
   };
 })()`;
 
@@ -747,7 +755,8 @@ export async function run(ctx) {
     await ev(
       `document.querySelector('[aria-label="Session history"]').click()`,
     );
-    const DLG = `[role=dialog][aria-label="Past conversations"]`;
+    // The history dialog, renamed "Session history" in 2.1.334.
+    const DLG = `[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])`;
     await until(`!!document.querySelector('${DLG}')`);
     return ev(`(() => {
       const row = [...document.querySelectorAll('${DLG} button[id]')]
@@ -1228,8 +1237,13 @@ export async function run(ctx) {
     await ev("window.__delay = 0");
     const waited = seen.filter((s) => s.loading);
     gone = seen.slice(seen.findIndex((s) => s.loading));
+    // The counter goes blank at once, while the ruler and the active match
+    // go in the bar's next frame, so a sample taken before any frame has run
+    // since the swap may still hold them, which no frame has painted.
     const told = gone.filter(
-      (s) => s.count === "No results" || s.ruler || s.act,
+      (s) =>
+        s.count === "No results" ||
+        ((s.ruler || s.act) && s.frame > gone[0].frame),
     );
     const end = await ev("__fg.count()");
     check(

@@ -16,7 +16,8 @@
 //             compaction's summary, where the loader puts it
 //   changes   the same read with file changes asked for (Claude Code 2.1.333
 //             on, where they come back as a new list) is stitched the same
-//   refresh   a read for a diff refresh comes back untouched
+//   refresh   a read for a diff refresh comes back untouched (through
+//             2.1.333: 2.1.334 refreshes a session's diffs without one)
 //   plain     a conversation with no compaction comes back untouched
 //   echo      with nothing preserved, a /compact echo right after its summary
 //             sits ahead of it
@@ -422,6 +423,8 @@ export async function run() {
   const native = host.replace(FRAG_RE, "");
   const patched = P.compactStitchHost(host);
   const className = P.compactStitchHostClass(host);
+  // Whether the build still reads a session for a diff refresh.
+  const refreshes = native.includes('"diff_refresh"');
   console.log(`live bundle: ${dir}`);
 
   let passed = 0;
@@ -486,7 +489,9 @@ export async function run() {
         purpose: "transcript_open",
         changes: true,
       },
-      { key: "refresh", sid: SID.main, purpose: "diff_refresh" },
+      ...(refreshes
+        ? [{ key: "refresh", sid: SID.main, purpose: "diff_refresh" }]
+        : []),
       { key: "first", sid: SID.first, purpose: "transcript_open" },
       { key: "second", sid: SID.second, purpose: "transcript_open" },
       { key: "plain", sid: SID.plain, purpose: "transcript_open" },
@@ -637,12 +642,17 @@ export async function run() {
       `${stiC.length} frames, ${enriched} with a saved change natively`,
     );
 
-    check(
-      "refresh: a read for a diff refresh comes back untouched",
-      same(S.refresh.frames, N.refresh.frames) &&
-        same(uu(N.refresh.frames), uu(nat)),
-      `${S.refresh.frames.length} frames`,
-    );
+    if (refreshes)
+      check(
+        "refresh: a read for a diff refresh comes back untouched",
+        same(S.refresh.frames, N.refresh.frames) &&
+          same(uu(N.refresh.frames), uu(nat)),
+        `${S.refresh.frames.length} frames`,
+      );
+    else
+      console.log(
+        "      refresh: this build reads no session for a diff refresh",
+      );
     check(
       "plain: a conversation with no compaction comes back untouched",
       N.plain.frames.length === 2 && same(S.plain.frames, N.plain.frames),

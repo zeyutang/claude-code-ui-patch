@@ -237,7 +237,7 @@ export async function run(ctx) {
   };
   // The open dropdown's row by its title, in page code.
   const ROW = (title) => `(() => {
-    const dlg = document.querySelector('[role=dialog][aria-label="Past conversations"]');
+    const dlg = document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])');
     return dlg && [...dlg.querySelectorAll("button[id]")]
       .find((b) => b.textContent.includes(${JSON.stringify(title)}));
   })()`;
@@ -323,7 +323,7 @@ export async function run(ctx) {
       `document.querySelector('[aria-label="Session history"]').click()`,
     );
     const open = await until(`(() => {
-      const d = document.querySelector('[role=dialog][aria-label="Past conversations"]');
+      const d = document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])');
       return d && d.textContent.includes("Archived sessions");
     })()`);
     if (!check("history dropdown open", !!open)) return false;
@@ -426,7 +426,7 @@ export async function run(ctx) {
     check(
       "the dropdown stays open (the row's own click never fired)",
       await ctx.evaluate(
-        `!!document.querySelector('[role=dialog][aria-label="Past conversations"]')`,
+        `!!document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])')`,
       ),
     );
 
@@ -477,7 +477,7 @@ export async function run(ctx) {
     check(
       "the dropdown stays open",
       await ctx.evaluate(
-        `!!document.querySelector('[role=dialog][aria-label="Past conversations"]')`,
+        `!!document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])')`,
       ),
     );
     await ctx.shot("after-delete");

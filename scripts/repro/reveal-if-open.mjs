@@ -214,6 +214,9 @@ function buildOpenFile(method, vscode, platform) {
       /([\w$]+)\(\)\.map\(\(?[\w$]+\)?=>\(\{name:/,
       () => vscode.workspace.workspaceFolders ?? [],
     ],
+    // The workspace file search a missing relative path falls back to
+    // (2.1.334 on), which finds nothing here.
+    [/await ([\w$]+)\([\w$]+,!0\)\.catch\(/, async () => []],
   ]) {
     const name = as(re);
     if (name) names[name] = value;
@@ -507,6 +510,14 @@ const methods = {
   native: cutOpenFile(host.replace(FRAG_RE, "")),
   patched: patchedHost && cutOpenFile(patchedHost),
 };
+// What 2.1.334's openFile asks of its host as well: the workspace folders'
+// roots, which a relative path resolves against, and the local paths of a
+// cloud session's absolute path, for one that does not exist here.
+const from334 = {
+  workspaceFolderRoots: () => [{ name: "ws", fsPath: dir }],
+  localPathsOfCloudPath: async () => [],
+  isRootOfRepository: async () => false,
+};
 const results = [];
 const check = (pass, name, ok, detail) =>
   results.push({ pass, name, ok, detail });
@@ -554,6 +565,7 @@ try {
         // What 2.1.332's openFile asks first: a confined (managed) host
         // refuses to open files.
         isConfined: () => false,
+        ...from334,
       };
       const [rel, location, options] = k.open;
       const target = k.abs ? P(rel) : rel;
@@ -617,7 +629,7 @@ try {
       process.platform,
     );
     await openFile.call(
-      { cwd: dir, warnCouldNotOpen() {}, isConfined: () => false },
+      { cwd: dir, warnCouldNotOpen() {}, isConfined: () => false, ...from334 },
       P("folder"),
     );
     check(

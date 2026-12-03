@@ -1290,13 +1290,32 @@ export async function run(ctx) {
     const awayA = await ctx.evaluate(
       `${cardEl("A")}.hasAttribute("data-away")&&getComputedStyle(${cardEl("A")},"::before").display==="none"`,
     );
-    const hover = async (b) => {
-      await ctx.cdp("Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        ...center(b),
+    // The pointer on a button, then the page's style read and two frames
+    // run before the capture: under load a hover the button already holds
+    // can still be missing from the frame a capture takes until something
+    // asks for the page's style. The pointer moves again a pixel over until
+    // the hover shows, should the strip be redrawing when a move lands.
+    const settled = () =>
+      ctx.cdp("Runtime.evaluate", {
+        awaitPromise: true,
+        expression:
+          "new Promise((r) => { void document.body.offsetHeight; requestAnimationFrame(() => requestAnimationFrame(r)); })",
       });
-      const t = await shownTip();
-      const [px] = await colorsAt([[b.x + 1.5, b.y + b.h / 2]]);
+    const hover = async (b) => {
+      const at = center(b);
+      let t;
+      let px;
+      for (let i = 0; i < 10; i++) {
+        await ctx.cdp("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: at.x + (i % 2),
+          y: at.y,
+        });
+        t = await shownTip();
+        await settled();
+        [px] = await colorsAt([[b.x + 1.5, b.y + b.h / 2]]);
+        if (px !== CHAT) break;
+      }
       await away();
       return { t, px };
     };
@@ -3339,7 +3358,9 @@ export async function run(ctx) {
     // by its own.
     const postedFrom = async (n) => (await sent()).slice(n).map((m) => m.type);
     // A pick in the dropdown first, from A with lines selected to B.
-    const DLG = '[role=dialog][aria-label="Past conversations"]';
+    // The history dialog, renamed "Session history" in 2.1.334.
+    const DLG =
+      '[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])';
     await ctx.navigate(base + "__fresh");
     const histUp = !!(await boot());
     await ctx.sleep(400);

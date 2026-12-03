@@ -336,7 +336,8 @@ export async function run(ctx) {
     await ctx.evaluate(
       `document.querySelector('[aria-label="Session history"]').click()`,
     );
-    const DLG = `[role=dialog][aria-label="Past conversations"]`;
+    // The history dialog, renamed "Session history" in 2.1.334.
+    const DLG = `[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])`;
     if (!(await until(`!!document.querySelector('${DLG}')`))) return false;
     const hit = await ctx.evaluate(`(() => {
       const row = [...document.querySelectorAll('${DLG} button[id]')]

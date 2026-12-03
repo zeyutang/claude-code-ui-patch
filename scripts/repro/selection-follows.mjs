@@ -218,7 +218,9 @@ export async function run(ctx) {
     return null;
   };
   const q = (sel) => `document.querySelector(${JSON.stringify(sel)})`;
-  const DLG = '[role=dialog][aria-label="Past conversations"]';
+  // The history dialog, renamed "Session history" in 2.1.334.
+  const DLG =
+    '[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])';
   const TITLE = `${q('[class*="titleText_"]')}?.getAttribute("title")`;
   const titleIs = (t) => until(`${TITLE} === ${JSON.stringify(t)}`);
   const CHIP = '[title^="Showing Claude your current file selection"]';

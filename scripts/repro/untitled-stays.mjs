@@ -198,7 +198,8 @@ export async function run(ctx) {
     }
     return null;
   };
-  const DLG = `[role=dialog][aria-label="Past conversations"]`;
+  // The history dialog, renamed "Session history" in 2.1.334.
+  const DLG = `[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])`;
   const TITLE = `document.querySelector('[class*="titleText_"]')?.getAttribute("title")`;
   // What the view shows: its header title, and the session its URL names.
   const state = () =>

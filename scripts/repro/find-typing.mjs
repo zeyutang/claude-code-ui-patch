@@ -72,8 +72,10 @@ const WINMAX = 1000;
 
 // The seeded transcript: per turn a prompt, a Bash call and its output, a
 // Read call and its listing, an Edit diff every third turn, and a closing
-// response with a list and a fence. The long turn's prompt and forty extra
-// paragraphs of its response carry MARK.
+// response with a list and a fence. The long turn's prompt and seventy extra
+// paragraphs of its response carry MARK, the last thirty a repeat of the
+// first thirty, which keeps the seeded words of every other turn as they were
+// and the turn taller than the jump into it at native text sizes too.
 function transcript() {
   let s = 12345;
   const rnd = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -99,6 +101,13 @@ function transcript() {
   };
   const para = () =>
     Array.from({ length: 2 + Math.floor(rnd() * 4) }, sentence).join(" ");
+  // The long turn's paragraphs: forty seeded, then the first thirty again.
+  const longParas = () => {
+    const seeded = Array.from({ length: 40 }, () => para());
+    return [...seeded, ...seeded.slice(0, 30)].map(
+      (p, i) => `\n\nLong ${i} ${MARK} ${p}`,
+    );
+  };
   const code = (n) =>
     Array.from(
       { length: n },
@@ -205,13 +214,7 @@ function transcript() {
         },
       );
     }
-    const long =
-      t === LONG
-        ? Array.from(
-            { length: 40 },
-            (_, i) => `\n\nLong ${i} ${MARK} ${para()}`,
-          )
-        : [];
+    const long = t === LONG ? longParas() : [];
     asst([
       {
         type: "text",

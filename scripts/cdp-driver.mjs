@@ -17,6 +17,9 @@
 //   ctx.shot(name)         PNG screenshot into the run's output dir
 //   ctx.cdp(method, params) raw protocol access
 //   ctx.sleep(ms), ctx.dir (scenario's directory), ctx.outDir, ctx.viewport
+//
+// A protocol call with no reply within $CCUP_CDP_TIMEOUT_MS (60000 by
+// default) fails the run.
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
@@ -116,10 +119,29 @@ ws.onmessage = (ev) => {
     msg.error ? reject(new Error(msg.error.message)) : res(msg.result);
   }
 };
+// A call with no reply in CDP_TIMEOUT_MS fails, so a lost reply (or a page
+// stuck in a script) ends the run, and its browser, instead of holding them
+// for good.
+const CDP_TIMEOUT_MS = Number(process.env.CCUP_CDP_TIMEOUT_MS || 60000);
 function cdp(method, params = {}) {
   const id = ++seq;
   ws.send(JSON.stringify({ id, method, params }));
-  return new Promise((res, reject) => pending.set(id, { resolve: res, reject }));
+  return new Promise((res, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`CDP ${method} got no reply in ${CDP_TIMEOUT_MS}ms`));
+    }, CDP_TIMEOUT_MS);
+    pending.set(id, {
+      resolve: (v) => {
+        clearTimeout(timer);
+        res(v);
+      },
+      reject: (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    });
+  });
 }
 async function evaluate(expression) {
   const r = await cdp("Runtime.evaluate", { expression, returnByValue: true });

@@ -19630,7 +19630,8 @@ export function uceWebview(js: string, on: boolean): string | null {
 // the one column that carries no text and no control of its own, so the button
 // covers nothing but the message dot it lands on and a 26px slice of the
 // thread line, which is also why raw mode keeps it there translucent.
-// It matches the jump pair's 26px square. The state is per block, so one
+// It matches the jump pair's 26px square. The new look's takes the same place
+// at that look's own measures (see rawMdLookCssBuild). The state is per block, so one
 // response can read as source while the rest of the transcript stays rendered,
 // and it resets to rendered when the webview reloads.
 //
@@ -19725,11 +19726,11 @@ const RAWMD_HOST_CLASS = "ccup-rawmd-host";
 const RAWMD_RAIL_CLASS = "ccup-rawmd-rail";
 const RAWMD_BTN_CLASS = "ccup-rawmd-btn";
 const RAWMD_PRE_CLASS = "ccup-rawmd";
-// The stuck header's height, set on the buttons by the pin line's rule.
+// The stuck header's height (in the new look, the pinned prompt's reach), set
+// on the buttons by the pin line's rule.
 const RAWMD_TOP_VAR = "--ccup-rawmd-top";
-// The new look's counterpart: how far the composer overlays the scroller.
-const RAWMD_BOTTOM_VAR = "--ccup-rawmd-bottom";
-// Gap between that header's bottom edge and the pinned button.
+// Gap between that header's bottom edge and the pinned button, which is also
+// the new look's own for its copy button (its --copy-top).
 const RAWMD_GAP = 6;
 // The jump pair's square, so the two read as one family.
 const RAWMD_BTN_SIZE = 26;
@@ -19743,10 +19744,20 @@ const RAWMD_DIM = 0.4;
 // (left + width/2 is the column the dots share, since :before centers on it
 // too). The button rides that column, so both are read at build time rather
 // than hardcoded, and a build that drops either falls back to the content edge.
-// The new look places its control apart (see rawMdLookCssBuild).
 const RAWMD_TL_RE = /(?:^|\})\.timelineMessage_([-\w]+)\{([^}]*)\}/;
 const RAWMD_TL_AFTER_RE = (h: string): RegExp =>
   new RegExp(`\\.timelineMessage_${h}:after\\{([^}]*)\\}`);
+// The new look's gutter, in newLook.css: that look's own rule for a message
+// (a narrower padding-left) and for its dot (the dot's left), the dot keeping
+// the classic :before's width, while its thread line runs through the dot's
+// middle. The row carries both modules' classes, so the classic rule is the
+// one a rule of its own selects (see rawMdLookRailLeft).
+const RAWMD_LOOK_TL_RE =
+  /\[data-look=new\] \.timelineMessage_([-\w]+)\{([^}]*)\}/;
+const RAWMD_LOOK_BEFORE_RE = (h: string): RegExp =>
+  new RegExp(`\\[data-look=new\\] \\.timelineMessage_${h}:before\\{([^}]*)\\}`);
+const RAWMD_TL_BEFORE_RE = (h: string): RegExp =>
+  new RegExp(`(?:^|\\})\\.timelineMessage_${h}:before\\{([^}]*)\\}`);
 // The pin line's once-only guard on window, and the attribute numbering each
 // chat scroller for its rule.
 const RAWMD_PIN_FLAG = "__ccupRawMdPin";
@@ -19791,27 +19802,33 @@ const RAWMD_ICON =
 
 const RAWMD_TIP = "Show raw markdown";
 const RAWMD_TIP_ON = "Show rendered response";
-// The new look's control is a labeled button at the right end of a reply's
-// action row, beside the look's own copy button, in the family of the look's
-// Run in background button: its label names what a click shows, so it
-// carries no pressed state (a toggle's name must not change with it), and an
-// attribute marks raw mode for the CSS instead.
+// The new look's button names what a click shows, in that look's words, as
+// its tip (the look draws its own tip for a title, as for its copy button)
+// and its accessible name. So it carries no pressed state (a toggle's name
+// must not change with it), and an attribute marks raw mode for the CSS.
 const RAWMD_LABEL = "Show raw Markdown";
 const RAWMD_LABEL_ON = "Show rendered Markdown";
 const RAWMD_RAW_ATTR = "data-ccup-raw";
-// How far above the composer, or above the buttons riding on it, the new
-// look's control stays while its reply runs on below them.
-const RAWMD_LOOK_GAP = 8;
-// The composer under the chat scroller, from the scroller's own class map:
-// the new look's control stays clear of it, read by the pin line.
-const RAWMD_INPUT_KEY = (chat: string) =>
-  `inputContainer:"inputContainer_${chat}"`;
+// The new look's square, which its narrower gutter holds centered on the
+// thread line with a few px to spare before the text (the old look's 26px
+// would touch it), and the air the square keeps before the text where that
+// gutter cannot be read.
+const RAWMD_LOOK_SIZE = 22;
+const RAWMD_LOOK_AIR = 4;
+// What the new look's pin line needs off the look's own pinned prompt: the
+// look marks the prompt pinned at the top of a chat (data-pinned) and keeps
+// the reach of a turn's pinned prompt on the turn (--pinned-reach). A build
+// that drops either reports the point missing, as the old look's does when
+// its header class goes. An open prompt's height is read the way the look
+// reads it for its copy button, which scripts/repro/raw-markdown-look.mjs
+// checks.
+const RAWMD_LOOK_PIN_KEYS = ['"data-pinned"', '"--pinned-reach"'];
 
-// The pin line for this bundle, or undefined when a class-map anchor is gone.
+// The pin line for this bundle, or undefined when an anchor it reads is gone.
 // Deterministic given the bundle content, so equality against the on-disk line
-// doubles as the staleness check (see rawMdCurrentOn). The old look's measures
-// the stuck header its button pins under, the new look's the composer its
-// control stays above.
+// doubles as the staleness check (see rawMdCurrentOn). Each look's measures
+// the prompt stuck to the top of the chat, which its button pins under: the
+// old look's by its height, the new look's by the reach the look gives it.
 function rawMdPinBuild(c: string): string | undefined {
   return settingsLook === "new" ? rawMdLookPinBuild(c) : rawMdOldPinBuild(c);
 }
@@ -19855,38 +19872,39 @@ function rawMdOldPinBuild(c: string): string | undefined {
     `}catch(e){}})();`;
   return `${RAWMD_PIN_MARKER}${js}`;
 }
-// The new look's: the control sits at its reply's foot and, while the reply
-// runs on below the view, sticks to the view's foot, which the composer
-// overlays (it floats over the scroller's end, the scroller keeping room for
-// it with a spacer). So per chat scroller, the overlap of the composer and of
-// any of this extension's buttons shown above it, taken from the bottom of
-// the scroller's content box, which is where a sticky box's bottom inset
-// counts from.
+// The new look's: that look folds a long prompt to a line or two once it is
+// pinned to the top, pinning it with its box mostly above the view, so a
+// prompt's height is not what it covers there. The look measures that itself
+// for its own copy button, and the line reads what the look reads for it: per
+// chat scroller, the prompt the look marks pinned, and its turn's reach, or
+// the prompt's whole height while it is open (Show more). 0 with none pinned.
+// It reads no layout, only what the look has written.
 function rawMdLookPinBuild(c: string): string | undefined {
   const chat = c.match(RAWMD_CHAT_HASH_RE)?.[1];
-  if (!chat || !c.includes(RAWMD_INPUT_KEY(chat))) return undefined;
+  if (!chat || !RAWMD_LOOK_PIN_KEYS.every((k) => c.includes(k)))
+    return undefined;
   const js =
     `(function(){try{` +
     `if(window.${RAWMD_PIN_FLAG})return;window.${RAWMD_PIN_FLAG}=1;` +
-    `var raf=0,st=null,txt="",FB=".ccup-scroll-btn[data-show],.ccup-nav-btn[data-show],.ccup-hist-btn[data-show]";` +
+    `var raf=0,st=null,txt="";` +
     `function upd(){raf=0;var cs=document.querySelectorAll(".messagesContainer_${chat}"),css="";` +
-    `for(var k=0;k<cs.length;k++){var t=cs[k],p=t.parentElement,` +
-    `ic=p&&p.querySelector(":scope>.inputContainer_${chat}"),v=0;` +
-    `if(ic){var tp=ic.getBoundingClientRect().top,fb=ic.querySelectorAll(FB);` +
-    `for(var i=0;i<fb.length;i++)tp=Math.min(tp,fb[i].getBoundingClientRect().top);` +
-    `v=Math.max(0,Math.round(t.getBoundingClientRect().bottom-(parseFloat(getComputedStyle(t).paddingBottom)||0)-tp))}` +
+    `for(var k=0;k<cs.length;k++){var t=cs[k],h=t.querySelector("[data-pinned]"),u=h&&h.parentElement,v=0;` +
+    `if(u)v=parseFloat(h.matches("[data-open]:not([data-unpinned])")?` +
+    `h.style.getPropertyValue("--header-height"):u.style.getPropertyValue("--pinned-reach"))||0;` +
     // One rule per scroller in a <style> of our own, as the old look's line
-    // does, so a change restyles only the controls.
+    // does, so a change restyles only the buttons.
     `if(t.getAttribute("${RAWMD_PIN_ATTR}")!==""+k)t.setAttribute("${RAWMD_PIN_ATTR}",k);` +
-    `css+='[${RAWMD_PIN_ATTR}="'+k+'"] .${RAWMD_BTN_CLASS}{${RAWMD_BOTTOM_VAR}:'+v+'px}'}` +
+    `css+='[${RAWMD_PIN_ATTR}="'+k+'"] .${RAWMD_BTN_CLASS}{${RAWMD_TOP_VAR}:'+v+'px}'}` +
     `if(!st||!st.isConnected){st=document.createElement("style");` +
     `(document.head||document.documentElement).appendChild(st);txt=""}` +
     `if(css!==txt){txt=css;st.textContent=css}}` +
     `function que(){if(!raf)raf=requestAnimationFrame(upd)}` +
     `document.addEventListener("scroll",que,!0);window.addEventListener("resize",que);` +
-    // The buttons above the composer come and go by data-show.
+    // The look writes the reach and the heights into style attributes, and
+    // marks the pinned and open prompts by attributes of their own.
     `new MutationObserver(que)` +
-    `.observe(document.body,{childList:!0,subtree:!0,attributes:!0,attributeFilter:["class","style","data-show"]});` +
+    `.observe(document.body,{childList:!0,subtree:!0,attributes:!0,` +
+    `attributeFilter:["class","style","data-pinned","data-open","data-unpinned"]});` +
     `que()` +
     `}catch(e){}})();`;
   return `${RAWMD_PIN_MARKER}${js}`;
@@ -19986,9 +20004,11 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
         `,${single}("div",{className:"${RAWMD_RAIL_CLASS}",children:` +
           `${single}("button",{type:"button",className:"${RAWMD_BTN_CLASS}",` +
           (look === "new"
-            ? `"${RAWMD_RAW_ATTR}":${RAWMD_ON}?"":void 0,` +
+            ? `title:${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
+              `"aria-label":${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
+              `"${RAWMD_RAW_ATTR}":${RAWMD_ON}?"":void 0,` +
               `onClick:function(){${RAWMD_SET}(!${RAWMD_ON})},` +
-              `children:${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}"})})]})`
+              `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})})]})`
             : `title:${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
               `"aria-label":${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
               `"aria-pressed":${RAWMD_ON},` +
@@ -20078,6 +20098,23 @@ function rawMdRailLeft(css: string): number {
   const width = rawMdCssPx(after[1], "width");
   if (pad === undefined || left === undefined || width === undefined) return 0;
   return left + width / 2 - pad - RAWMD_BTN_SIZE / 2;
+}
+// The new look's: its square centered on its own dot's column. Where that
+// gutter can't be read, just clear of the text instead, which every gutter
+// wide enough for the square holds.
+function rawMdLookRailLeft(css: string): number {
+  const off = -(RAWMD_LOOK_SIZE + RAWMD_LOOK_AIR);
+  const tl = css.match(RAWMD_TL_RE);
+  const look = css.match(RAWMD_LOOK_TL_RE);
+  if (!tl || !look) return off;
+  const dot = css.match(RAWMD_LOOK_BEFORE_RE(look[1]));
+  const classic = css.match(RAWMD_TL_BEFORE_RE(tl[1]));
+  const pad = rawMdCssPx(look[2], "padding-left");
+  const left = dot ? rawMdCssPx(dot[1], "left") : undefined;
+  const width = classic ? rawMdCssPx(classic[1], "width") : undefined;
+  if (pad === undefined || left === undefined || width === undefined)
+    return off;
+  return left + width / 2 - pad - RAWMD_LOOK_SIZE / 2;
 }
 // The css side-effect: the host's positioning context, the raw block's own
 // (deliberately short) rules, the rail, and the button. The rail carries the
@@ -20190,48 +20227,44 @@ function splitTopLevel(list: string): string[] {
 // out as a block (a flex item of its message): wrapped, the root is an inline
 // span again, whose inline padding then turns the stretch before its first
 // block and after its last into a blank line each, so the host gives it its
-// block back. The rail spans the reply and, where the message has the look's
-// action row (data-has-actions), that row too, by the look's own measures of
-// it, so the control's own place is the row's right end, level with the copy
-// button at its left; a reply without the row keeps it at its own foot. The
-// control sticks to the view's foot, above the composer (the pin line's
-// measure), while its reply runs on below. It shows on the reply's hover, on
-// keyboard focus, and in raw mode, where it stays with nothing hovered, at
-// rest rather than dimmed as the old look's is, since a dimmed button lets
-// what it covers show through. Every rule names the look, so the look's own
-// button rules (one at a class and an element) never outweigh it.
+// block back. The rail hangs in the message's gutter as the old look's does,
+// centered on the column of the look's own dots (rawMdLookRailLeft), and the
+// button, a square holding the markdown mark, pins inside it under the prompt
+// pinned to the top of the chat, by the reach the pin line reads, as far
+// below that reach as the look's own copy button pins. Its reveal is the old
+// look's, the reply's whole row (see above). It shows on that hover, on
+// keyboard focus, and in raw mode, where it stays with nothing hovered, in
+// its resting state rather than dimmed as the old look's is, so it covers the
+// dot as solidly then as on hover. Every rule names the look, so the look's
+// own button rules (one at a class and an element) never outweigh it.
 // It is drawn as the look draws its Run in background button, the line a
 // running Bash card shows as a button (`.cardLine_<h>>div[role=button]`, the
-// same on 2.1.333 and 2.1.334): its hairline, fill, corner and weight at the
-// look's secondary size, and that line's height of 1.5, so the button is
-// 24px tall at most chat sizes and grows as that one does past them. Two
-// things differ. Its label takes the look's quiet ink at rest (the reply's
-// timestamp's, and the action row's at rest) and that button's ink on hover.
-// And its fill lies over the view's own background (--app-root-background,
-// which the look puts behind that timestamp too), so the timestamp, which
-// sits at the action row's right end under the button, never shows through.
-// Its hover swaps the fill as that one's does, and in a high-contrast theme
-// draws the border in the focus ring's color. A <button> where that one is a
-// div, it takes the focus ring inside its edge as that one does, not outside
-// where the look rings a <button>.
-function rawMdLookCssBuild(): string {
+// same on 2.1.333 and 2.1.334): its hairline, fill and corner. Two things
+// differ. Its icon takes the look's quiet ink at rest (a reply timestamp's,
+// and the action row's at rest) and that button's ink on hover, on the look's
+// own icon line. And its fill lies over the view's own background
+// (--app-root-background), so the dot and the thread line under it never
+// show through. Its hover swaps the fill as that one's does, and in a
+// high-contrast theme draws the border in the focus ring's color. A <button>
+// where that one is a div, it takes the focus ring inside its edge as that
+// one does, not outside where the look rings a <button>.
+function rawMdLookCssBuild(css: string): string {
   const L = "[data-look=new] ";
   const row = `${L}${RAWMD_ROW_SEL}`;
   const btn = `${L}.${RAWMD_BTN_CLASS}`;
   const raw = `${btn}[${RAWMD_RAW_ATTR}]`;
   const rail =
-    "display:none;position:absolute;inset:0;flex-direction:column;" +
-    "justify-content:flex-end;align-items:flex-end;pointer-events:none";
-  const pill =
+    `display:none;position:absolute;top:0;left:${rawMdLookRailLeft(css)}px;bottom:0;` +
+    `width:${RAWMD_LOOK_SIZE}px;pointer-events:none`;
+  const square =
     "box-sizing:border-box;display:flex;position:sticky;" +
-    `bottom:calc(var(${RAWMD_BOTTOM_VAR},0px) + ${RAWMD_LOOK_GAP}px);` +
-    "align-items:center;flex:none;min-height:24px;margin:0;padding:0 8px;" +
+    `top:calc(var(${RAWMD_TOP_VAR},0px) + ${RAWMD_GAP}px);` +
+    "align-items:center;justify-content:center;" +
+    `width:${RAWMD_LOOK_SIZE}px;height:${RAWMD_LOOK_SIZE}px;margin:0;padding:0;` +
     "border:1px solid var(--app-hairline-strong);border-radius:var(--corner-radius-medium);" +
     "background-color:var(--app-root-background,var(--app-primary-background));" +
     "background-image:linear-gradient(var(--app-fill-control)0 0);" +
-    "color:var(--app-quiet-foreground);font-family:inherit;" +
-    "font-size:var(--app-font-size-secondary);font-weight:500;line-height:1.5;" +
-    "white-space:nowrap;cursor:pointer;user-select:none;opacity:0;pointer-events:none;" +
+    "color:var(--app-quiet-foreground);cursor:pointer;opacity:0;pointer-events:none;" +
     "transition:opacity .15s ease;z-index:2";
   const lit = "opacity:1;pointer-events:auto";
   return (
@@ -20240,19 +20273,19 @@ function rawMdLookCssBuild(): string {
     `${L}.${RAWMD_HOST_CLASS}>span{display:block}` +
     `.${RAWMD_PRE_CLASS}{margin:0;white-space:pre-wrap;overflow-wrap:break-word;tab-size:4}` +
     `${L}.${RAWMD_RAIL_CLASS}{${rail}}` +
-    `${row}>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:flex}` +
-    `${row}[data-has-actions]>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}` +
-    `{bottom:calc(-1*(var(--actions-gap,0px) + var(--actions-height,24px)))}` +
-    `${btn}{${pill}}` +
+    `${row}>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:block}` +
+    `${btn}{${square}}` +
     `${row}${HOVER} .${RAWMD_BTN_CLASS},${btn}:focus-visible,${raw}{${lit}}` +
     `${btn}${HOVER}{background-image:linear-gradient(var(--app-fill-hover)0 0);color:var(--app-ink-read)}` +
     `.vscode-high-contrast${btn}${HOVER}{border-color:var(--app-focus-ring)}` +
-    `${btn}:focus-visible{outline-offset:-2px}`
+    `${btn}:focus-visible{outline-offset:-2px}` +
+    `${btn} svg{display:block;width:${RAWMD_ICON_SIZE}px;height:${RAWMD_ICON_SIZE}px;` +
+    "stroke-width:var(--icon-line,1.25)}"
   );
 }
 
 function rawMdCssBuild(css: string): string | undefined {
-  if (settingsLook === "new") return rawMdLookCssBuild();
+  if (settingsLook === "new") return rawMdLookCssBuild(css);
   const railLeft = rawMdRailLeft(css);
   const rail =
     `display:none;position:absolute;top:0;left:${railLeft}px;bottom:0;` +
@@ -20285,6 +20318,31 @@ function rawMdCssBuild(css: string): string | undefined {
     `.${RAWMD_BTN_CLASS} svg{display:block;` +
     `width:${RAWMD_ICON_SIZE}px;height:${RAWMD_ICON_SIZE}px}`
   );
+}
+
+// The new look's script and stylesheet with the toggle set as asked: without
+// any of it when off, and when on exactly what an apply writes (the inline
+// fragments and the pin line, the rule line and the copies of the look's root
+// rules), or null when a site is gone. scripts/repro's raw-markdown-look.mjs
+// serves both, so it runs what the patcher writes and doubles as the drift
+// canary.
+export function rawMdLookWebview(
+  js: string,
+  css: string,
+  on: boolean,
+): { js: string; css: string } | null {
+  return withLook("new", () => {
+    const web = rawMdStrip(js);
+    const sheet = rawMdLookSet(cssRemoveLine(css, RAWMD_CSS_MARKER), false);
+    if (!on) return { js: web, css: sheet };
+    const out = rawMdSet(web, true);
+    const rule = rawMdCssBuild(sheet);
+    if (out === web || !rule) return null;
+    return {
+      js: out,
+      css: rawMdLookSet(cssApplyLine(sheet, RAWMD_CSS_MARKER, rule), true),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -21284,8 +21342,6 @@ const TOGGLE_POINTS: TogglePoint[] = [
     section: "Behavior",
     label:
       "A button beside each agent response, on hover, that shows its markdown source",
-    newLabel:
-      "A Show raw Markdown button under agent response, on hover, to read its source",
     key: "chatRawMarkdownButton",
     defaultOn: false,
     file: "webview/index.js",

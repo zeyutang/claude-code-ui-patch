@@ -4,6 +4,7 @@
 
 - Claude Code's "Autocompact now defaults to ..." card stays away in a workspace once you answer or close it there, and never shows for a model whose autocompact window your settings already set (always applied).
 - The Refresh Webviews hover now says that Claude Code's sessions restart.
+- In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) moves to the left gutter beside each response, and on a long response stays in view under your message pinned to the top of the chat.
 
 ## 1.8.3
 

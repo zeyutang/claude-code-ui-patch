@@ -363,7 +363,7 @@
           "claudeCodeUiPatch.newLook.chatRawMarkdownButton": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show a `Show raw Markdown` button at the right end of each agent response's actions, on hover, that swaps the rendered Markdown for its source. On a long response it stays in view above the input box."
+            "markdownDescription": "Show a button in the left gutter beside each agent response, on hover, that swaps the rendered Markdown for its source. On a long response it stays in view under your message pinned to the top of the chat."
           },
           "claudeCodeUiPatch.newLook.chatInputCtrlUpDownToHistory": {
             "type": "boolean",

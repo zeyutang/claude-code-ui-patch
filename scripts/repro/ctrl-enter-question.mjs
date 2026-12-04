@@ -13,7 +13,9 @@
 //   guard    in the new look, on a card that came up while a fold in the
 //            transcript had focus, Cmd+Enter still sends, from an option and
 //            from the "Other" box, while plain Enter is refused (the look
-//            refuses every key but a digit there, and the chord is "1")
+//            refuses every key but a digit there, and the chord is "1"),
+//            the refusal only where the build has it (2.1.333 through
+//            2.1.336; 2.1.337 dropped it)
 //   errors   no send throws: since Claude Code 2.1.331 the accept call reads
 //            the key event, and a send without one threw there
 //   setting  with Claude Code's useCtrlEnterToSend off, the chord does
@@ -266,6 +268,10 @@ async function suite(ctx, P, dir, look, files) {
   const css = readFileSync(join(dir, files.css), "utf8");
   const cls = (key) =>
     native.match(new RegExp(`[,{]${key}:"(${key}_[-\\w]+)"`))?.[1];
+  // The card's own refusal of a key meant for a transcript fold, whose
+  // notice is the template "Key ignored. Click Submit, or press 1." (2.1.333
+  // through 2.1.336).
+  const foldGuard = native.includes("Key ignored. Click${");
   console.log(`${look} look: ${files.js}, ${files.css}`);
 
   let ok = true;
@@ -614,9 +620,10 @@ async function suite(ctx, P, dir, look, files) {
     );
 
     // A card that comes up while a fold in the transcript has focus: the new
-    // look (2.1.333 on) refuses every key but a digit there until focus
-    // moves, as an Enter was meant for the fold, and the chord answers as
-    // "1" does. The old look has neither the fold button nor the guard.
+    // look (2.1.333 through 2.1.336) refuses every key but a digit there
+    // until focus moves, as an Enter was meant for the fold, and the chord
+    // answers as "1" does. The old look has neither the fold button nor the
+    // guard.
     if (
       look === "new" &&
       check(
@@ -626,13 +633,18 @@ async function suite(ctx, P, dir, look, files) {
     ) {
       await click(await option(0));
       await ctx.evaluate(`void ${PRIMARY}.focus()`);
-      await enter();
-      const said = await cardText();
-      check(
-        "guard: plain Enter on the Submit button is refused, as natively",
-        (await answer()) === null && /Key ignored/.test(said),
-        said.slice(0, 160),
-      );
+      if (foldGuard) {
+        await enter();
+        const said = await cardText();
+        check(
+          "guard: plain Enter on the Submit button is refused, as natively",
+          (await answer()) === null && /Key ignored/.test(said),
+          said.slice(0, 160),
+        );
+      } else
+        console.log(
+          `      ${look} look: guard: this build refuses no key meant for the fold`,
+        );
       await enter(META);
       a = await answer();
       check(

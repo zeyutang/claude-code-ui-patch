@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.4
 
 - Claude Code's "Autocompact now defaults to ..." card stays away in a workspace once you answer or close it there, and never shows for a model whose autocompact window your settings already set (always applied).
 - The Refresh Webviews hover now says that Claude Code's sessions restart.

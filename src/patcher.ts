@@ -14302,16 +14302,68 @@ const cstConverterMemo = sdelMemo((c) => (cstConverter(c) ? "rows" : null));
 // Whether this build's chat makes a compaction row of a loaded summary frame.
 const cstNativeRows = (c: string): boolean => cstConverterMemo(c) !== null;
 
-// Whether a call of a method of this name sits under `n`, nested functions
-// excluded.
-function cstCallsMethod(n: N, name: string): boolean {
-  let hit = false;
-  walkOwn(n, (x) => {
-    if (hit) return false;
-    if (x.type === "CallExpression" && memberProp(x.callee) === name)
-      hit = true;
+// Where the value of `n` lands as it is, handed on by what it passes through
+// (an await, a branch of a conditional, either side of a logical operator,
+// the last of a sequence, an optional chain): the identifier a declarator or
+// a plain assignment gives it to, and whether an await took it on the way,
+// or null where anything else takes it.
+function cstLands(n: N): { id: N; awaited: boolean } | null {
+  let awaited = false;
+  for (
+    let q: N = n, p: N | null | undefined = n.parent;
+    p;
+    q = p, p = p.parent
+  ) {
+    if (p.type === "AwaitExpression") awaited = true;
+    else if (p.type === "VariableDeclarator")
+      return p.init === q && idName(p.id) ? { id: p.id, awaited } : null;
+    else if (p.type === "AssignmentExpression")
+      return p.operator === "=" && p.right === q && idName(p.left)
+        ? { id: p.left, awaited }
+        : null;
+    else if (!(
+      (p.type === "ConditionalExpression" && p.test !== q) ||
+      p.type === "LogicalExpression" ||
+      p.type === "ChainExpression" ||
+      (p.type === "SequenceExpression" &&
+        p.expressions[p.expressions.length - 1] === q)
+    ))
+      return null;
+  }
+  return null;
+}
+
+// The locals of the load holding the response of its session read, one
+// identifier per local: where a getSession call's result lands awaited, or,
+// where the call's promise lands in a local, where each await of that local
+// lands. Through 2.1.334 the call is awaited where the response is declared,
+// 2.1.335 declares it as a response handed in (a partial one, drawn early)
+// or else the awaited call, and 2.1.336 keeps the call's promise in a local
+// of its own and awaits it into the response inside a try.
+function cstResponses(load: N): N[] {
+  const found: { id: N; site: N | null }[] = [];
+  const add = (id: N): void => {
+    const name = idName(id)!;
+    const site = bindingSite(id, name, load);
+    if (!found.some((f) => idName(f.id) === name && f.site === site))
+      found.push({ id, site });
+  };
+  walk(load, (n) => {
+    if (n.type !== "CallExpression" || memberProp(n.callee) !== "getSession")
+      return;
+    const to = cstLands(n);
+    if (!to) return;
+    if (to.awaited) return add(to.id);
+    const name = idName(to.id)!;
+    const site = bindingSite(to.id, name, load);
+    walk(load, (r) => {
+      if (r === to.id || idName(r) !== name) return;
+      if (bindingSite(r, name, load) !== site) return;
+      const via = cstLands(r);
+      if (via?.awaited) add(via.id);
+    });
   });
-  return hit;
+  return found.map((f) => f.id);
 }
 
 // Whether the binding of `name` seen from `at` holds a value by offset `pos`:
@@ -14411,8 +14463,8 @@ const CST_CUT_METHOD =
   `return ccupO.length===ccupV.length?ccupV:ccupO}`;
 
 // The sites of the resume decision and their insertions, or null. In the
-// session class's loadFromServer: the local it sets from its getSession call
-// (the response), the call this.launchClaude({
+// session class's loadFromServer: the local holding its getSession call's
+// awaited result (the response, see cstResponses), the call this.launchClaude({
 // resumeInterruptedTurn: ..., noReplyNotice: ...}), and what those two values
 // are computed from, which is every initializer of the declaration that
 // declares a value given by name, or the value's own expression. Each such
@@ -14434,23 +14486,9 @@ function cstCutFind(
   const cls = classes[0];
   const method = sdelMethod(cls, "loadFromServer")!;
   const load: N = method.value;
-  const resps: N[] = [];
+  const resps = cstResponses(load);
   const launches: N[] = [];
   walk(load, (n) => {
-    if (
-      n.type === "VariableDeclarator" &&
-      idName(n.id) &&
-      n.init &&
-      cstCallsMethod(n.init, "getSession")
-    )
-      resps.push(n.id);
-    if (
-      n.type === "AssignmentExpression" &&
-      n.operator === "=" &&
-      idName(n.left) &&
-      cstCallsMethod(n.right, "getSession")
-    )
-      resps.push(n.left);
     if (
       n.type === "CallExpression" &&
       sdelIsThisMember(n.callee, "launchClaude") &&

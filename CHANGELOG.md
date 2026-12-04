@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Working again on Claude Code 2.1.335 and later:
+  - a compacted conversation picking up a turn a reload interrupted
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) centers on its response's dot.
 - In the new look, the buttons above the input box (`newLook.chatScrollToBottomDot`, `newLook.chatJumpToMessageButtons`, `newLook.chatPromptHistoryButton`) draw their icons at the send button's icon size, which grows with `chat.fontSize`.
 

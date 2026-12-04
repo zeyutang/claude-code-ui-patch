@@ -11722,7 +11722,7 @@ export function mathSpansWebview(web: string): string | null {
 // notice banner cannot end up underneath it, see btnHostSel below). It
 // mirrors the send button's footprint (a
 // 26px rounded square, box-sizing so the 1px border does not inflate it) and
-// its 20px icon size, but stays neutral, using the input's own surface,
+// its icon (see FLOAT_ICON), but stays neutral, using the input's own surface,
 // border, and text color so it reads as a secondary control; hover stacks the
 // native ghost-button hover token twice over that surface and lifts the border
 // (theme-adaptive, unlike a brightness filter, which clips to nothing on light
@@ -11866,7 +11866,7 @@ const BTN_WRAP_HASH_RE = /inputWrapper:"inputWrapper_([-\w]+)"/;
 // the jump pair and the prompt history button), each with its own place in
 // the row (`right`, in px from the row's right end). The old look's square is
 // bordered and shadowed. The new look's keeps the size of the look's own
-// composer buttons with their 16px icons, and is drawn as the look draws
+// composer buttons and their icons (FLOAT_ICON), and is drawn as the look draws
 // "Show more": its fill, its hairline (a shadow, so the size holds) and its
 // corner. Its offset also takes the step past the mascot, on the start
 // screen's composer and on a card (see floatStepCss).
@@ -11958,9 +11958,16 @@ function floatOffHover(): string {
     ? "background-image:none;color:var(--app-primary-foreground)"
     : "background:var(--app-input-secondary-background);border-color:var(--app-input-border)";
 }
+// The icon's size, the send button's own in each look: 20px in the old look,
+// and in the new look the look's icon size (--app-icon), which follows
+// chat.fontSize from 16px at the default 13px up to 20px.
+const FLOAT_ICON: Record<Look, string> = {
+  old: "20px",
+  new: "var(--app-icon,16px)",
+};
 function floatIcon(sel: string): string {
-  const px = settingsLook === "new" ? 16 : 20;
-  return `${sel} svg{display:block;width:${px}px;height:${px}px}`;
+  const size = FLOAT_ICON[settingsLook];
+  return `${sel} svg{display:block;width:${size};height:${size}}`;
 }
 // The square and its icon as a look writes them, for
 // scripts/repro/session-cards.mjs, which sizes the cards' buttons by them.

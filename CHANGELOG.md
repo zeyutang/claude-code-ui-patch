@@ -8,6 +8,7 @@
 - With the find bar on (`chatFindBar` and `newLook.chatFindBar`), a search with more than about 500 matches in view highlights all of them.
 - A Claude Code update is patched as soon as it installs, and a toast and the status bar then offer Reload Window, after which the update runs patched with no second restart.
 - A restart that comes while a patch is still being written now asks for one more, where every patch had shown as applied.
+- While any extension's update waits to load, the apply button offers Reload Window instead of Restart Extensions, which would leave that update waiting.
 
 ## 1.8.3
 

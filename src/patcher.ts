@@ -25091,6 +25091,79 @@ function runsOtherInstall(
   return run !== target && path.dirname(run) === path.dirname(target);
 }
 
+// An extension folder's id and version by VS Code's naming: the id, a dash
+// and the version, then a dash and the target platform where the install has
+// one (anthropic.claude-code-2.1.336-darwin-arm64).
+const EXT_FOLDER_RE = /^(.+?)-(\d+(?:\.\d+)+)(?:-[a-z][\w-]*)?$/i;
+
+// When VS Code finished installing a folder: the time it wrote into the
+// package.json there, else that file's own time.
+function installedAt(dir: string): number {
+  const pkg = path.join(dir, "package.json");
+  try {
+    const t = JSON.parse(fs.readFileSync(pkg, "utf8"))?.__metadata
+      ?.installedTimestamp;
+    return typeof t === "number" ? t : fs.statSync(pkg).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+// Whether any extension's update waits in this window: VS Code has installed
+// a newer folder of an extension the window already runs, which loads only on
+// a window reload or on VS Code's own Restart Extensions, which no command
+// reaches. workbench.action.restartExtensionHost brings every host back on the
+// folders it had, so a host restart then would end every session and still
+// leave the update waiting, and an extension that reads what runs off the disk
+// (as this one does for Claude Code in another host) would take it as loaded.
+// Only an extension with an older folder still beside its newest can have one.
+// For this host's extensions the check is exact: the folder each runs from
+// against the newest. For another host's, the newest counts when it was
+// installed after this host started, so no running host started with it; one
+// left waiting by an earlier restart elsewhere is out of sight here.
+function updateWaitsIn(roots: string[]): boolean {
+  const running = new Map<string, string>();
+  for (const e of vscode.extensions?.all ?? []) {
+    const dir = e.extensionUri?.fsPath;
+    if (dir) running.set(e.id.toLowerCase(), path.resolve(dir));
+  }
+  const start = hostStartMs();
+  for (const root of roots) {
+    let names: string[];
+    try {
+      names = fs.readdirSync(root);
+    } catch {
+      continue;
+    }
+    const obsolete = readObsolete(root);
+    const byId = new Map<string, { name: string; version: string }[]>();
+    for (const name of names) {
+      const m = name.match(EXT_FOLDER_RE);
+      if (!m) continue;
+      const id = m[1].toLowerCase();
+      byId.set(id, [...(byId.get(id) ?? []), { name, version: m[2] }]);
+    }
+    for (const [id, folders] of byId) {
+      if (folders.length < 2) continue;
+      let newest: { name: string; version: string } | undefined;
+      for (const f of folders) {
+        if (obsolete.has(f.name)) continue;
+        if (!newest || compareVersions(f.version, newest.version) > 0)
+          newest = f;
+      }
+      if (!newest) continue;
+      const dir = path.resolve(root, newest.name);
+      const mine = running.get(id);
+      if (mine !== undefined && path.dirname(mine) === path.resolve(root)) {
+        if (mine !== dir) return true;
+      } else if (installedAt(dir) > start) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // A Claude Code chat opened as an editor tab does not survive a host restart:
 // the workbench never disposes a live webview editor when the host goes away,
 // and only re-resolves inputs that were awaiting revival, so the tab is left
@@ -25115,9 +25188,12 @@ function claudeEditorTabOpen(): boolean {
 
 // The cheapest restart that puts every pending point in effect. Webview-only
 // edits just need the iframe rebuilt; anything touching extension.js needs a new
-// host process, which is only safe when the registry still matches disk and no
-// Claude Code editor tab would be orphaned. A patched install the window does
-// not run yet needs the window reload that starts it, whatever is pending. With
+// host process, which is only safe when the registry still matches disk, no
+// Claude Code editor tab would be orphaned, and no extension's update waits to
+// load (`updateWaits`, asked last since it reads the extensions root), which a
+// host restart would leave waiting. A webview refresh restarts no host, so a
+// waiting update does not hold it back. A patched install the window does not
+// run yet needs the window reload that starts it, whatever is pending. With
 // nothing pending this stays the plain window reload, so the status-bar link
 // keeps working as a general escape hatch. `loaded` is the install found at
 // activation (see registryMatchesDisk).
@@ -25125,12 +25201,17 @@ export function resolveApplyAction(
   ext: ClaudeExt | undefined,
   pending: Iterable<string>,
   loaded?: string,
+  updateWaits?: () => boolean,
 ): ApplyAction {
   const ids = [...pending];
   if (!ext || ids.length === 0) return WINDOW_APPLY;
   if (runsOtherInstall(ext, loaded)) return WINDOW_APPLY;
   if (ids.every(isWebviewPoint)) return WEBVIEW_APPLY;
-  if (registryMatchesDisk(ext, loaded) && !claudeEditorTabOpen())
+  if (
+    registryMatchesDisk(ext, loaded) &&
+    !claudeEditorTabOpen() &&
+    !updateWaits?.()
+  )
     return HOST_APPLY;
   return WINDOW_APPLY;
 }
@@ -25442,7 +25523,7 @@ export class Patcher {
       actionable: views.some((v) => v.actionable),
       needsReload: this.pendingReload.size > 0,
       partialLoss: views.some((v) => v.partialLoss),
-      apply: resolveApplyAction(this.ext, this.pendingReload, this.loadedDir),
+      apply: this.applyAction(),
       preview: old.preview,
       looks: { old, new: nw },
       lookChoice: lookChoice(),
@@ -25895,9 +25976,16 @@ export class Patcher {
     void this.autoApply();
   }
 
-  // The cheapest restart for what is pending right now (see resolveApplyAction).
+  // The cheapest restart for what is pending right now (see resolveApplyAction),
+  // asked afresh at each use, the click included, since an update can land
+  // at any time.
   applyAction(): ApplyAction {
-    return resolveApplyAction(this.ext, this.pendingReload, this.loadedDir);
+    return resolveApplyAction(
+      this.ext,
+      this.pendingReload,
+      this.loadedDir,
+      () => updateWaitsIn(extensionsDirs(this.context)),
+    );
   }
 
   // Run it, then re-baseline whatever it actually reloaded. A host restart or a

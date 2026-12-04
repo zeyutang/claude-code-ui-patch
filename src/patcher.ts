@@ -8995,11 +8995,15 @@ function wrapUpDismissFind(c: string): BannerSites | null {
 // the method reading the CLI's context usage,
 // let{autoWindowAnnouncement:<a>}=<usage>;if(<a>&&this.announcedFor===void 0)
 // this.announcedFor=...,this.lowerAutoAnnouncement.value=<a>
-// so the gate wraps that test, given the usage's model, and the hold opens
-// its consequent. The answer method reads the announcement and sends
-// `/autocompact <choice>`, and the press opens it. The card logs its close on
-// the session it is handed, <s>.logEvent("lower_auto_window_card_closed",{}),
-// in an arrow of its own, which the close opens.
+// or since 2.1.335, which clears the card when the usage names none,
+// if(...,!<a>)this.lowerAutoAnnouncement.value=void 0;
+// else if(this.announcedFor===void 0)this.announcedFor=...,...value=<a>
+// so the gate wraps the test of the if admitting it, given the usage's model,
+// and the hold opens its consequent. The answer method reads the
+// announcement and sends `/autocompact <choice>`, and the press opens it. The
+// card logs its close on the session it is handed,
+// <s>.logEvent("lower_auto_window_card_closed",{}) (logEventOnceProcessReady
+// since 2.1.337), in an arrow of its own, which the close opens.
 const AUTO_CARD_FIELD = "lowerAutoAnnouncement";
 const AUTO_CARD_CLOSED = "lower_auto_window_card_closed";
 // How far ahead of the close's event name the card may start (1.3KB on
@@ -9044,7 +9048,8 @@ function autoCardFind(c: string): BannerSites | null {
   if (answer.body.type !== "BlockStatement") return null;
 
   // The set's statement, the if's consequent or a statement of the block
-  // that is, and the if's test, which checks the announcement.
+  // that is, and the if's test, which checks the announcement, or the test
+  // of an if whose else branch it is.
   let stmt: N | null | undefined = set.at.parent;
   while (stmt?.type === "SequenceExpression") stmt = stmt.parent;
   if (stmt?.type !== "ExpressionStatement") return null;
@@ -9053,14 +9058,17 @@ function autoCardFind(c: string): BannerSites | null {
   if (iff?.type !== "IfStatement" || iff.consequent !== (block ?? stmt))
     return null;
   let tests = false;
-  walk(iff.test, (n) => {
-    const p = n.parent;
-    if (
-      idName(n) === set.id &&
-      !(p?.type === "MemberExpression" && p.property === n && !p.computed)
-    )
-      tests = true;
-  });
+  for (let k: N = iff; !tests; k = k.parent) {
+    walk(k.test, (n) => {
+      const p = n.parent;
+      if (
+        idName(n) === set.id &&
+        !(p?.type === "MemberExpression" && p.property === n && !p.computed)
+      )
+        tests = true;
+    });
+    if (k.parent?.type !== "IfStatement" || k.parent.alternate !== k) break;
+  }
   if (!tests) return null;
 
   // The usage the announcement is destructured from, in the block that binds
@@ -9097,7 +9105,7 @@ function autoCardFind(c: string): BannerSites | null {
   walk(card, (n) => {
     if (
       n.type !== "CallExpression" ||
-      memberProp(n.callee) !== "logEvent" ||
+      !memberProp(n.callee) ||
       !isStr(n.arguments[0], AUTO_CARD_CLOSED)
     )
       return;

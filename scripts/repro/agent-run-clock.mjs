@@ -210,11 +210,14 @@ const TYPES = {
   ".woff2": "font/woff2",
 };
 
-// A row's time, "<m>m <s>s" or "<s>s" ahead of any " · " part, in seconds,
-// or null when the row shows none.
+// A row's time, "<m>m <s>s" or "<s>s" ahead of any " · " part, or from an
+// hour on "<h>h <m>m" (Claude Code 2.1.336 on), in seconds, or null when the
+// row shows none.
 function seconds(meta) {
-  const m = /^(?:(\d+)m )?(\d+)s$/.exec((meta ?? "").split(" · ")[0]);
-  return m ? Number(m[1] ?? 0) * 60 + Number(m[2]) : null;
+  const t = (meta ?? "").split(" · ")[0];
+  const m = /^(?:(\d+)h )?(?:(\d+)m)?(?: ?(\d+)s)?$/.exec(t);
+  if (!t || !m) return null;
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
 }
 
 export async function run(ctx) {
@@ -448,7 +451,7 @@ export async function run(ctx) {
       check(
         P_
           ? `${tag}: the failed wake reads its own 7m 0s`
-          : `${tag}: the failed wake reads 307m 0s since the spawn (the bug)`,
+          : `${tag}: the failed wake reads the 307 minutes since the spawn (the bug)`,
         r.ok,
         r.last,
       );

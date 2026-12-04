@@ -13608,7 +13608,8 @@ export function promptHistWebview(
 //   keepArgs,       extension.js, around that call's arguments: their values
 //   keepArgsTail    are kept for the rebuild
 //   read, readTail  extension.js, around each list the session read spreads
-//                   into the response's messages: it goes through ccupStitch
+//                   into the response's messages, or makes them from: it
+//                   goes through ccupStitch
 //   cstCut:method   webview/index.js, ahead of the session's loadFromServer:
 //                   ccupCut, a list without the rows of earlier frames
 //   cstCut:open,    webview/index.js, around each initializer of the
@@ -13902,12 +13903,45 @@ function cstReaderCalls(f: N): { call: N; ents: N }[] {
   return out;
 }
 
+// The values a value is made from, as the calls building it hand them on: a
+// call's arguments (its callee aside), an array's elements, a conditional's
+// branches, either side of a logical operator, down to a name, a member or
+// an await. A value holding no list goes through ccupStitch as it is.
+function cstValueLeaves(value: N): N[] {
+  const out: N[] = [];
+  const visit = (n: N | null | undefined): void => {
+    if (!n) return;
+    if (
+      n.type === "Identifier" ||
+      n.type === "MemberExpression" ||
+      n.type === "AwaitExpression"
+    )
+      out.push(n);
+    else if (n.type === "CallExpression") n.arguments.forEach(visit);
+    else if (n.type === "ArrayExpression") n.elements.forEach(visit);
+    else if (n.type === "ConditionalExpression") {
+      visit(n.consequent);
+      visit(n.alternate);
+    } else if (n.type === "LogicalExpression") {
+      visit(n.left);
+      visit(n.right);
+    } else if (n.type === "ChainExpression") visit(n.expression);
+  };
+  visit(value);
+  return out;
+}
+
 // The session read for the view: the one return of
 // {type:"get_session_response", messages:...} in a class, in an async
 // function of one of the class's own methods (the method itself, or an arrow
 // in it, so `this` is the instance), with every list its messages spread, or
-// the whole messages value where they spread none, and the parameter compared
-// with "diff_refresh", where there is one.
+// where they spread none every value the messages are made from (see
+// cstValueLeaves), else the whole value, and the parameter compared with
+// "diff_refresh", where there is one. So the earlier epochs go through what
+// the read does to the frames it hands the view, as the loaded conversation
+// does: through 2.1.335 the messages spread the frames and the hook notices
+// read after them into the frames' narration stamp, and since 2.1.336 that
+// stamp takes the two merged by a call of their own.
 function cstReadSite(
   c: string,
 ): { cls: N; method: N; spots: N[]; purpose: string | null } | null {
@@ -13955,6 +13989,7 @@ function cstReadSite(
     if (n.type === "SpreadElement" && n.parent?.type === "ArrayExpression")
       spots.push(n.argument);
   });
+  if (!spots.length) spots.push(...cstValueLeaves(value));
   if (!spots.length) spots.push(value);
   // The parameter the method compares with "diff_refresh".
   const purposes = new Set<string>();

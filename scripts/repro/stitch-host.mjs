@@ -14,6 +14,10 @@
 //             frame comes twice
 //   kept      a record a compaction preserved shows once, after that
 //             compaction's summary, where the loader puts it
+//   stamped   the read's own stamp of the frames it hands the view (their
+//             narration hints) takes the earlier epochs too, as it does the
+//             frames the loader returns (Claude Code 2.1.336 moved the stamp
+//             onto a list merged by a call of its own)
 //   changes   the same read with file changes asked for (Claude Code 2.1.333
 //             on, where they come back as a new list) is stitched the same
 //   refresh   a read for a diff refresh comes back untouched (through
@@ -143,8 +147,18 @@ if (process.argv[2] === "--read") {
     isOnBranch: async () => false,
     updateSkippedBranch: async () => {},
   });
+  // The uuids of each list a read hands its frame stamp, where the bundle
+  // stamps frames.
+  const stamped = [];
+  const stamp = base.prototype.stampReplayedFrames;
+  if (typeof stamp === "function")
+    self.stampReplayedFrames = function (list) {
+      stamped.push(Array.isArray(list) ? list.map((f) => f?.uuid) : null);
+      return stamp.call(this, list);
+    };
   const out = [];
   for (const r of JSON.parse(readFileSync(readsFile, "utf8"))) {
+    stamped.length = 0;
     try {
       const res = await base.prototype.getSession.call(
         self,
@@ -152,7 +166,11 @@ if (process.argv[2] === "--read") {
         r.purpose ?? undefined,
         r.changes ? true : undefined,
       );
-      out.push({ frames: res.messages, type: res.type });
+      out.push({
+        frames: res.messages,
+        type: res.type,
+        ...(typeof stamp === "function" && { stamped: [...stamped] }),
+      });
     } catch (e) {
       out.push({ error: String(e?.stack ?? e) });
     }
@@ -630,6 +648,17 @@ export async function run() {
         pos(id("a", 2)) < pos(id("f", 1)),
       names(sti),
     );
+    const stampedS = S.main.stamped;
+    if (stampedS === undefined)
+      console.log("      stamped: this build stamps no frames");
+    else
+      check(
+        "stamped: the read's frame stamp takes the earlier epochs, as it takes the loaded conversation",
+        stampedS.length > 0 && same(stampedS[stampedS.length - 1], uu(sti)),
+        stampedS.length
+          ? `${stampedS[stampedS.length - 1]?.length ?? "no list"} of ${sti.length} frames stamped`
+          : "nothing stamped",
+      );
 
     // File changes: a new list from the loader's own frames.
     const natC = N.changes.frames;

@@ -1,30 +1,38 @@
 // Scenario for scripts/cdp-driver.mjs: the new look's raw Markdown button, on
 // the REAL webview bundle booted in that look (newLook.css, data-look="new")
 // against a stub host, into a transcript of a long reply under a prompt that
-// folds when pinned, a long reply under a short prompt, a thinking block with
-// text after it, and a one-line reply. Both bundles, native and patched, are
-// measured with the same scrolls, and the checks assert:
+// folds when pinned, a long reply that opens with a heading under a short
+// prompt, a thinking block with text after it, a one-line reply, and replies
+// that open with a code block and with a table. The native and patched
+// bundles are measured with the same scrolls, a third with the response
+// sized as the patched one at rest, and the checks assert:
 //   native   no button, and the look marks the prompt pinned over a reply
 //            scrolled under it and gives its turn a reach (the canary of what
 //            the pin line reads)
 //   gutter   patched, the button hangs in the gutter of a response only, not
 //            of thinking, hidden at rest and shown on the reply's hover band,
 //            on its dot's column, over the dot, clear of the text, with the
-//            look's own tip naming it
+//            look's own tip naming it, and at rest in the reply's flow it
+//            centers on the row's dot whatever block opens the reply, and on
+//            the response's first line after a thinking fold
 //   pinned   under a folded prompt and under a short one, it pins the look's
 //            reach plus 6px below the top, as the look's copy button does, and
 //            below the whole prompt while that prompt is open
 //   raw      a click shows the source in place, the button stays at rest in
 //            raw mode, and a second click renders the reply again
 //   keys     keyboard focus shows it
+//   sized    with the response at 1.25em of the chat (replyEm), it still
+//            centers on each dot and on the first line after a thinking fold
 //   errors   nothing threw
 //
 //   node scripts/cdp-driver.mjs scripts/repro/raw-markdown-look.mjs 600 760
 //
 // The patched files served are the compiled patcher's own output for the live
-// install (rawMdLookWebview, out/, so compile first), so the scenario runs
-// exactly what an apply writes and doubles as the drift canary. The native
-// ones are the live ones with the point taken out. The live bundle is found
+// install (rawMdLookWebview, and replyTypeCss for the sized pass; out/, so
+// compile first), so the scenario runs exactly what an apply writes and
+// doubles as the drift canary. The native ones are the live ones with the
+// point taken out. Every pass leaves out the live sheet's own response type
+// lines, so only the sized pass sets one. The live bundle is found
 // under ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE
 // (the webview directory); the new look's script is CCUP's copy
 // (ccup-new-look.js) where an apply has derived one, else index.js.
@@ -96,10 +104,26 @@ const REPLIES = [
     ],
   },
   { prompt: "Short prompt four.", content: "Delta one-line reply." },
+  {
+    prompt: "Short prompt five.",
+    content:
+      "```ts\nconst epsilon = 1;\nconst after = 2;\n```\n\nEpsilon after code.",
+  },
+  {
+    prompt: "Short prompt six.",
+    content: "| a | b |\n|---|---|\n| 1 | 2 |\n\nZeta after a table.",
+  },
 ];
+// What opens each reply, for the checks of where its button stands: the row's
+// dot sits beside it, save after a thinking fold, which takes the dot itself.
+const OPENS = ["paragraph", "heading", "thinking", "line", "code", "table"];
 const LABEL = "Show raw Markdown";
 const LABEL_ON = "Show rendered Markdown";
 const GAP = 6; // RAWMD_GAP, the look's own --copy-top
+// The response's size in the sized pass, in em of the chat's, and the lines
+// that set a response's type, which the other passes go without.
+const EM = 1.25;
+const REPLY_LINE_RE = /\n?\/\*ccup:reply(?:Em|Family|Code)\*\/[^\n]*/g;
 
 // The stub host: just enough of the init state for the chat to mount (see the
 // real-webview-mock notes), one session with the transcript above, no
@@ -202,8 +226,9 @@ const TYPES = {
 // its order, its turn's prompt, a scroll putting an element's top `at` px
 // below the scroller's top, and a reply's geometry relative to the scroller:
 // its own button (the one its response's host holds), the row's dot (the
-// row's ::before), the text column (the host), and the prompt the look marks
-// pinned, with its turn's reach and its own height.
+// row's ::before), the text column (the host) and the middle of its first
+// line, and the prompt the look marks pinned, with its turn's reach and its
+// own height.
 const HELPERS = (chat) => `(function(){
 var SC=${JSON.stringify(`.${chat}`)},BTN=":scope>.ccup-rawmd-host>.ccup-rawmd-rail>.ccup-rawmd-btn";
 window.__sc=function(){return document.querySelector(SC)};
@@ -214,12 +239,14 @@ window.__to=function(el,at){var t=__sc();t.scrollTop+=el.getBoundingClientRect()
 window.__geom=function(i){var s=__sc().getBoundingClientRect(),row=__row(i),rr=row.getBoundingClientRect(),
 b=__btn(i),br=b.getBoundingClientRect(),cs=getComputedStyle(b),d=getComputedStyle(row,"::before"),
 host=row.querySelector(":scope>.ccup-rawmd-host"),hr=host.getBoundingClientRect(),
+blk=host.querySelector(":scope>span>*"),bc=getComputedStyle(blk),
 hit=document.elementFromPoint(br.left+br.width/2,br.top+br.height/2),
 p=__sc().querySelector("[data-pinned]"),r=function(v){return Math.round(v*10)/10};
 return{btn:{left:r(br.left-s.left),right:r(br.right-s.left),top:r(br.top-s.top),bottom:r(br.bottom-s.top),
 cx:r(br.left+br.width/2),cy:r(br.top+br.height/2)},
 dot:{cx:r(rr.left+parseFloat(d.left)+parseFloat(d.width)/2-s.left),cy:r(rr.top+parseFloat(d.top)+parseFloat(d.height)/2-s.top)},
 text:r(hr.left-s.left),rowTop:r(rr.top-s.top),opacity:cs.opacity,events:cs.pointerEvents,
+line:r(blk.getBoundingClientRect().top+parseFloat(bc.paddingTop)+parseFloat(bc.borderTopWidth)+parseFloat(bc.lineHeight)/2-s.top),
 onTop:!!hit&&b.contains(hit),title:b.title||b.dataset.tip||"",label:b.getAttribute("aria-label"),raw:b.hasAttribute("data-ccup-raw"),
 source:(host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent,
 pinnedIs:p?(p===__hdr(i)?"own":"other"):"none",tall:!!p&&p.hasAttribute("data-tall"),open:!!p&&p.hasAttribute("data-open"),
@@ -238,12 +265,22 @@ export async function run(ctx) {
   const jsFile = existsSync(join(dir, "ccup-new-look.js"))
     ? "ccup-new-look.js"
     : "index.js";
+  // The response's own type (replyEm and its siblings) comes off, so the
+  // native and patched passes run at the look's own size, and the sized pass
+  // puts back the size line an apply writes.
   const live = {
     js: readFileSync(join(dir, jsFile), "utf8"),
-    css: readFileSync(join(dir, "newLook.css"), "utf8"),
+    css: readFileSync(join(dir, "newLook.css"), "utf8").replace(
+      REPLY_LINE_RE,
+      "",
+    ),
   };
   const native = P.rawMdLookWebview(live.js, live.css, false);
   const patched = P.rawMdLookWebview(live.js, live.css, true);
+  const sized = patched && {
+    js: patched.js,
+    css: P.replyTypeCss(patched.css, EM, undefined),
+  };
   const chat = native.js.match(
     /messagesContainer:"(messagesContainer_[-\w]+)"/,
   )?.[1];
@@ -259,11 +296,18 @@ export async function run(ctx) {
   };
   if (!check("the patcher builds the point in the look", !!patched && !!chat))
     return false;
+  if (
+    !check(
+      `the patcher sizes the response at ${EM}em with the point on`,
+      !!sized?.css,
+    )
+  )
+    return false;
 
   const server = createServer((req, res) => {
     const [rel, qs] = req.url.split("?");
     const mode = new URLSearchParams(qs ?? "").get("mode") ?? "native";
-    const B = mode === "patched" ? patched : native;
+    const B = { patched, sized }[mode] ?? native;
     const head = (type) => ({
       "content-type": type,
       "cache-control": "no-store",
@@ -356,6 +400,35 @@ export async function run(ctx) {
       `${mode}: nothing threw`,
       !thrown.length && !sink,
       [...thrown, sink].filter(Boolean).join(" | ") || undefined,
+    );
+  };
+  // Each reply scrolled into view, its button at rest in the reply's flow:
+  // how far its middle stands from the row's dot, or after a thinking fold
+  // from the middle of the response's first line.
+  const centers = async (mode) => {
+    const rows = [];
+    for (let i = 0; i < REPLIES.length; i++) {
+      await scrollTo(`__row(${i})`, 200);
+      const g = await json(`__geom(${i})`);
+      // cx and cy are the button's in the viewport, for the pointer, while
+      // its edges, the dot and the line are the scroller's.
+      const at = OPENS[i] === "thinking" ? g.line : g.dot.cy;
+      rows.push({
+        opens: OPENS[i],
+        off: Math.round(((g.btn.top + g.btn.bottom) / 2 - at) * 100) / 100,
+      });
+    }
+    const dots = rows.filter((r) => r.opens !== "thinking");
+    check(
+      `${mode}: at rest it centers on its row's dot, whatever opens the reply`,
+      dots.every((r) => near(r.off, 0)),
+      JSON.stringify(dots),
+    );
+    const fold = rows.filter((r) => r.opens === "thinking");
+    check(
+      `${mode}: after a thinking fold it centers on the response's first line`,
+      fold.length > 0 && fold.every((r) => near(r.off, 0)),
+      JSON.stringify(fold),
     );
   };
 
@@ -451,6 +524,8 @@ export async function run(ctx) {
       await ctx.evaluate(`[...document.querySelectorAll('[class*="tip_"]')]
       .some(function(e){return e.textContent.trim()===${JSON.stringify(LABEL)}&&e.getBoundingClientRect().width>0})`);
     check("gutter: the look's own tip names it", tip);
+    await park();
+    await centers("gutter");
 
     await scrollTo("__row(0)", -300);
     await hoverText(0);
@@ -532,6 +607,26 @@ export async function run(ctx) {
     );
     await ctx.evaluate(`__btn(0).blur()`);
     await errors("patched");
+
+    // --- sized -------------------------------------------------------------
+    if (
+      !check(
+        `sized: the transcript renders with the response at ${EM}em`,
+        await boot("sized"),
+      )
+    )
+      return false;
+    const size = await ctx.evaluate(
+      `getComputedStyle(__row(0).querySelector(":scope>.ccup-rawmd-host>span>p")).fontSize`,
+    );
+    check(
+      `sized: the response's text is ${EM}em of the chat's 13px`,
+      size === `${13 * EM}px`,
+      size,
+    );
+    await park();
+    await centers("sized");
+    await errors("sized");
   } finally {
     server.close();
   }

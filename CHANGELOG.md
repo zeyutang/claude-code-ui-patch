@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) centers on its response's dot.
+
 ## 1.8.4
 
 - Claude Code's "Autocompact now defaults to ..." card stays away in a workspace once you answer or close it there, and never shows for a model whose autocompact window your settings already set (always applied).

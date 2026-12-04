@@ -19767,6 +19767,14 @@ const RAWMD_LOOK_BEFORE_RE = (h: string): RegExp =>
   new RegExp(`\\[data-look=new\\] \\.timelineMessage_${h}:before\\{([^}]*)\\}`);
 const RAWMD_TL_BEFORE_RE = (h: string): RegExp =>
   new RegExp(`(?:^|\\})\\.timelineMessage_${h}:before\\{([^}]*)\\}`);
+// Where the new look's dot sits down its row: the look's variable for the
+// dot's middle, which that look's rule for a message declares from the row's
+// top padding (see rawMdLookRailTop), and the dot's top, that middle less
+// half the dot.
+const RAWMD_DOT_VAR = "--dot-middle";
+const RAWMD_PAD_VAR = "--message-padding-top";
+const RAWMD_DOT_MIDDLE_RE = /(?:^|;)--dot-middle:([^;]*)/;
+const RAWMD_DOT_TOP_RE = /(?:^|;)top:calc\(var\(--dot-middle\) - ([\d.]+)px\)/;
 // The pin line's once-only guard on window, and the attribute numbering each
 // chat scroller for its rule.
 const RAWMD_PIN_FLAG = "__ccupRawMdPin";
@@ -20125,6 +20133,35 @@ function rawMdLookRailLeft(css: string): number {
     return off;
   return left + width / 2 - pad - RAWMD_LOOK_SIZE / 2;
 }
+// The new look's rail `top`: far enough down that the square centers on its
+// row's dot. The look puts the dot's middle --dot-middle below the row's
+// padding edge, the row's top padding plus how far down the middle of what
+// opens the row falls (half a line, or an em measure for a heading, a table
+// or a code block). The text column starts below that padding, so the rail
+// starts at that variable less the padding and half the square. Unregistered,
+// the variable resolves its em and lh in the element that uses it, so the
+// rail meets the dot only in the font size the row's ::before takes: the
+// row's own while the response keeps the look's size, which the rail
+// inherits, and the response's under replyEm, whose line sizes the rail with
+// the dot. "0", the text column's top, where those rules can't be read.
+function rawMdLookRailTop(css: string): string {
+  const tl = css.match(RAWMD_TL_RE);
+  const look = css.match(RAWMD_LOOK_TL_RE);
+  if (!tl || !look) return "0";
+  const dot = css.match(RAWMD_LOOK_BEFORE_RE(look[1]));
+  const classic = css.match(RAWMD_TL_BEFORE_RE(tl[1]));
+  const middle = look[2].match(RAWMD_DOT_MIDDLE_RE)?.[1];
+  const lift = dot?.[1].match(RAWMD_DOT_TOP_RE)?.[1];
+  const height = classic ? rawMdCssPx(classic[1], "height") : undefined;
+  if (
+    !middle?.includes(`var(${RAWMD_PAD_VAR}`) ||
+    lift === undefined ||
+    height === undefined
+  )
+    return "0";
+  const off = RAWMD_LOOK_SIZE / 2 - height / 2 + parseFloat(lift);
+  return `calc(var(${RAWMD_DOT_VAR}) - var(${RAWMD_PAD_VAR},0px) - ${off}px)`;
+}
 // The css side-effect: the host's positioning context, the raw block's own
 // (deliberately short) rules, the rail, and the button. The rail carries the
 // scope gate: only a text block that is a direct child of an assistant turn
@@ -20237,11 +20274,12 @@ function splitTopLevel(list: string): string[] {
 // span again, whose inline padding then turns the stretch before its first
 // block and after its last into a blank line each, so the host gives it its
 // block back. The rail hangs in the message's gutter as the old look's does,
-// centered on the column of the look's own dots (rawMdLookRailLeft), and the
-// button, a square holding the markdown mark, pins inside it under the prompt
-// pinned to the top of the chat, by the reach the pin line reads, as far
-// below that reach as the look's own copy button pins. Its reveal is the old
-// look's, the reply's whole row (see above). It shows on that hover, on
+// centered on the column of the look's own dots (rawMdLookRailLeft) and
+// starting where the square centers on its row's dot (rawMdLookRailTop), and
+// the button, a square holding the markdown mark, pins inside it under the
+// prompt pinned to the top of the chat, by the reach the pin line reads, as
+// far below that reach as the look's own copy button pins. Its reveal is the
+// old look's, the reply's whole row (see above). It shows on that hover, on
 // keyboard focus, and in raw mode, where it stays with nothing hovered, in
 // its resting state rather than dimmed as the old look's is, so it covers the
 // dot as solidly then as on hover. Every rule names the look, so the look's
@@ -20263,7 +20301,8 @@ function rawMdLookCssBuild(css: string): string {
   const btn = `${L}.${RAWMD_BTN_CLASS}`;
   const raw = `${btn}[${RAWMD_RAW_ATTR}]`;
   const rail =
-    `display:none;position:absolute;top:0;left:${rawMdLookRailLeft(css)}px;bottom:0;` +
+    `display:none;position:absolute;top:${rawMdLookRailTop(css)};` +
+    `left:${rawMdLookRailLeft(css)}px;bottom:0;` +
     `width:${RAWMD_LOOK_SIZE}px;pointer-events:none`;
   const square =
     "box-sizing:border-box;display:flex;position:sticky;" +
@@ -22404,6 +22443,11 @@ interface InjectPoint {
   inheritFrom?: string; // PATCH_POINT id whose size this follows when off (panel display)
   present: (c: string) => boolean; // anchor patchable in this file?
   current: (c: string) => InjectValue | undefined; // value in bundle, or undefined
+  // An earlier form of the point's line, which this build writes another way
+  // at the same value. It still reads that value, so the activation floor,
+  // and Restore Last Applied with it, keep what the running view shows, but
+  // it never reads current, so the next pass writes the current form.
+  stale?: (c: string) => boolean;
   apply: (c: string, v: InjectValue) => string;
   remove: (c: string) => string;
   // A build this point has nothing to write on: it reads "inert" there,
@@ -22814,7 +22858,11 @@ function popupInputAnchor(c: string): RegExpMatchArray | undefined {
 // a response or a narration comes first (a reply's timestamp aside, which the
 // look orders last), the row's ::before and ::after (the dot, and the thread
 // line's gap around it) take the response's size, which keeps the dot on the
-// first line at any ratio, where the look puts it at that chat size.
+// first line at any ratio, where the look puts it at that chat size. The raw
+// Markdown button's rail resolves --dot-middle as the dot does (see
+// rawMdLookRailTop), so it takes the response's size too, wherever the
+// response stands in its row: on its dot where the response comes first, on
+// its first line after a thinking fold.
 //
 // Family. The root takes it, and code keeps the look's monospace by rules of
 // its own (code's, and pre's own monospace). A code block's language label
@@ -22873,6 +22921,7 @@ const REPLY_FIRST = ":nth-child(1 of :not([data-reply-stamp]))";
 interface ReplySites {
   roots: string[]; // a response's root, wrapped or not, and a narration
   row: string; // a row whose first element is one of them
+  rail: string; // the raw Markdown button's rail beside a wrapped root
   vars: [string, string][]; // the look's chat-relative sizes and formulas
 }
 const replySites = memoLast((css: string): ReplySites | undefined => {
@@ -22904,7 +22953,12 @@ const replySites = memoLast((css: string): ReplySites | undefined => {
       break;
     }
   }
-  return { roots, row: `${L}${row}:has(${firsts.join(",")})`, vars };
+  return {
+    roots,
+    row: `${L}${row}:has(${firsts.join(",")})`,
+    rail: `${L}${row} > ${host} > .${RAWMD_RAIL_CLASS}`,
+    vars,
+  };
 });
 // The size line for a response `r` em of chat.fontSize, or undefined where
 // the look's reply root is not found.
@@ -22923,8 +22977,16 @@ function replyEmLine(css: string, r: number): string | undefined {
   ];
   return (
     `${REPLY_EM_MARKER}${s.roots.join(",")}{${decls.join(";")}}` +
-    `${s.row}::before,${s.row}::after{font-size:${base}}`
+    `${s.row}::before,${s.row}::after,${s.rail}{font-size:${base}}`
   );
+}
+// A size line on disk in another form than this build writes at its ratio,
+// such as one from before the rail took the response's size (CCUP 1.8.4 and
+// earlier).
+function replyEmStale(c: string): boolean {
+  const line = cssMarkedLine(c, REPLY_EM_MARKER);
+  const r = line?.match(REPLY_EM_RE)?.[1];
+  return r !== undefined && replyEmLine(c, Number(r)) !== line;
 }
 // The family line, likewise.
 function replyFamilyLine(css: string, family: string): string | undefined {
@@ -23520,6 +23582,7 @@ const INJECT_POINTS: InjectPoint[] = [
       const m = c.match(REPLY_EM_RE);
       return m ? Number(m[1]) : undefined;
     },
+    stale: replyEmStale,
     apply: (c, v) => {
       const line = replyEmLine(c, Number(v));
       return line ? cssApplyLine(c, REPLY_EM_MARKER, line) : c;
@@ -24513,11 +24576,12 @@ export function analyzeInjects(
         status = "missing";
       else {
         const cur = ip.current(content);
-        status = injectEq(cur, want)
-          ? "current"
-          : cur === undefined
-            ? "stock"
-            : "custom";
+        status =
+          injectEq(cur, want) && !ip.stale?.(content)
+            ? "current"
+            : cur === undefined
+              ? "stock"
+              : "custom";
       }
       return { ...base, status, value: want };
     }),
@@ -24663,7 +24727,8 @@ function applyFileSet(
       if (ip.file !== src || !ip.present(out)) continue;
       const want = owed(ip.id) ? readInject(ip) : undefined;
       const cur = ip.current(out);
-      if (want !== undefined && injectEq(cur, want)) continue;
+      if (want !== undefined && injectEq(cur, want) && !ip.stale?.(out))
+        continue;
       const next = want === undefined ? ip.remove(out) : ip.apply(out, want);
       if (next !== out) {
         out = next;

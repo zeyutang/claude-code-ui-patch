@@ -243,9 +243,10 @@ export const STEP = 0.25;
 // config events (rapid panel clicks, a multi-key settings.json save) into one
 // pass, short enough to be invisible on a lone change.
 const APPLY_DEBOUNCE_MS = 100;
-// Settle time for the extension-root watchers: an auto-update extracts a new
-// versioned directory over several events, so wait for the burst to end
-// before re-running the apply pass against it.
+// Settle time for the extension-root watchers when an event names a folder
+// that is not a finished install (see installComplete): one extracted in
+// place arrives over several events, so wait for the burst to end before
+// re-running the apply pass against it.
 const EXT_WATCH_SETTLE_MS = 2000;
 
 // Bold-weight knob. CSS font-weight moves in hundreds, so the knob steps by 100
@@ -24040,6 +24041,23 @@ export function findLatestClaudeExt(
   return best;
 }
 
+// Whether a folder in an extensions root is an install VS Code has finished.
+// VS Code extracts an install into a hidden folder beside the others, writes
+// its metadata into the package.json there, and only then renames the folder
+// into place, so a folder whose package.json carries that metadata holds
+// every file.
+function installComplete(dir: string): boolean {
+  try {
+    if (!fs.existsSync(path.join(dir, MARKER_FILE))) return false;
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(dir, "package.json"), "utf8"),
+    );
+    return typeof pkg?.__metadata?.installedTimestamp === "number";
+  } catch {
+    return false;
+  }
+}
+
 export type PointState = (
   | {
       id: string;
@@ -25040,13 +25058,37 @@ function registryMatchesDisk(ext: ClaudeExt, loaded?: string): boolean {
 // the two passes this check: there only the API's record tells them apart.
 function loadedInstall(ext: ClaudeExt | undefined): string | undefined {
   if (!ext) return undefined;
-  const hostStart = Date.now() - process.uptime() * 1000;
   try {
     const laid = fs.statSync(path.join(ext.dir, "package.json")).mtimeMs;
-    return laid < hostStart ? ext.dir : undefined;
+    return laid < hostStartMs() ? ext.dir : undefined;
   } catch {
     return undefined;
   }
+}
+
+// When this extension host's process started.
+function hostStartMs(): number {
+  return Date.now() - process.uptime() * 1000;
+}
+
+// Whether this window demonstrably runs a Claude Code install other than the
+// patch target: the API's record in this host, else the install found at
+// activation, names another folder in the target's own extensions root. That
+// is an update (or a downgrade) that landed after the window loaded, which
+// only a window reload starts, or VS Code's own Restart Extensions, which no
+// command reaches (see registryMatchesDisk).
+function runsOtherInstall(
+  ext: ClaudeExt | undefined,
+  loaded?: string,
+): boolean {
+  if (!ext) return false;
+  const running =
+    vscode.extensions?.getExtension("anthropic.claude-code")?.extensionUri
+      ?.fsPath ?? loaded;
+  if (!running) return false;
+  const run = path.resolve(running);
+  const target = path.resolve(ext.dir);
+  return run !== target && path.dirname(run) === path.dirname(target);
 }
 
 // A Claude Code chat opened as an editor tab does not survive a host restart:
@@ -25074,9 +25116,11 @@ function claudeEditorTabOpen(): boolean {
 // The cheapest restart that puts every pending point in effect. Webview-only
 // edits just need the iframe rebuilt; anything touching extension.js needs a new
 // host process, which is only safe when the registry still matches disk and no
-// Claude Code editor tab would be orphaned. With nothing pending this stays the
-// plain window reload, so the status-bar link keeps working as a general escape
-// hatch. `loaded` is the install found at activation (see registryMatchesDisk).
+// Claude Code editor tab would be orphaned. A patched install the window does
+// not run yet needs the window reload that starts it, whatever is pending. With
+// nothing pending this stays the plain window reload, so the status-bar link
+// keeps working as a general escape hatch. `loaded` is the install found at
+// activation (see registryMatchesDisk).
 export function resolveApplyAction(
   ext: ClaudeExt | undefined,
   pending: Iterable<string>,
@@ -25084,6 +25128,7 @@ export function resolveApplyAction(
 ): ApplyAction {
   const ids = [...pending];
   if (!ext || ids.length === 0) return WINDOW_APPLY;
+  if (runsOtherInstall(ext, loaded)) return WINDOW_APPLY;
   if (ids.every(isWebviewPoint)) return WEBVIEW_APPLY;
   if (registryMatchesDisk(ext, loaded) && !claudeEditorTabOpen())
     return HOST_APPLY;
@@ -25236,6 +25281,11 @@ export class Patcher {
   private stockCapture: StockCapture = {};
   private pendingReload = new Set<string>(); // point IDs written but not reloaded
   private activationPx: DiskStates = new Map(); // on-disk states at activation
+  // Point IDs whose files were written after this host started, pending until
+  // a restart whatever they read (see lateWrites).
+  private lateIds = new Set<string>();
+  // The install the last toast asked to load (see notifyOtherInstall).
+  private toldInstall: string | undefined;
   // The install found at activation: the copy this window loaded, for the
   // restart choice when Claude Code runs in another extension host (see
   // registryMatchesDisk).
@@ -25253,14 +25303,19 @@ export class Patcher {
     // changed since, else analyze the install now.
     if (!ext || !this.loadActivationSnapshot(ext))
       this.refresh(ext ? passCache(ext) : undefined);
+    // What another writer put in the files since this host started may not
+    // be what the window loaded, before this host writes anything itself.
+    this.lateIds = this.lateWrites();
+    if (!this.ext) return;
     // Re-apply the saved sizes when the on-disk bundle has drifted from the
     // settings (e.g. a Claude Code update reverted the patch). This is a no-op
     // on a fresh install: every setting defaults to Claude Code's native value,
     // so there is nothing to apply and the UI is left untouched.
     const drifted = (s: { status: string }) =>
       s.status === "stock" || s.status === "custom";
+    const updated =
+      priorVersion !== undefined && priorVersion !== this.ext.version;
     if (
-      this.ext &&
       LOOKS.some((look) => {
         const l = this.looks[look];
         return (
@@ -25275,10 +25330,13 @@ export class Patcher {
         );
       })
     ) {
-      void this.autoApply({
-        updated:
-          priorVersion !== undefined && priorVersion !== this.ext.version,
-      });
+      void this.autoApply({ updated });
+    } else if (this.lateIds.size > 0 || this.runsOtherInstall()) {
+      // Nothing to write, yet the window may not run what is on disk: light
+      // the cue and say so, as a pass would.
+      this.reconcile(this.activationPx);
+      this.notifyPending({ updated });
+      this.emitter.fire();
     }
   }
 
@@ -25311,7 +25369,8 @@ export class Patcher {
       // extensions API event covers install/update/enable in this host, and
       // the root watchers below catch the versioned directory appearing on
       // disk even before the extension host restarts into it, so the swap
-      // finds the bundle already patched.
+      // finds the bundle already patched, and the pass says when it is (see
+      // notifyOtherInstall).
       ...(vscode.extensions?.onDidChange
         ? [vscode.extensions.onDidChange(() => this.scheduleAutoApply())]
         : []),
@@ -25321,10 +25380,13 @@ export class Patcher {
   }
 
   // Watch the extension roots for a Claude Code install appearing or being
-  // rewritten. Debounced longer than the config path so a mid-extraction
-  // event does not run the pass against half-written files; the marker-file
-  // check in findLatestClaudeExt and the anchors simply not matching guard
-  // the remainder, and another event re-arms the timer. A watch failure just
+  // rewritten. A finished install other than the one patched last is patched
+  // at once, since the restart VS Code offers for it can come within two
+  // seconds and would otherwise load it unpatched. Any other event waits out a
+  // settle, longer than the config path's debounce, so a mid-extraction event
+  // does not run the pass against half-written files; the marker-file check
+  // in findLatestClaudeExt and the anchors simply not matching guard the
+  // remainder, and another event re-arms the timer. A watch failure just
   // means the update is picked up by the next activation or config event.
   private watchExtensionRoots(): vscode.Disposable {
     const watchers: fs.FSWatcher[] = [];
@@ -25334,6 +25396,12 @@ export class Patcher {
         const watcher = fs.watch(base, (_event, file) => {
           if (!file || !file.startsWith(EXT_PREFIX)) return;
           if (timer) clearTimeout(timer);
+          timer = undefined;
+          const dir = path.join(base, file);
+          if (dir !== this.ext?.dir && installComplete(dir)) {
+            this.scheduleAutoApply();
+            return;
+          }
           timer = setTimeout(() => {
             timer = undefined;
             this.scheduleAutoApply();
@@ -25769,13 +25837,9 @@ export class Patcher {
         cache,
       );
       disk = this.reconcilePendingReload(cache);
-      // A drifted bundle at activation means Claude Code reverted the patch
-      // (typically an update). We just re-applied it to disk, but the running
-      // window still shows the reverted UI, so prompt a reload. Only notify when
-      // the write actually left the window stale (pendingReload non-empty).
-      if (activation && this.pendingReload.size > 0) {
-        this.notifyReapplied(activation.updated);
-      }
+      // Told before the analysis below, which takes about as long again: a
+      // restart from here on loads what was just written.
+      this.notifyPending(activation);
     } catch (err) {
       void vscode.window.showErrorMessage(
         `Claude Code UI Patch: failed to patch Claude Code: ${(err as Error).message}`,
@@ -25855,10 +25919,49 @@ export class Patcher {
     const pass = passCache(this.ext);
     const disk = diskStates(this.ext, cacheReader(this.ext, pass));
     for (const [id, now] of disk) {
-      if (isWebviewPoint(id)) this.activationPx.set(id, now);
+      if (!isWebviewPoint(id)) continue;
+      this.activationPx.set(id, now);
+      this.lateIds.delete(id);
     }
     this.reconcile(disk);
     this.refresh(pass, disk);
+  }
+
+  // The toast after a pass, or after an activation that needed none. A
+  // patched install this window does not run yet asks for the reload that
+  // starts it. At activation, a drifted bundle means Claude Code reverted the
+  // patch (typically an update), and a file written after this host started
+  // may not be what the window loaded: either way the running window still
+  // shows the old UI, so prompt the restart, but only when something was left
+  // pending.
+  private notifyPending(activation?: { updated: boolean }): void {
+    if (this.runsOtherInstall()) this.notifyOtherInstall();
+    else if (activation && this.pendingReload.size > 0)
+      this.notifyReapplied(activation.updated);
+  }
+
+  // Whether this window runs an install other than the patch target (see
+  // runsOtherInstall).
+  private runsOtherInstall(): boolean {
+    return runsOtherInstall(this.ext, this.loadedDir);
+  }
+
+  // Once per install, since every pass until the reload finds it again. VS
+  // Code's own Restart Extensions starts it too, from the moment of the toast.
+  private notifyOtherInstall(): void {
+    if (!this.ext || this.toldInstall === this.ext.dir) return;
+    this.toldInstall = this.ext.dir;
+    const label = this.applyAction().label;
+    void vscode.window
+      .showInformationMessage(
+        `Claude Code UI Patch: Claude Code v${this.ext.version} is installed and patched. ${label} to load it.`,
+        label,
+      )
+      .then((choice) => {
+        if (choice === label) {
+          void vscode.commands.executeCommand(APPLY_COMMAND);
+        }
+      });
   }
 
   // Toast shown after the activation-time re-apply, prompting the restart the
@@ -25891,11 +25994,45 @@ export class Patcher {
     return disk;
   }
 
+  // An install this window does not run yet is pending as a whole, and a point
+  // written after this host started stays pending whatever it reads.
   private reconcile(disk: DiskStates): void {
+    const other = this.runsOtherInstall();
     for (const [id, now] of disk) {
-      if (now === this.activationPx.get(id)) this.pendingReload.delete(id);
+      if (!other && !this.lateIds.has(id) && now === this.activationPx.get(id))
+        this.pendingReload.delete(id);
       else this.pendingReload.add(id);
     }
+  }
+
+  // The points in files written after this extension host started, at
+  // activation, before this host writes anything: the pass of the host this
+  // one replaced (still writing as the restart began) or another window's.
+  // The window may have loaded such a file as it stood before the write.
+  private lateWrites(): Set<string> {
+    const late = new Set<string>();
+    const ext = this.ext;
+    if (!ext) return late;
+    const start = hostStartMs();
+    const after = new Map<string, boolean>();
+    const writtenLate = (rel: string): boolean => {
+      let v = after.get(rel);
+      if (v === undefined) {
+        try {
+          v = fs.statSync(filePath(ext, rel)).mtimeMs > start;
+        } catch {
+          v = false;
+        }
+        after.set(rel, v);
+      }
+      return v;
+    };
+    for (const id of this.activationPx.keys()) {
+      const { look, id: point } = splitLookId(id);
+      const files = POINT_FILES.get(point) ?? [];
+      if (files.some((f) => writtenLate(lookFile(f, look)))) late.add(id);
+    }
+    return late;
   }
 
   // Capture the real native stock values from the bundle. Only force-capture

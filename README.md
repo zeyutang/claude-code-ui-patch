@@ -226,7 +226,7 @@ This extension works with that setup and can itself stay in the default host.
 
 ## Caveats
 
-- Claude Code updates arrive unpatched: the patch is applied to the new version again and takes effect after the restart the banner offers.
+- A Claude Code update is patched as soon as it installs, and a toast says when: restart after it (its Reload Window, or VS Code's Restart Extensions), since a restart before it loads the update unpatched and takes another.
 - `chatDiffCardLineNumbers` numbers lines from the file only for edits made in the live session: cards replayed from history, failed edits, and `replace_all` edits count from 1.
 - Each look takes only its own settings: the `newLook.*` ones apply in the new look, and the rest in the old look, the Plan Mode preview included.
 - `chatHistoryBoldWeight` restyles bold text, not headings, and a font without a cut at the chosen weight falls back to its nearest one.

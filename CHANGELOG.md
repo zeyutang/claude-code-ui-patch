@@ -6,6 +6,8 @@
 - The Refresh Webviews hover now says that Claude Code's sessions restart.
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) moves to the left gutter beside each response, and on a long response stays in view under your message pinned to the top of the chat.
 - With the find bar on (`chatFindBar` and `newLook.chatFindBar`), a search with more than about 500 matches in view highlights all of them.
+- A Claude Code update is patched as soon as it installs, and a toast and the status bar then offer Reload Window, after which the update runs patched with no second restart.
+- A restart that comes while a patch is still being written now asks for one more, where every patch had shown as applied.
 
 ## 1.8.3
 

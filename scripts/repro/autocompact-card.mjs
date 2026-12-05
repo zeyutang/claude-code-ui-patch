@@ -8,7 +8,11 @@
 //   native   the stock bundle, which has to reproduce the complaint: the card
 //            comes back in the other session after a close or a choice, an
 //            open card in another session stays up, and a size the settings
-//            already set changes nothing
+//            already set changes nothing; since 2.1.336 Claude Code keeps a
+//            closed or answered card away itself (the view notes the moment
+//            with note_lower_auto_card and the host pushes lowerAutoCard in
+//            its state), which the stub host does as well, so there only the
+//            saved size is the complaint
 //   patched  the bundle with every banner point, against a stub host that
 //            answers the report as the patched host does
 // and the patched mode runs once more in the new look (2.1.333 on), and adds
@@ -113,6 +117,7 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 <script>
 window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
 window.__chans = {}; window.__reports = []; window.__errors = []; window.__sent = []; window.__reqs = [];
+window.__notes = []; window.__lac = undefined;
 window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
 window.addEventListener("unhandledrejection", (e) => window.__errors.push(String(e.reason)));
 const HOST = ${JSON.stringify(q.get("host") || "patched")};
@@ -178,6 +183,24 @@ window.acquireVsCodeApi = () => ({
         resp = { type: "get_context_usage_response", usage: { model: ${JSON.stringify(MODEL_ID)},
           autoCompactThreshold: 950000, rawMaxTokens: 1000000, autoWindowAnnouncement: ANN } };
         break;
+      case "note_lower_auto_card": {
+        // As Claude Code's host does since 2.1.336: a close kept for good, a
+        // showing counted, spent from the third, and every view told when
+        // what it reads changes.
+        window.__notes.push(r.moment);
+        if (window.__lac !== "closed")
+          window.__lac = r.moment === "closed" ? "closed"
+            : (typeof window.__lac === "number" ? window.__lac : 0) + 1;
+        const lac = window.__lac === "closed" ? "closed"
+          : typeof window.__lac === "number" && window.__lac >= 3 ? "spent" : undefined;
+        if (lac !== window.__STATE.lowerAutoCard) {
+          window.__STATE = { ...window.__STATE, lowerAutoCard: lac };
+          setTimeout(() => deliver({ type: "request", channelId: "", requestId: "u" + msg.requestId,
+            request: { type: "update_state", state: window.__STATE, config: window.__CONFIG } }));
+        }
+        resp = { type: "note_lower_auto_card_response" };
+        break;
+      }
       case "${REQ}":
         window.__reports.push(JSON.stringify({ key: r.key, keep: r.keep }));
         resp = HOST === "old" ? { type: "error", error: "Unknown request type." }
@@ -233,6 +256,14 @@ export async function run(ctx) {
     native: web.replace(WEB_FRAG_RE, "").replace(STORE_LINE_RE, ""),
     patched: P.bannerDismissWebview(web),
   };
+  // Whether Claude Code keeps a closed or answered card away itself (2.1.336
+  // on), which the stub host then does as its host does.
+  const nativeClose = web.includes('"note_lower_auto_card"');
+  console.log(
+    nativeClose
+      ? "this build keeps a closed or answered card away itself"
+      : "this build brings a closed card back",
+  );
 
   let ok = true;
   const check = (name, cond, detail) => {
@@ -366,6 +397,9 @@ export async function run(ctx) {
     const runs = [["native", "old"], ...looks.map((look) => ["patched", look])];
     for (const [mode, look] of runs) {
       const PATCHED = mode === "patched";
+      // Whether a closed or answered card stays away in the other session.
+      const keepsAway = PATCHED || nativeClose;
+      const itself = PATCHED ? "" : ", as Claude Code keeps it away itself";
       const q = `mode=${mode}&look=${look}`;
       const name = look === "new" ? `${mode} new look` : mode;
 
@@ -384,10 +418,19 @@ export async function run(ctx) {
         J(await reports()) === (PATCHED ? KEPT : "[]"),
         J(await reports()),
       );
+      if (nativeClose)
+        check(
+          `${tag}: the view notes the close to its host, as Claude Code does since 2.1.336`,
+          (await ev("window.__notes")).includes("closed"),
+          J(await ev("window.__notes")),
+        );
       if (!check(`${tag}: ${TITLE[B]} opens`, await open(B))) continue;
       await reply(B);
-      if (PATCHED)
-        check(`${tag}: a reply in ${TITLE[B]} raises nothing`, await away());
+      if (keepsAway)
+        check(
+          `${tag}: a reply in ${TITLE[B]} raises nothing${itself}`,
+          await away(),
+        );
       else
         check(
           `${tag}: a reply in ${TITLE[B]} raises it again (the complaint)`,
@@ -417,8 +460,11 @@ export async function run(ctx) {
       check(`${tag}: the card goes once the choice is sent`, await away());
       if (!check(`${tag}: ${TITLE[B]} opens`, await open(B))) continue;
       await reply(B);
-      if (PATCHED)
-        check(`${tag}: a reply in ${TITLE[B]} raises nothing`, await away());
+      if (keepsAway)
+        check(
+          `${tag}: a reply in ${TITLE[B]} raises nothing${itself}`,
+          await away(),
+        );
       else
         check(
           `${tag}: a reply in ${TITLE[B]} raises it again (the complaint)`,
@@ -438,8 +484,8 @@ export async function run(ctx) {
         (await close()) && (await away()),
       );
       if (!check(`${tag}: back to ${TITLE[A]}`, await open(A))) continue;
-      if (PATCHED)
-        check(`${tag}: ${TITLE[A]}'s card is gone too`, await away());
+      if (keepsAway)
+        check(`${tag}: ${TITLE[A]}'s card is gone too${itself}`, await away());
       else
         check(
           `${tag}: ${TITLE[A]}'s card is still up (the complaint)`,
@@ -449,9 +495,9 @@ export async function run(ctx) {
       // stuck prompt header in a short view), and the mark goes with the card.
       if (look === "old")
         check(
-          `${tag}: the transcript's under-card mark is ${PATCHED ? "gone" : "still there"}`,
+          `${tag}: the transcript's under-card mark is ${keepsAway ? "gone" : "still there"}`,
           (await ev(`!!document.querySelector("[data-under-auto-card]")`)) ===
-            !PATCHED,
+            !keepsAway,
         );
 
       // A size the settings already save for the model.

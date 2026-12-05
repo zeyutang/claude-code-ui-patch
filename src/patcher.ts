@@ -9003,7 +9003,7 @@ function wrapUpDismissFind(c: string): BannerSites | null {
 // announcement and sends `/autocompact <choice>`, and the press opens it. The
 // card logs its close on the session it is handed,
 // <s>.logEvent("lower_auto_window_card_closed",{}) (logEventOnceProcessReady
-// since 2.1.337), in an arrow of its own, which the close opens.
+// since 2.1.336), in an arrow of its own, which the close opens.
 const AUTO_CARD_FIELD = "lowerAutoAnnouncement";
 const AUTO_CARD_CLOSED = "lower_auto_window_card_closed";
 // How far ahead of the close's event name the card may start (1.3KB on

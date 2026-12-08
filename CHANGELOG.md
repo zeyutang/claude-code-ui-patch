@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.7
 
 - With `newLook.chatRawMarkdownButton` on:
   - the Show raw Markdown button after a text-only response's copy and bookmark buttons centers its icon as they do

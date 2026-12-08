@@ -11457,6 +11457,14 @@ function syncMathFonts(
 // relax, so the point reads inert there. 1.6.1 development builds wrote two of
 // these as /*ccup:mathDigits:<site>*/.../*ccup:mathDigitsEnd*/, which the
 // fragment pattern also matches, so an apply replaces them.
+//
+// Claude Code 2.1.339 reworked the TeX test: a fifth parameter <R>, where the
+// closer ends, which the after rejection reads (`!<g>(<s>,<R>)`, so `next` is
+// `<s>[<R>]` there), the cap raised to 1024 (which leaves `long` with
+// nothing to widen), a normalized copy of the body that the later tests read
+// (`<B>=<Q>.includes("\\begin{")?<Q>.replaceAll(...):<Q>`, declared with <Q>),
+// and a second caller, a finder of inline $$...$$ spans, whose spans the
+// widened rules then take too.
 // ---------------------------------------------------------------------------
 const MSPAN_END = "/*ccup:mathSpansEnd*/";
 const MSPAN_LONG = "/*ccup:mathSpans:long*/";
@@ -11572,16 +11580,18 @@ function mspanFinder(
     const alts = chainOf(n.test, "||");
     for (let t = 0; t < alts.length; t++) {
       const tex = mspanNotCall(alts[t]);
+      // Since 2.1.339 the call hands where the closer ends too, <X>+1.
       if (
         !tex ||
-        tex.args.length !== 4 ||
+        (tex.args.length !== 4 && tex.args.length !== 5) ||
         idName(tex.args[0]) !== s ||
         idName(tex.args[1]) !== j ||
         !mspanPlusOne(tex.args[2], j)
       )
         continue;
       const x = idName(tex.args[3]);
-      if (!x) continue;
+      if (!x || (tex.args.length === 5 && !mspanPlusOne(tex.args[4], x)))
+        continue;
       for (const o of alts.slice(0, t)) {
         if (o.type !== "LogicalExpression" || o.operator !== "&&") continue;
         const cur = mspanNotCall(o.right);
@@ -11663,26 +11673,26 @@ function mspanIsCurrency(fn: N): boolean {
 // The six insertions in the TeX test, or null when any statement is missing
 // or found more than once.
 function mspanTex(c: string, tex: N): Edit[] | null {
-  if (tex.params.length !== 4) return null;
-  const [s, j, z, x] = tex.params.map(idName);
+  // Since 2.1.339 a fifth parameter, <R>, is where the closer ends.
+  if (tex.params.length !== 4 && tex.params.length !== 5) return null;
+  const [s, j, z, x, r] = tex.params.map(idName);
   const body: N[] = tex.body.body ?? [];
   if (!s || !j || !z || !x || !body.length) return null;
+  if (tex.params.length === 5 && !r) return null;
   const one = (pred: (st: N) => boolean): N | null => {
     const found = body.filter(pred);
     return found.length === 1 ? found[0] : null;
   };
   const rejects = (st: N) =>
     st.type === "IfStatement" && !st.alternate && mspanRejects(st.consequent);
-  // A top-level declaration's one declarator, by its init.
+  // The one declarator of the top-level declarations, by its init (2.1.339
+  // declares the body and its normalized copy in one statement).
   const declOf = (pred: (init: N) => boolean): N | null => {
-    const st = one(
-      (st) =>
-        st.type === "VariableDeclaration" &&
-        st.declarations.length === 1 &&
-        !!st.declarations[0].init &&
-        pred(st.declarations[0].init),
-    );
-    return st ? st.declarations[0] : null;
+    const found = body
+      .filter((st) => st.type === "VariableDeclaration")
+      .flatMap((st) => st.declarations as N[])
+      .filter((d) => !!d.init && pred(d.init));
+    return found.length === 1 ? found[0] : null;
   };
 
   // The body cap: `<X>-<Z>><n>`.
@@ -11720,7 +11730,8 @@ function mspanTex(c: string, tex: N): Edit[] | null {
       head.right.operator === "void"
     );
   });
-  // The character after the closer: the rejection `!<g>(<s>,<X>+1)`.
+  // The character after the closer: the rejection `!<g>(<s>,<X>+1)`, or
+  // `!<g>(<s>,<R>)` with the fifth parameter.
   const after = one((st) => {
     if (!rejects(st)) return false;
     const call = mspanNotCall(st.test);
@@ -11728,7 +11739,7 @@ function mspanTex(c: string, tex: N): Edit[] | null {
       !!call &&
       call.args.length === 2 &&
       idName(call.args[0]) === s &&
-      mspanPlusOne(call.args[1], x)
+      (r ? idName(call.args[1]) === r : mspanPlusOne(call.args[1], x))
     );
   });
   // The body: `<Q>=<s>.slice(<Z>,<X>)`.
@@ -11741,12 +11752,16 @@ function mspanTex(c: string, tex: N): Edit[] | null {
       idName(init.arguments[0]) === z &&
       idName(init.arguments[1]) === x,
   );
-  const q = qd ? idName(qd.id) : null;
-  if (!cap || !yd || !y || !before || !after || !qd || !q) return null;
+  const q0 = qd ? idName(qd.id) : null;
+  if (!cap || !yd || !y || !before || !after || !qd || !q0) return null;
   // The insertions read <Y> after its declarator and <Q> after its own.
   if (!(yd.start < before.start && yd.start < after.start)) return null;
-
-  // The verdict its final `return <v>||...` opens with: `<v>=<arith>(<Q>)`.
+  // The verdict its final `return <v>||...` opens with: `<v>=<arith>(<B>)`,
+  // <B> the body the tests read: <Q> itself, or since 2.1.339 its normalized
+  // copy, `<B>=<cond>?<Q>.<method>(...):<Q>` (the line breaks of an
+  // environment as blanks), declared in the statement declaring <Q>. Taken
+  // from the verdict, since an earlier conditional over <Q> (one blanking
+  // matched pairs) has that shape too.
   const last = body[body.length - 1];
   if (last?.type !== "ReturnStatement" || !last.argument) return null;
   const alts = chainOf(last.argument, "||");
@@ -11754,13 +11769,28 @@ function mspanTex(c: string, tex: N): Edit[] | null {
   const vd = v ? mspanDecl(tex, v) : null;
   const call = vd?.init;
   const arith = call?.type === "CallExpression" ? idName(call.callee) : null;
+  const q =
+    call?.type === "CallExpression" && call.arguments.length === 1
+      ? idName(call.arguments[0])
+      : null;
+  const bd =
+    q && q !== q0
+      ? declOf(
+          (init) =>
+            init.type === "ConditionalExpression" &&
+            idName(init.alternate) === q0 &&
+            init.consequent.type === "CallExpression" &&
+            idName(init.consequent.callee?.object) === q0,
+        )
+      : null;
+  if (!q || (q !== q0 && idName(bd?.id) !== q)) return null;
+  const qDecl: N = bd ?? qd;
+  if (bd && !(qd.start < bd.start)) return null;
   if (
     !vd ||
     !arith ||
-    call.arguments.length !== 1 ||
-    idName(call.arguments[0]) !== q ||
-    bindingSite(call.arguments[0], q, tex) !== bindingSite(qd, q, tex) ||
-    !(qd.start < vd.start)
+    bindingSite(call.arguments[0], q, tex) !== bindingSite(qDecl, q, tex) ||
+    !(qDecl.start < vd.start)
   )
     return null;
   // The verdict refuses a digit-led body: `return!/^\d/.test(<p>)&&...`.
@@ -11823,7 +11853,7 @@ function mspanTex(c: string, tex: N): Edit[] | null {
     return null;
 
   const span = `${s}.slice(${z},${x})`;
-  const next = `${s}[${x}+1]`;
+  const next = r ? `${s}[${r}]` : `${s}[${x}+1]`;
   const strong = String.raw`(/\\[A-Za-z]{2}/.test(${span})||/^[_^]/.test(${span}))`;
   const at = (pos: number, marker: string, text: string): Edit => ({
     pos,
@@ -11915,11 +11945,22 @@ function mathSpansFind(c: string): { units: N[]; edits: Edit[] } | null {
   const texFn = mspanDeclared(c, tex);
   const curFn = mspanDeclared(c, currency);
   const digitFn = mspanDeclared(c, digit);
+  // The TeX test's callers: the span finder, and since 2.1.339 the finder of
+  // an inline $$...$$ span, which the widened rules then serve too.
+  const callers = unitsWith(c, `${tex}(`, "function", isFn, MSPAN_REACH)
+    .filter((fn) => fn !== texFn && fn.start !== texFn?.start)
+    .filter((fn) => fn.start !== finders[0].fn.start);
+  const refs = mspanRefs(c, tex);
   if (
     !texFn ||
     !curFn ||
     !digitFn ||
-    mspanRefs(c, tex) !== 2 ||
+    !(
+      refs === 2 ||
+      (refs === 3 &&
+        callers.length === 1 &&
+        c.slice(callers[0].start, callers[0].end).includes('.indexOf("$$",'))
+    ) ||
     !mspanIsCurrency(curFn) ||
     !mspanIsDigitTest(digitFn)
   )

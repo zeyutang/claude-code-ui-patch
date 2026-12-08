@@ -9,6 +9,7 @@
   - `chatInputCtrlUpDownToHistory` and `newLook.chatInputCtrlUpDownToHistory`, in the new look from a typed draft too
   - `newLook.chatInputHistoryMarkdown`, its bullet lists included
   - a session you switch to showing your current selection
+  - inline math spans that Claude Code leaves as text
 
 ## 1.8.5
 

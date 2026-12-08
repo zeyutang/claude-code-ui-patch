@@ -11,7 +11,9 @@
 // [[tex]], and the checks assert:
 //   native   the widened spans keep their dollar signs (the bugs the point
 //            fixes; a row that starts rendering natively means Claude Code has
-//            relaxed that rule itself), and the controls read as expected
+//            relaxed that rule itself; Claude Code 2.1.339 did so for a
+//            formula past 60 characters, raising its cap to 1024, which the
+//            row then expects natively), and the controls read as expected
 //   patched  every widened span typesets, the second response's included,
 //            and every control reads exactly as it did natively
 //
@@ -97,6 +99,7 @@ const FIRST = [
   {
     md: "where $r_5 = (r_1 \\circ (r_3 \\circ r_4)^* \\circ r_2 \\cup r_3 \\circ r_4)^* \\circ r_6$ holds.",
     native: [],
+    long: true, // natively typeset where the guard's cap passes its length
     patched: [
       "r_5 = (r_1 \\circ (r_3 \\circ r_4)^* \\circ r_2 \\cup r_3 \\circ r_4)^* \\circ r_6",
     ],
@@ -237,6 +240,20 @@ export async function run(ctx) {
     patched: loadPatcher().mathSpansWebview(web),
   };
   console.log(`live bundle: ${dir}`);
+  // The guard's own cap on a span's body (60 through 2.1.337, 1024 since
+  // 2.1.339): a row past the old cap is natively typeset where it passes.
+  // The TeX test opens on it, then reads the character before the opener;
+  // a sibling test of the same shape (for the delimited forms) takes 200
+  // through 2.1.337, so the inline one is the least of them.
+  const caps = [
+    ...bundles.native.matchAll(
+      /\)\{if\([\w$]+-[\w$]+>(\d+)\)return!1;let [\w$]+=[\w$]+\([\w$]+,[\w$]+\);if\([\w$]+!==void 0&&!/g,
+    ),
+  ].map((m) => Number(m[1]));
+  const cap = caps.length ? Math.min(...caps) : 60;
+  for (const row of FIRST)
+    if (row.long && row.patched.every((t) => t.length <= cap))
+      row.native = row.patched;
 
   let ok = true;
   const check = (name, cond, detail) => {

@@ -40,8 +40,12 @@ function liveBundleDir() {
 }
 
 // First declaration block for a class selector, ".cls{...}" with no combinator.
+// A class's own rule, alone or as one item of a selector list (2.1.339 lists
+// the permission popup's host with another class in one rule).
 function rule(css, cls) {
-  return css.match(new RegExp(`\\.${cls}\\{([^}]*)\\}`))?.[1];
+  return css.match(
+    new RegExp(`(?:^|[},])\\.${cls}(?:,[^{}]*)?\\{([^}]*)\\}`),
+  )?.[1];
 }
 
 export async function run(ctx) {

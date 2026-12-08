@@ -15,7 +15,9 @@
 //            saved size is the complaint
 //   patched  the bundle with every banner point, against a stub host that
 //            answers the report as the patched host does
-// and the patched mode runs once more in the new look (2.1.333 on), and adds
+// and the patched mode runs once more in the new look (2.1.333 on), as an
+// editor tab, where the look keeps its header's Session history button (from
+// 2.1.339 its sidebar moves that button to VS Code's title bar), and adds
 // a reloaded view, which takes the card's
 // dismissal from stamped messages, every spelling of an explicit setting, a
 // setting for another model, under which the card still shows, and a host
@@ -115,7 +117,7 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${A}"></div>
 <script>
-window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
+window.IS_SIDEBAR = ${q.get("look") !== "new"}; window.IS_FULL_EDITOR = ${q.get("look") === "new"}; window.IS_SESSION_LIST_ONLY = false;
 window.__chans = {}; window.__reports = []; window.__errors = []; window.__sent = []; window.__reqs = [];
 window.__notes = []; window.__lac = undefined;
 window.addEventListener("error", (e) => window.__errors.push(String(e.message)));

@@ -217,6 +217,13 @@ function buildOpenFile(method, vscode, platform) {
     // The workspace file search a missing relative path falls back to
     // (2.1.334 on), which finds nothing here.
     [/await ([\w$]+)\([\w$]+,!0\)\.catch\(/, async () => []],
+    // The wrapper the show's follow-up goes through (2.1.339 on), which runs
+    // it on the editor shown (and again once the file reads in): the
+    // follow-up itself here.
+    [
+      /\.then\(([\w$]+)\([\w$]+,\(?[\w$]+\)?=>\{if\([\w$]+\?\.searchText\)/,
+      (_uri, show) => show,
+    ],
   ]) {
     const name = as(re);
     if (name) names[name] = value;

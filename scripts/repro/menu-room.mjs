@@ -118,7 +118,10 @@ const SESSION = { id: R, summary: "Menus", customTitle: "Menus", lastModified: N
 const deliver = (message) => window.dispatchEvent(
   new MessageEvent("message", { data: { type: "from-extension", message }, origin: location.origin }));
 window.deliver = deliver;
-const MODEL = { value: "default", label: "Default", resolvedModel: "claude-fable-5",
+// A model's name and description as the host lists them, which the new
+// look's model menu reads (2.1.339 on).
+const MODEL = { value: "default", label: "Default", displayName: "Default",
+  description: "Use the default model", resolvedModel: "claude-fable-5",
   supportsAutoMode: true, supportsFastMode: false, supportedEffortLevels: [] };
 window.acquireVsCodeApi = () => ({
   getState() { return undefined; },

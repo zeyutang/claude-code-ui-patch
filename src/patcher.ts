@@ -4823,8 +4823,14 @@ export function untitledStaysWebview(web: string): string | null {
 // `!<local>||<once>` with <once> the constructor's own binding, and which
 // sets <once> and calls `<local>.applySelectionUpdate(...)` on
 // `this.context.currentSelection.value`. The same from 2.1.250 through
-// 2.1.332. The session cards hand the selection over themselves too, so a
-// card's switch keeps it where this point does not land.
+// 2.1.337. Claude Code 2.1.339 runs that effect on every activation instead,
+// with no once, and seeds (`<local>?.seedSelection(...)`, which sets a
+// selection only on a session holding neither one nor a dismissal), so a
+// session holding an older selection still keeps it; there the fragment
+// hands the update ahead of the seed, `<local>?.applySelectionUpdate(...),`,
+// and the seed then finds the selection set. The session cards hand the
+// selection over themselves too, so a card's switch keeps it where this
+// point does not land.
 // ---------------------------------------------------------------------------
 const SFOLLOW_MARKER = "/*ccup:selectionFollows*/";
 const SFOLLOW_END = "/*ccup:selectionFollowsEnd*/";
@@ -4863,6 +4869,16 @@ function selectionFollowsFind(c: string): { unit: N; edit: Edit } | null {
   walk(fn, () => {});
 
   const hits: { once: N; name: string }[] = [];
+  // Since 2.1.339 the effect runs on every activation and seeds, with no
+  // once: `<eff>(()=>{let <d>=this.activeSession.value;<untracked>(()=>{
+  // if(<visible>)<d>?.seedSelection(this.context.currentSelection.value)})})`,
+  // where a session holding a selection keeps it. The update goes ahead of
+  // the seed there, which then finds the selection set.
+  const seeds: { at: N; d: string }[] = [];
+  const isCurrent = (a: N) =>
+    memberProp(a) === "value" &&
+    memberProp(a.object) === "currentSelection" &&
+    sdelIsThisMember(a.object.object, "context");
   walkOwn(fn, (n) => {
     if (n.type !== "CallExpression" || n.arguments.length !== 1) return;
     const arrow = n.arguments[0];
@@ -4885,6 +4901,24 @@ function selectionFollowsFind(c: string): { unit: N; edit: Edit } | null {
       !sdelIsThisMember(decl.init.object, "activeSession")
     )
       return;
+    const seeded: N[] = [];
+    walk(arrow, (x) => {
+      const call = x.type === "ChainExpression" ? x.expression : x;
+      if (
+        (x.type === "ChainExpression" ||
+          (x.type === "CallExpression" &&
+            x.parent?.type !== "ChainExpression")) &&
+        call.type === "CallExpression" &&
+        call.arguments.length === 1 &&
+        isMember(call.callee, d, "seedSelection") &&
+        isCurrent(call.arguments[0])
+      )
+        seeded.push(x);
+    });
+    if (seeded.length === 1 && arrow.body.body.length === 2) {
+      seeds.push({ at: seeded[0], d });
+      return;
+    }
     // if(!<d>||<once>)return
     const t = gate?.type === "IfStatement" ? gate.test : null;
     if (
@@ -4924,6 +4958,28 @@ function selectionFollowsFind(c: string): { unit: N; edit: Edit } | null {
     });
     if (sets && applies) hits.push({ once: t.right, name });
   });
+  if (!hits.length && seeds.length === 1) {
+    // The sessions take updates: the constructor hands one elsewhere.
+    let updates = false;
+    walk(fn, (x) => {
+      if (
+        x.type === "CallExpression" &&
+        memberProp(x.callee) === "applySelectionUpdate"
+      )
+        updates = true;
+    });
+    if (!updates) return null;
+    const { at, d } = seeds[0];
+    return {
+      unit: mgr,
+      edit: {
+        pos: at.start,
+        text:
+          `${SFOLLOW_MARKER}${d}?.applySelectionUpdate(this.context.currentSelection.value),` +
+          SFOLLOW_END,
+      },
+    };
+  }
   if (hits.length !== 1) return null;
   const { once, name } = hits[0];
 

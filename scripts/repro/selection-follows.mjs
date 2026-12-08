@@ -8,7 +8,9 @@
 //             selection it had when the view last showed it, or none, and so
 //             does one the host opens in the view (the gap the point fills;
 //             once these stop holding, Claude Code itself has closed it, and
-//             the point can be retired)
+//             the point can be retired); from Claude Code 2.1.339, which
+//             hands the selection on every switch to a session holding none,
+//             only a session holding an older one keeps it
 //   patched   a session picked from the list, and one the host opens in the
 //             view, show the editor's selection as it stands, and a
 //             selection dismissed in a session stays dismissed there through
@@ -164,6 +166,11 @@ export async function run(ctx) {
     native: web.replace(FRAG_RE, ""),
     patched: loadPatcher().selectionFollowsWebview(web),
   };
+  // Whether the build seeds a session holding no selection at every switch
+  // (2.1.339 on), which closes half of the gap natively.
+  const seeds = bundles.native.includes(
+    "?.seedSelection(this.context.currentSelection.value)",
+  );
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -327,13 +334,15 @@ export async function run(ctx) {
       const moved = pickedB && pickedA && openedC;
       if (mode === "native")
         check(
-          "native: a session switched to shows the selection it last had, or none (the gap the point fills)",
+          seeds
+            ? "native: a session switched to shows the selection it last had, a session holding none the one as it stands (the gap the point fills)"
+            : "native: a session switched to shows the selection it last had, or none (the gap the point fills)",
           moved &&
             onA === "5 lines selected" &&
-            pickB === null &&
+            pickB === (seeds ? "5 lines selected" : null) &&
             onB === "3 lines selected" &&
             pickA === "5 lines selected" &&
-            hostC === null,
+            hostC === (seeds ? "3 lines selected" : null),
           JSON.stringify(seen),
         );
       else {

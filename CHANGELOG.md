@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Deleting a session from the session list works right after you leave it for another session in the same tab or the sidebar, such as by archiving it, instead of saying it is still open in this window.
+  A session still at work out of view gets a message saying so (always applied).
+
 ## 1.8.5
 
 - Working again on Claude Code 2.1.335 and later:

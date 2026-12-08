@@ -3629,25 +3629,35 @@ export function hiddenCursorWebview(
 // The host half (sessionDeleteHost) is three fragments in extension.js:
 //   wire    at the head of the webview provider's wireLiveRegistry(comms),
 //           which runs for every chat panel, the sidebar and the session list
-//           alike: ccupOpenHere(id), the provider's own sessionOpenHere test
-//           (a panel holds the session, or the sidebar shows it) plus the
-//           remembered tabs a reload has not revived yet, and ccupPeers(),
-//           every live comms
+//           alike: ccupShownHere(id), whether a view of the window shows the
+//           session (a panel holds it, a tab a reload has not revived yet
+//           remembers it, or the sidebar shows it, read as the provider's own
+//           sidebarHoldsSession reads it), and ccupPeers(), every live comms
 //   route   at the head of the comms subclass's processRequest: delete_session
 //           goes to the method below, everything else falls through untouched
 //   method  ccupDeleteSession, ahead of processRequest in the same class,
 //           running the compiled ccupSessionDeleteHost with the session store
-// The handler refuses while anything could still write the transcript, moves
-// the transcript and the session's folder beside it to the trash (asking in a
-// modal before a permanent delete where the file system has none), and sends
-// session_store_changed to every comms: the one notice after which a list's
-// re-read drops sessions missing from disk (an archive_sync re-read keeps
-// them). A request without `confirmed` comes from a webview loaded before the
-// button confirmed in place, whose single click confirmed nothing, so it gets
-// a reload notice and deletes nothing. Builds without the live-session
-// registry (2.1.270 has no sessionHeldElsewhere hook) cannot tell whether
-// another window or a terminal holds a session, so the provider anchors
-// require it.
+// The handler refuses while anything could still write the transcript: a view
+// of this window showing the session, a Claude process of this window at work
+// on it out of view, or another window or a terminal holding it. A view that
+// moves on to another session, archiving the one it shows included, keeps the
+// old session's process running unless it held no conversation (the
+// webview's endUnusedProcess), so a session no view shows can still have one.
+// Where that process is at rest (the comms' own mayRestartNow, which Claude
+// Code asks before it ends a process to restart it), the handler ends it as
+// closing its view would, and the view's copy of the session drops its
+// channel. It then waits up to 10 s for every closed process of the session
+// to exit, moves the transcript and the session's folder beside it to the
+// trash (asking in a modal before a permanent delete where the file system
+// has none), and sends session_store_changed to every comms: the one notice
+// after which a list's re-read drops sessions missing from disk (an
+// archive_sync re-read keeps them, and so does any re-read while a view still
+// has a channel on the session). A request without `confirmed` comes from a
+// webview loaded before the button confirmed in place, whose single click
+// confirmed nothing, so it gets a reload notice and deletes nothing. Builds
+// without the live-session registry (2.1.270 has no sessionHeldElsewhere
+// hook) cannot tell whether another window or a terminal holds a session, so
+// the provider anchors require it.
 //
 // The halves are all or nothing across the two files: each builds only when
 // the other file's sites are found too, so a drifted build never shows a
@@ -4026,33 +4036,141 @@ async function ccupSessionDeleteHost(
   if (req.confirmed !== true)
     return warn("Reload the window to finish updating session delete.");
 
-  // Anything that could still write the transcript: a tab of this window
-  // (including one a reload has not revived yet) or its sidebar; a Claude
-  // process of this window, live or still closing after its view moved on;
-  // or another window or a terminal, per the live-session registry, which
-  // answers undefined when it cannot tell and then does not block.
-  const heldWhere = async (): Promise<"here" | "elsewhere" | undefined> => {
-    if (this.ccupOpenHere(id)) return "here";
+  // What holds the session, if anything:
+  //   here       a view of this window shows it: a tab (one a reload has not
+  //              revived yet included) or the sidebar
+  //   running    a Claude process of this window runs it out of view, kept by
+  //              a view that moved on to another session, and is at work, for
+  //              instance on a reply or a background task
+  //   away       such a process at rest, which the delete may end, as closing
+  //              its view would
+  //   closing    a process of this window that was closed and has not exited
+  //   elsewhere  another window or a terminal, per the live-session registry,
+  //              which answers undefined when it cannot tell and then does
+  //              not block
+  // Each process at rest goes into `away` with its comms, channel id and pid,
+  // and the pid of each one closed in the last 10 s into `pids` (Claude Code
+  // counts a closed process as running that long, and an older record may
+  // name a pid reused since). A build without mayRestartNow (through 2.1.300)
+  // cannot tell a process at rest, so there any process of the session reads
+  // as "here", as it always had.
+  type Hold = "here" | "running" | "away" | "closing" | "elsewhere" | undefined;
+  let away: [any, string, unknown][] = [];
+  const pids = new Set<number>();
+  const holdOf = async (): Promise<Hold> => {
+    away = [];
+    if (this.ccupShownHere(id)) return "here";
+    let closing = (await this.closedSurfaceMayHold?.(id)) === true;
     for (const peer of this.ccupPeers()) {
-      if (await peer.sessionMayStillRun(id)) return "here";
+      if (
+        peer.closedProcesses instanceof Map &&
+        typeof peer.monotonicNow === "function"
+      )
+        for (const [pid, rec] of peer.closedProcesses)
+          if (
+            rec?.sessionId === id &&
+            typeof pid === "number" &&
+            peer.monotonicNow() - rec.closedAt < 10000
+          )
+            pids.add(pid);
+      if (!(await peer.sessionMayStillRun(id))) continue;
+      if (typeof peer.hasChannelOnSession !== "function") return "here";
+      if (!peer.hasChannelOnSession(id)) {
+        closing = true;
+        continue;
+      }
+      const { channels, pendingChannels } = peer;
+      if (
+        typeof peer.mayRestartNow !== "function" ||
+        typeof peer.closeChannel !== "function" ||
+        !(channels instanceof Map) ||
+        !(pendingChannels instanceof Map)
+      )
+        return "here";
+      // A launch still under way, as the comms' own hasChannelOnSession
+      // counts one.
+      for (const [cid, p] of pendingChannels)
+        if (p?.sessionId === id && cid !== peer.startedChat?.channelId)
+          return "running";
+      let found = false;
+      for (const [cid, ch] of channels) {
+        if (ch?.sessionId !== id) continue;
+        if (!peer.mayRestartNow(ch)) return "running";
+        away.push([peer, cid, ch.pid]);
+        found = true;
+      }
+      // The comms holds the session through no channel found here, so
+      // nothing here can end it.
+      if (!found) return "here";
     }
-    if ((await this.closedSurfaceMayHold?.(id)) === true) return "here";
     if ((await this.sessionHeldElsewhere?.(id)) === true) return "elsewhere";
-    return undefined;
+    return away.length > 0 ? "away" : closing ? "closing" : undefined;
   };
-  const busy = async (): Promise<boolean> => {
-    const where = await heldWhere();
-    if (where === "here")
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e: any) {
+      return e?.code === "EPERM";
+    }
+  };
+  const within = (p: unknown, ms: number): Promise<unknown> =>
+    Promise.race([
+      Promise.resolve(p).catch(() => undefined),
+      new Promise((r) => setTimeout(r, ms)),
+    ]);
+  // Ends the processes at rest, each while no view shows the session yet,
+  // then waits for every closed process of the session to exit, for up to
+  // 10 s in all: the ones Claude Code counts as running (for 10 s after their
+  // close) and every pid seen closing here.
+  const settle = async (): Promise<Hold> => {
+    const until = Date.now() + 10000;
+    let ended = false;
+    for (;;) {
+      const hold = await holdOf();
+      if (hold === "away" && !ended) {
+        ended = true;
+        for (const [peer, cid, pid] of [...away]) {
+          if (this.ccupShownHere(id)) break;
+          const n = await within(pid, 1000);
+          if (typeof n === "number" && n > 1) pids.add(n);
+          await within(peer.closeChannel(cid, true), 5000);
+        }
+        continue;
+      }
+      const exiting =
+        hold === "away" ||
+        hold === "closing" ||
+        (hold === undefined && [...pids].some(alive));
+      if (!exiting) return hold;
+      if (Date.now() >= until) return "closing";
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  };
+  const report = (hold: Hold): boolean => {
+    if (hold === "here")
       warn(
         `'${title}' is still open in this window. Close it first, then delete it.`,
       );
-    else if (where === "elsewhere")
+    else if (hold === "running")
+      warn(
+        `'${title}' is still running in this window, out of view. Open it from the list to see what it is doing, and delete it once it is done.`,
+      );
+    else if (hold === "away" || hold === "closing")
+      warn(`'${title}' is still shutting down. Try again in a moment.`);
+    else if (hold === "elsewhere")
       warn(
         `'${title}' is open elsewhere (another window or a terminal). Close it there, then delete it.`,
       );
-    return where !== undefined;
+    return hold !== undefined;
   };
-  if (await busy()) return done(false);
+  const busy = async (): Promise<boolean> => report(await settle());
+  // A view showing the session, a process at work on it and another window
+  // refuse at once; a process to end, or one still closing, waits until the
+  // transcript is found, so a refusal never ends a process.
+  const first = await holdOf();
+  if (first !== "away" && first !== "closing" && report(first))
+    return done(false);
 
   let file: unknown;
   try {
@@ -4063,6 +4181,7 @@ async function ccupSessionDeleteHost(
   }
   if (typeof file !== "string")
     return warn(`Could not find the transcript of '${title}'.`);
+  if (await busy()) return done(false);
 
   // The transcript goes first, since it is what lists the session, then the
   // folder beside it with the session's subagent transcripts and tool output.
@@ -4181,14 +4300,18 @@ function sdelHostFind(
   if (!reaches) return null;
 
   // The webview provider: wireLiveRegistry(comms), which must be where the
-  // registry hooks are set, and the state ccupOpenHere reads.
+  // registry hooks are set, and the state ccupShownHere reads.
   const provs = classesWith("wireLiveRegistry(").filter(
     (k) =>
       sdelMethod(k, "wireLiveRegistry") &&
-      sdelMethod(k, "sidebarHoldsSession") &&
-      ["sessionPanels", "rememberedTabSessions", "allComms"].every((f) =>
-        sdelField(k, f),
-      ),
+      sdelMethod(k, "resolveTeleportedCopy") &&
+      [
+        "sessionPanels",
+        "rememberedTabSessions",
+        "allComms",
+        "sidebarComms",
+        "sidebarChatShows",
+      ].every((f) => sdelField(k, f)),
   );
   if (provs.length !== 1) return null;
   const prov = provs[0];
@@ -4242,9 +4365,13 @@ function sdelHostFind(
     sdelEdit(SDEL_WIRE, {
       pos: wire.body.start + 1,
       text:
-        `${comms}.ccupOpenHere=(ccupId)=>this.sessionPanels.has(ccupId)||` +
-        `this.rememberedTabSessions.some((ccupT)=>ccupT.sessionId===ccupId)||` +
-        `this.sidebarHoldsSession(ccupId);` +
+        `${comms}.ccupShownHere=(ccupId)=>{` +
+        `let ccupR=this.resolveTeleportedCopy(ccupId);` +
+        `return[ccupId,ccupR].some((ccupI)=>ccupI!==void 0&&(` +
+        `this.sessionPanels.has(ccupI)||` +
+        `this.rememberedTabSessions.some((ccupT)=>ccupT.sessionId===ccupI)))||` +
+        `this.sidebarComms!==void 0&&ccupR!==void 0&&` +
+        `this.sidebarChatShows?.()===ccupR};` +
         `${comms}.ccupPeers=()=>[...this.allComms];`,
     }),
     sdelEdit(SDEL_METHOD, {
@@ -4344,6 +4471,30 @@ export function sessionDeleteWebview(web: string, host: string): string | null {
   return sessionDeleteRowPatch(sdelStrip(web), (rel) =>
     rel === SDEL_HOST_FILE ? host : undefined,
   );
+}
+// The host bundle as an apply writes it given this webview bundle, and the
+// names of the classes its handler runs in: the comms subclass, its base and
+// the webview provider. scripts/repro's session-delete-host.mjs loads that
+// bundle and drives the handler on instances of those classes, so it runs
+// exactly what the patcher writes and doubles as the drift canary for the
+// handler.
+export function sessionDeleteHostBundle(
+  host: string,
+  web: string,
+): string | null {
+  return sessionDeleteHostPatch(sdelStrip(host), (rel) =>
+    rel === SDEL_WEBVIEW_FILE ? web : undefined,
+  );
+}
+export function sessionDeleteHostClasses(
+  host: string,
+): { comms: string; base: string; provider: string } | null {
+  const sites = sdelHostFind(sdelStrip(host));
+  const [sub, prov] = sites?.units.map(([unit]) => unit) ?? [];
+  const comms = sub?.id ? idName(sub.id) : null;
+  const base = sub ? idName(sub.superClass) : null;
+  const provider = prov?.id ? idName(prov.id) : null;
+  return comms && base && provider ? { comms, base, provider } : null;
 }
 
 // ---------------------------------------------------------------------------

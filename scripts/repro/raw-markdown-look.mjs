@@ -2,19 +2,31 @@
 // the REAL webview bundle booted in that look (newLook.css, data-look="new")
 // against a stub host, into a transcript of a long reply under a prompt that
 // folds when pinned, a long reply that opens with a heading under a short
-// prompt, a thinking block with text after it, a one-line reply, and replies
-// that open with a code block and with a table. The native and patched
-// bundles are measured with the same scrolls, a third with the response
-// sized as the patched one at rest, and the checks assert:
+// prompt, a thinking block with text after it, a one-line reply, replies
+// that open with a code block and with a table, and two long replies after
+// thinking, one under a prompt that folds and one under a short prompt. From
+// Claude Code 2.1.339 a reply of text alone is drawn without a dot (its row
+// marked data-says), so there the replies after thinking take the gutter's
+// checks and the others the action row's. The native and patched bundles are
+// measured with the same scrolls, a third with the response sized as the
+// patched one at rest, and the checks assert:
 //   native   no button, and the look marks the prompt pinned over a reply
 //            scrolled under it and gives its turn a reach (the canary of what
 //            the pin line reads)
 //   gutter   patched, the button hangs in the gutter of a response only, not
 //            of thinking, hidden at rest and shown on the reply's hover band,
-//            on its dot's column, over the dot, clear of the text, with the
-//            look's own tip naming it, and at rest in the reply's flow it
-//            centers on the row's dot whatever block opens the reply, and on
-//            the response's first line after a thinking fold
+//            on its dot's column, over the dot (on its first line after a
+//            thinking fold), clear of the text, with the look's own tip
+//            naming it, and at rest in the reply's flow it centers on the
+//            row's dot whatever block opens the reply, and on the response's
+//            first line after a thinking fold
+//   act      (2.1.339 on) a reply drawn without a dot hangs no button in the
+//            gutter and holds one in its action row instead, right after the
+//            bookmark button, at that row's button size, hidden at rest with
+//            the row's other buttons and shown with them (at rest on the
+//            last reply, on hover elsewhere), with the look's tip naming it;
+//            a click shows the source in place and keeps the row's buttons
+//            shown, a second renders the reply again, and keys reach it
 //   pinned   under a folded prompt and under a short one, it pins the look's
 //            reach plus 6px below the top, as the look's copy button does, and
 //            below the whole prompt while that prompt is open
@@ -83,40 +95,76 @@ const LONG_PROMPT = Array.from(
     `Line ${i + 1} of a long prompt that wraps, and folds into its pinned line once it scrolls past the top.`,
 ).join("\n");
 const ALPHA_SOURCE = "**alpha** reply opens with this paragraph.";
+const ETA_SOURCE = "**eta** reply after thinking opens with this paragraph.";
+const think = (tag) => ({
+  type: "thinking",
+  thinking: `${tag} thinking, which grows no button.\n\n${paras("Think", 2)}`,
+  signature: "x",
+});
+const text = (t) => ({ type: "text", text: t });
+// Each reply with what opens it, for the checks of where its button stands:
+// the row's dot sits beside it, save after a thinking fold, which takes the
+// dot itself. The first two keep a dot on a build that draws a reply of text
+// alone without one, so the gutter's checks run on them there.
 const REPLIES = [
-  { prompt: LONG_PROMPT, content: `${ALPHA_SOURCE}\n\n${paras("Alpha", 24)}` },
   {
+    key: "eta",
+    opens: "thinking",
+    prompt: LONG_PROMPT.replace(/Line/g, "Row"),
+    content: [think("Eta"), text(`${ETA_SOURCE}\n\n${paras("Eta", 24)}`)],
+  },
+  {
+    key: "theta",
+    opens: "thinking",
+    prompt: "Short prompt zero.",
+    content: [
+      think("Theta"),
+      text(`Theta reply after thinking.\n\n${paras("Theta", 16)}`),
+    ],
+  },
+  {
+    key: "alpha",
+    opens: "paragraph",
+    prompt: LONG_PROMPT,
+    content: `${ALPHA_SOURCE}\n\n${paras("Alpha", 24)}`,
+  },
+  {
+    key: "beta",
+    opens: "heading",
     prompt: "Short prompt two.",
     content: `# Beta heading\n\n${paras("Beta", 16)}`,
   },
   {
+    key: "gamma",
+    opens: "thinking",
     prompt: "Short prompt three.",
     content: [
-      {
-        type: "thinking",
-        thinking: `Gamma thinking, which grows no button.\n\n${paras("Think", 2)}`,
-        signature: "x",
-      },
-      {
-        type: "text",
-        text: `Gamma reply after thinking.\n\n${paras("Gamma", 2)}`,
-      },
+      think("Gamma"),
+      text(`Gamma reply after thinking.\n\n${paras("Gamma", 2)}`),
     ],
   },
-  { prompt: "Short prompt four.", content: "Delta one-line reply." },
   {
+    key: "delta",
+    opens: "line",
+    prompt: "Short prompt four.",
+    content: "Delta one-line reply.",
+  },
+  {
+    key: "epsilon",
+    opens: "code",
     prompt: "Short prompt five.",
     content:
       "```ts\nconst epsilon = 1;\nconst after = 2;\n```\n\nEpsilon after code.",
   },
   {
+    key: "zeta",
+    opens: "table",
     prompt: "Short prompt six.",
     content: "| a | b |\n|---|---|\n| 1 | 2 |\n\nZeta after a table.",
   },
 ];
-// What opens each reply, for the checks of where its button stands: the row's
-// dot sits beside it, save after a thinking fold, which takes the dot itself.
-const OPENS = ["paragraph", "heading", "thinking", "line", "code", "table"];
+const IX = Object.fromEntries(REPLIES.map((r, i) => [r.key, i]));
+const OPENS = REPLIES.map((r) => r.opens);
 const LABEL = "Show raw Markdown";
 const LABEL_ON = "Show rendered Markdown";
 const GAP = 6; // RAWMD_GAP, the look's own --copy-top
@@ -248,10 +296,23 @@ dot:{cx:r(rr.left+parseFloat(d.left)+parseFloat(d.width)/2-s.left),cy:r(rr.top+p
 text:r(hr.left-s.left),rowTop:r(rr.top-s.top),opacity:cs.opacity,events:cs.pointerEvents,
 line:r(blk.getBoundingClientRect().top+parseFloat(bc.paddingTop)+parseFloat(bc.borderTopWidth)+parseFloat(bc.lineHeight)/2-s.top),
 onTop:!!hit&&b.contains(hit),title:b.title||b.dataset.tip||"",label:b.getAttribute("aria-label"),raw:b.hasAttribute("data-ccup-raw"),
+says:row.hasAttribute("data-says"),
 source:(host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent,
 pinnedIs:p?(p===__hdr(i)?"own":"other"):"none",tall:!!p&&p.hasAttribute("data-tall"),open:!!p&&p.hasAttribute("data-open"),
 reach:p?parseFloat(p.parentElement.style.getPropertyValue("--pinned-reach"))||0:null,
 height:p?parseFloat(p.style.getPropertyValue("--header-height"))||0:null}};
+window.__act=function(i){return __row(i).querySelector(":scope>[data-message-actions]>.ccup-rawmd-act")};
+window.__actGeom=function(i){var row=__row(i),a=__act(i),r=function(v){return Math.round(v*10)/10};
+if(!a)return null;var ar=a.getBoundingClientRect(),prev=a.previousElementSibling,pr=prev&&prev.getBoundingClientRect(),
+first=a.parentElement.firstElementChild,fr=first.getBoundingClientRect(),cs=getComputedStyle(a),fs=getComputedStyle(first),
+hit=document.elementFromPoint(ar.left+ar.width/2,ar.top+ar.height/2),host=row.querySelector(":scope>.ccup-rawmd-host");
+return{act:{left:r(ar.left),right:r(ar.right),top:r(ar.top),bottom:r(ar.bottom),w:r(ar.width),h:r(ar.height),cx:r(ar.left+ar.width/2),cy:r(ar.top+ar.height/2)},
+prev:pr&&{right:r(pr.right),top:r(pr.top),bottom:r(pr.bottom),label:prev.getAttribute("aria-label")||prev.title||"",native:!prev.classList.contains("ccup-rawmd-act")&&/copyResponseButton_/.test(prev.className)},
+first:{w:r(fr.width),h:r(fr.height),opacity:fs.opacity,cls:first.className,has:[...a.classList].filter(function(c){return c!=="ccup-rawmd-act"}).every(function(c){return first.classList.contains(c)})},
+display:cs.display,opacity:cs.opacity,cls:a.className,onTop:!!hit&&a.contains(hit),
+title:a.title,label:a.getAttribute("aria-label"),raw:a.hasAttribute("data-ccup-raw"),
+rails:[...row.querySelectorAll(":scope>.ccup-rawmd-host>.ccup-rawmd-rail")].map(function(x){return getComputedStyle(x).display}),
+source:(host&&host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent}};
 })()`;
 
 export async function run(ctx) {
@@ -285,6 +346,18 @@ export async function run(ctx) {
     /messagesContainer:"(messagesContainer_[-\w]+)"/,
   )?.[1];
   console.log(`new look: ${jsFile}, newLook.css`);
+  // A build drawing a reply of text alone without a dot (2.1.339 on) keeps
+  // the gutter's button for the replies after thinking, so the gutter's
+  // checks take those, and its action row's checks the others.
+  const says = native.js.includes('"data-says"');
+  const FOLD = says ? IX.eta : IX.alpha; // a long reply under a prompt that folds
+  const SHORT = says ? IX.theta : IX.beta; // a long reply under a short prompt
+  const FOLD_SOURCE = says ? ETA_SOURCE : ALPHA_SOURCE;
+  const OPEN = OPENS[FOLD];
+  if (says)
+    console.log(
+      "this build draws a reply of text alone without a dot: the gutter's checks run on the replies after thinking",
+    );
 
   let ok = true;
   const check = (name, cond, detail) => {
@@ -410,6 +483,7 @@ export async function run(ctx) {
     for (let i = 0; i < REPLIES.length; i++) {
       await scrollTo(`__row(${i})`, 200);
       const g = await json(`__geom(${i})`);
+      if (g.says) continue; // no dot, and its button in the action row
       // cx and cy are the button's in the viewport, for the pointer, while
       // its edges, the dot and the line are the scroller's.
       const at = OPENS[i] === "thinking" ? g.line : g.dot.cy;
@@ -419,11 +493,12 @@ export async function run(ctx) {
       });
     }
     const dots = rows.filter((r) => r.opens !== "thinking");
-    check(
-      `${mode}: at rest it centers on its row's dot, whatever opens the reply`,
-      dots.every((r) => near(r.off, 0)),
-      JSON.stringify(dots),
-    );
+    if (!says || dots.length)
+      check(
+        `${mode}: at rest it centers on its row's dot, whatever opens the reply`,
+        dots.length > 0 && dots.every((r) => near(r.off, 0)),
+        JSON.stringify(dots),
+      );
     const fold = rows.filter((r) => r.opens === "thinking");
     check(
       `${mode}: after a thinking fold it centers on the response's first line`,
@@ -449,10 +524,10 @@ export async function run(ctx) {
       )) === 0,
     );
     await park();
-    await scrollTo("__row(0)", -300);
+    await scrollTo(`__row(${FOLD})`, -300);
     const pin =
       await json(`(function(){var p=__sc().querySelector("[data-pinned]");
-      return {own:p===__hdr(0),reach:p?parseFloat(p.parentElement.style.getPropertyValue("--pinned-reach"))||0:0}})()`);
+      return {own:p===__hdr(${FOLD}),reach:p?parseFloat(p.parentElement.style.getPropertyValue("--pinned-reach"))||0:0}})()`);
     check(
       "native: the look marks the prompt pinned over its reply, with its turn's reach",
       pin.own && pin.reach > 0,
@@ -471,32 +546,40 @@ export async function run(ctx) {
     const rails =
       await json(`[...document.querySelectorAll('[data-testid="assistant-message"]')].map(function(row){
       return [...row.querySelectorAll(".ccup-rawmd-rail")].map(function(r){
-        return {own:r.parentElement.parentElement===row,shown:getComputedStyle(r).display!=="none"}})})`);
+        return {own:r.parentElement.parentElement===row,says:row.hasAttribute("data-says"),shown:getComputedStyle(r).display!=="none"}})})`);
     check(
-      "gutter: each response's own text hangs a button, thinking none",
-      rails.every((row) => row.some((r) => r.own && r.shown)) &&
-        rails.flat().every((r) => r.own === r.shown) &&
-        rails[2].some((r) => !r.own),
+      says
+        ? "gutter: each response's own text hangs a button but one drawn without a dot, thinking none"
+        : "gutter: each response's own text hangs a button, thinking none",
+      rails.every((row) => row.some((r) => r.own && (r.says || r.shown))) &&
+        rails.flat().every((r) => r.shown === (r.own && !r.says)) &&
+        rails[IX.gamma].some((r) => !r.own) &&
+        rails.some((row) => row.some((r) => r.shown)),
       JSON.stringify(rails),
     );
     await park();
-    await scrollTo("__row(0)", 200);
-    let g = await json(`__geom(0)`);
+    await scrollTo(`__row(${FOLD})`, 200);
+    let g = await json(`__geom(${FOLD})`);
     check(
       "gutter: at rest the button is hidden and takes no clicks",
       g.opacity === "0" && g.events === "none",
       `${g.opacity} ${g.events}`,
     );
-    await hoverText(0);
-    g = await json(`__geom(0)`);
+    await hoverText(FOLD);
+    g = await json(`__geom(${FOLD})`);
+    // After a thinking fold the dot stays at the fold, and the button takes
+    // the response's first line.
+    const mid = OPEN === "thinking" ? g.line : g.dot.cy;
     check(
-      "gutter: the reply's hover shows it on its dot's column, over the dot",
+      OPEN === "thinking"
+        ? "gutter: the reply's hover shows it on its dot's column, over the first line"
+        : "gutter: the reply's hover shows it on its dot's column, over the dot",
       g.opacity === "1" &&
         g.onTop &&
         near((g.btn.left + g.btn.right) / 2, g.dot.cx) &&
-        g.dot.cy > g.btn.top &&
-        g.dot.cy < g.btn.bottom,
-      JSON.stringify({ btn: g.btn, dot: g.dot }),
+        mid > g.btn.top &&
+        mid < g.btn.bottom,
+      JSON.stringify({ btn: g.btn, dot: g.dot, line: g.line }),
     );
     check(
       "gutter: it keeps clear of the text",
@@ -516,7 +599,7 @@ export async function run(ctx) {
     await ctx.sleep(350);
     check(
       "gutter: the reply's row holds it from the gutter",
-      (await json(`__geom(0)`)).opacity === "1",
+      (await json(`__geom(${FOLD})`)).opacity === "1",
     );
     await mouse("mouseMoved", { x: g.btn.cx, y: g.btn.cy });
     await ctx.sleep(1000);
@@ -527,9 +610,9 @@ export async function run(ctx) {
     await park();
     await centers("gutter");
 
-    await scrollTo("__row(0)", -300);
-    await hoverText(0);
-    g = await json(`__geom(0)`);
+    await scrollTo(`__row(${FOLD})`, -300);
+    await hoverText(FOLD);
+    g = await json(`__geom(${FOLD})`);
     check(
       "pinned: under a folded prompt it pins the look's reach plus 6px down",
       g.pinnedIs === "own" &&
@@ -539,10 +622,10 @@ export async function run(ctx) {
         g.opacity === "1",
       JSON.stringify({ top: g.btn.top, reach: g.reach, pinned: g.pinnedIs }),
     );
-    await ctx.evaluate(`(function(){var h=__hdr(0),b=[...h.querySelectorAll("button")]
+    await ctx.evaluate(`(function(){var h=__hdr(${FOLD}),b=[...h.querySelectorAll("button")]
       .find(function(x){return /Show more/.test(x.textContent)})||h.querySelector("button");b.focus({focusVisible:true})})()`);
     await ctx.sleep(500);
-    g = await json(`__geom(0)`);
+    g = await json(`__geom(${FOLD})`);
     check(
       "pinned: with that prompt open it pins below the whole prompt",
       g.pinnedIs === "own" && g.open && near(g.btn.top, g.height + GAP),
@@ -550,9 +633,9 @@ export async function run(ctx) {
     );
     await ctx.evaluate(`document.activeElement&&document.activeElement.blur()`);
     await ctx.sleep(300);
-    await scrollTo("__row(1)", -200);
-    await hoverText(1);
-    g = await json(`__geom(1)`);
+    await scrollTo(`__row(${SHORT})`, -200);
+    await hoverText(SHORT);
+    g = await json(`__geom(${SHORT})`);
     check(
       "pinned: under a short prompt it pins that prompt's reach plus 6px down",
       g.pinnedIs === "own" &&
@@ -562,22 +645,22 @@ export async function run(ctx) {
       JSON.stringify({ top: g.btn.top, reach: g.reach, pinned: g.pinnedIs }),
     );
 
-    await scrollTo("__row(0)", -300);
-    await hoverText(0);
-    g = await json(`__geom(0)`);
+    await scrollTo(`__row(${FOLD})`, -300);
+    await hoverText(FOLD);
+    g = await json(`__geom(${FOLD})`);
     await click({ x: g.btn.cx, y: g.btn.cy });
-    g = await json(`__geom(0)`);
+    g = await json(`__geom(${FOLD})`);
     check(
       "raw: a click shows the reply's source in place",
       g.raw &&
         typeof g.source === "string" &&
-        g.source.startsWith(ALPHA_SOURCE) &&
+        g.source.startsWith(FOLD_SOURCE) &&
         g.title === LABEL_ON &&
         g.label === LABEL_ON,
       `${g.title} / ${(g.source ?? "").slice(0, 40)}`,
     );
     await park();
-    g = await json(`__geom(0)`);
+    g = await json(`__geom(${FOLD})`);
     check(
       "raw: at rest it stays, solid, pinned and clickable",
       g.opacity === "1" &&
@@ -588,7 +671,7 @@ export async function run(ctx) {
     );
     await click({ x: g.btn.cx, y: g.btn.cy });
     await park();
-    g = await json(`__geom(0)`);
+    g = await json(`__geom(${FOLD})`);
     check(
       "raw: a second click renders the reply again",
       !g.raw && g.source === null && g.title === LABEL && g.opacity === "0",
@@ -597,15 +680,159 @@ export async function run(ctx) {
 
     // A click leaves the button focused without a visible focus, which a
     // second focus() would keep, so focus moves off it first.
-    await scrollTo("__row(0)", 200);
+    await scrollTo(`__row(${FOLD})`, 200);
     await ctx.evaluate(`document.activeElement&&document.activeElement.blur()`);
-    await ctx.evaluate(`__btn(0).focus({focusVisible:true})`);
+    await ctx.evaluate(`__btn(${FOLD}).focus({focusVisible:true})`);
     await ctx.sleep(350);
     check(
       "keys: keyboard focus shows it",
-      (await json(`__geom(0)`)).opacity === "1",
+      (await json(`__geom(${FOLD})`)).opacity === "1",
     );
-    await ctx.evaluate(`__btn(0).blur()`);
+    await ctx.evaluate(`__btn(${FOLD}).blur()`);
+
+    // --- the action row's button (a reply drawn without a dot) -------------
+    if (says) {
+      const SAYS = REPLIES.map((r, i) => i).filter(
+        (i) => OPENS[i] !== "thinking",
+      );
+      const LAST = REPLIES.length - 1; // the session's last reply, at rest
+      const rows = [];
+      for (const i of SAYS) {
+        await scrollTo(`__row(${i})`, 200);
+        rows.push(await json(`__actGeom(${i})`));
+      }
+      // After the row's last own button: the bookmark button where the host
+      // keeps bookmarks, which this stub does not, else the copy button.
+      check(
+        "act: every reply drawn without a dot holds the button after its row's own buttons, none in its gutter",
+        rows.every(
+          (a) =>
+            a &&
+            a.display !== "none" &&
+            a.rails.every((d) => d === "none") &&
+            a.prev?.native &&
+            near(a.act.left, a.prev.right) &&
+            near(a.act.top, a.prev.top) &&
+            near(a.act.bottom, a.prev.bottom),
+        ),
+        JSON.stringify(
+          rows.map((a) => a && { act: a.act, prev: a.prev, d: a.display }),
+        ).slice(0, 600),
+      );
+      check(
+        "act: it takes the copy button's classes and size",
+        rows.every(
+          (a) =>
+            a &&
+            a.first.has &&
+            near(a.act.w, a.first.w) &&
+            near(a.act.h, a.first.h),
+        ),
+        JSON.stringify(
+          rows.map((a) => a && [a.cls, a.first.cls, a.act.w, a.first.w]),
+        ).slice(0, 600),
+      );
+      const kept =
+        await json(`[...document.querySelectorAll('[data-testid="assistant-message"]')].filter(function(r){return !r.hasAttribute("data-says")})
+        .map(function(r){var a=r.querySelector(":scope>[data-message-actions]>.ccup-rawmd-act");return a?getComputedStyle(a).display:"none"})`);
+      check(
+        "act: a reply with a dot holds none in its action row",
+        kept.length > 0 && kept.every((d) => d === "none"),
+        JSON.stringify(kept),
+      );
+      // At rest: shown on the last reply, as its other buttons are, and
+      // hidden on another, as its other buttons are.
+      await park();
+      await scrollTo(`__act(${LAST})`, 300);
+      let a = await json(`__actGeom(${LAST})`);
+      await ctx.shot("raw-markdown-act");
+      check(
+        "act: at rest on the last reply it shows with the row's other buttons",
+        a.opacity === "1" && a.first.opacity === "1" && a.onTop,
+        `${a.opacity} ${a.first.opacity}`,
+      );
+      await scrollTo(`__act(${IX.alpha})`, 300);
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: at rest on an earlier reply it hides with the row's other buttons",
+        a.opacity === "0" && a.first.opacity === "0",
+        `${a.opacity} ${a.first.opacity}`,
+      );
+      await mouse("mouseMoved", { x: a.act.cx + 60, y: a.act.cy });
+      await ctx.sleep(350);
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: the reply's hover shows it with the row's other buttons",
+        a.opacity === "1" && a.first.opacity === "1" && a.onTop,
+        `${a.opacity} ${a.first.opacity}`,
+      );
+      check(
+        "act: it names what a click shows",
+        a.title === LABEL && a.label === LABEL && !a.raw,
+        `${a.title} / ${a.label}`,
+      );
+      await mouse("mouseMoved", { x: a.act.cx, y: a.act.cy });
+      await ctx.sleep(1000);
+      check(
+        "act: the look's own tip names it",
+        await ctx.evaluate(`[...document.querySelectorAll('[class*="tip_"]')]
+          .some(function(e){return e.textContent.trim()===${JSON.stringify(LABEL)}&&e.getBoundingClientRect().width>0})`),
+      );
+      await click({ x: a.act.cx, y: a.act.cy });
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: a click shows the reply's source in place",
+        a.raw &&
+          typeof a.source === "string" &&
+          a.source.startsWith(ALPHA_SOURCE) &&
+          a.title === LABEL_ON &&
+          a.label === LABEL_ON,
+        `${a.title} / ${(a.source ?? "").slice(0, 40)}`,
+      );
+      // The source is a different height, so the row moves under the button.
+      await park();
+      await scrollTo(`__act(${IX.alpha})`, 300);
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: while the source shows, the row's buttons stay shown at rest",
+        a.opacity === "1" && a.first.opacity === "1" && a.onTop,
+        `${a.opacity} ${a.first.opacity}`,
+      );
+      // A click leaves the button focused, which keeps the row's buttons
+      // shown as it keeps the copy button's, so focus moves off it first.
+      await click({ x: a.act.cx, y: a.act.cy });
+      await ctx.evaluate(
+        `document.activeElement&&document.activeElement.blur()`,
+      );
+      await park();
+      await scrollTo(`__act(${IX.alpha})`, 300);
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: a second click renders the reply again",
+        !a.raw &&
+          a.source === null &&
+          a.title === LABEL &&
+          a.opacity === "0" &&
+          a.first.opacity === "0",
+        `${a.title} ${a.opacity}`,
+      );
+      await ctx.evaluate(
+        `document.activeElement&&document.activeElement.blur()`,
+      );
+      await ctx.evaluate(`__act(${IX.alpha}).focus({focusVisible:true})`);
+      await ctx.sleep(350);
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "act: keys reach it, and its focus shows the row's buttons",
+        (await ctx.evaluate(
+          `document.activeElement===__act(${IX.alpha})&&__act(${IX.alpha}).tabIndex>=0`,
+        )) &&
+          a.opacity === "1" &&
+          a.first.opacity === "1",
+        `${a.opacity} ${a.first.opacity}`,
+      );
+      await ctx.evaluate(`__act(${IX.alpha}).blur()`);
+    }
     await errors("patched");
 
     // --- sized -------------------------------------------------------------
@@ -617,7 +844,7 @@ export async function run(ctx) {
     )
       return false;
     const size = await ctx.evaluate(
-      `getComputedStyle(__row(0).querySelector(":scope>.ccup-rawmd-host>span>p")).fontSize`,
+      `getComputedStyle(__row(${FOLD}).querySelector(":scope>.ccup-rawmd-host>span>p")).fontSize`,
     );
     check(
       `sized: the response's text is ${EM}em of the chat's 13px`,

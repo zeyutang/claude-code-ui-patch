@@ -22,6 +22,7 @@ import {
   parseUnitAt,
   patternBinds,
   propOf,
+  shiftedPos,
   unitAround,
   unitsReparse,
   unitsWith,
@@ -20364,8 +20365,9 @@ const RAWMD_WRAPA_MARKER = "/*ccup:rawMdWrapA*/";
 const RAWMD_PRE_MARKER = "/*ccup:rawMdPre*/";
 const RAWMD_WRAPB_MARKER = "/*ccup:rawMdWrapB*/";
 const RAWMD_FRAG_END = "/*ccup:rawMdEnd*/";
+const RAWMD_ACT_MARKER = "/*ccup:rawMdAct*/";
 const RAWMD_FRAG_RE =
-  /\/\*ccup:rawMd(?:Hook|WrapA|Pre|WrapB)\*\/[\s\S]*?\/\*ccup:rawMdEnd\*\//g;
+  /\/\*ccup:rawMd(?:Hook|WrapA|Pre|WrapB|Act)\*\/[\s\S]*?\/\*ccup:rawMdEnd\*\//g;
 const RAWMD_CSS_MARKER = "/*ccup:rawMdCss*/";
 const RAWMD_PIN_MARKER = "/*ccup:rawMdPin*/";
 const RAWMD_PIN_LINE_RE = /\n?\/\*ccup:rawMdPin\*\/[^\n]*/g;
@@ -20570,9 +20572,67 @@ function rawMdLookPinBuild(c: string): string | undefined {
   return `${RAWMD_PIN_MARKER}${js}`;
 }
 
+// The new look's button for a reply drawn without a dot (Claude Code 2.1.339
+// marks a reply of text alone `data-says` and pulls it into the gutter, with
+// no dot or thread line beside it): a sibling of the reply's own action
+// buttons, after the last of them, built as the copy button is built (its
+// classes, so the look's size, ink, hover and resting state are that row's),
+// holding the markdown mark. It shows the reply's raw Markdown by pressing
+// the gutter buttons of the reply's blocks, which such a row keeps hidden
+// (see rawMdLookCssBuild): every block to source, or every one back. Its name
+// follows what a press shows next, set on the button itself, since nothing it
+// renders from changes. Found where the row renders that row of buttons,
+// `<f>("div",{className:<map>.assistantActions,"data-message-actions":"",
+// children:[...]})`, once in the bundle, holding the copy button's class.
+const RAWMD_ACT_CLASS = "ccup-rawmd-act";
+function rawMdActEdit(c: string): Edit | null {
+  const tok = '"data-message-actions":""';
+  const at = c.indexOf(tok);
+  if (at < 0 || c.indexOf(tok, at + 1) >= 0) return null;
+  const open = c.lastIndexOf("{", at);
+  const callee = c
+    .slice(Math.max(0, open - 40), open)
+    .match(/([\w$]+)\("div",$/)?.[1];
+  const obj = callee
+    ? parseUnitAt(c, open, (n) => n.type === "ObjectExpression")
+    : null;
+  const cn = obj ? propOf(obj, "className")?.value : null;
+  const map = memberProp(cn) === "assistantActions" ? idName(cn.object) : null;
+  const kids = obj ? propOf(obj, "children")?.value : null;
+  if (
+    !callee ||
+    !map ||
+    kids?.type !== "ArrayExpression" ||
+    !kids.elements.length ||
+    !c.slice(kids.start, kids.end).includes(`${map}.copyResponseButton`)
+  )
+    return null;
+  const icon = RAWMD_ICON.replace("<svg ", "<svg data-icon='regular' ");
+  const q = (x: string) => JSON.stringify(x);
+  const btns = `:scope>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}>.${RAWMD_BTN_CLASS}`;
+  const press =
+    `function(e){var b=e.currentTarget,r=b.closest(${q(RAWMD_ROW_SEL)}),` +
+    `q=r?r.querySelectorAll(${q(btns)}):[],on=!1,i;` +
+    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${q(RAWMD_RAW_ATTR)}))on=!0;` +
+    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${q(RAWMD_RAW_ATTR)})===on)q[i].click();` +
+    `b.title=on?${q(RAWMD_LABEL)}:${q(RAWMD_LABEL_ON)};b.setAttribute("aria-label",b.title);` +
+    `if(on)b.removeAttribute(${q(RAWMD_RAW_ATTR)});else b.setAttribute(${q(RAWMD_RAW_ATTR)},"")}`;
+  return {
+    pos: kids.end - 1,
+    text: rawMdFrag(
+      RAWMD_ACT_MARKER,
+      `,${callee}("button",{type:"button",className:${map}.copyResponseButton+" ${RAWMD_ACT_CLASS}",` +
+        `title:${q(RAWMD_LABEL)},"aria-label":${q(RAWMD_LABEL)},onClick:${press},` +
+        `dangerouslySetInnerHTML:{__html:${q(icon)}}})`,
+    ),
+  };
+}
+
 // The bundle with the four inline fragments in, or null when a site is
 // missing, ambiguous, or the edit would not parse. Each look's fragments
-// differ (see RAWMD_LABEL), so each keeps its own answers.
+// differ (see RAWMD_LABEL), so each keeps its own answers. The new look's
+// takes the action row's button too where the build draws a reply without a
+// dot, and goes without it where that site is gone.
 const rawMdBuilds: Record<Look, (c: string) => string | null> = {
   old: memoLast((c) => rawMdBuildUncached(c, "old")),
   new: memoLast((c) => rawMdBuildUncached(c, "new")),
@@ -20677,8 +20737,17 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
       ),
     },
   ];
-  const out = applyEdits(c, edits);
-  return unitsReparse(out, edits, [[m, isFn]]) ? out : null;
+  const act =
+    look === "new" && c.includes('"data-says"') ? rawMdActEdit(c) : null;
+  const out = applyEdits(c, act ? [...edits, act] : edits);
+  if (!unitsReparse(out, edits, [[m, isFn]])) return null;
+  if (!act) return out;
+  // The action row's button: its whole call parses where it landed.
+  const at = shiftedPos(act.pos, edits, false) + RAWMD_ACT_MARKER.length + 1;
+  const call = parseUnitAt(out, at, (n) => n.type === "CallExpression");
+  return call && out.startsWith(RAWMD_FRAG_END, call.end)
+    ? out
+    : applyEdits(c, edits);
 }
 
 function rawMdAnchorsPresent(c: string): boolean {
@@ -20958,6 +21027,15 @@ function rawMdLookCssBuild(css: string): string {
     "color:var(--app-quiet-foreground);cursor:pointer;opacity:0;pointer-events:none;" +
     "transition:opacity .15s ease;z-index:2";
   const lit = "opacity:1;pointer-events:auto";
+  // A reply drawn without a dot (2.1.339 on) keeps its blocks' rails hidden
+  // and shows the button its action row holds instead (rawMdActEdit), which
+  // takes the look's rules for that row's buttons, and with any block raw
+  // keeps that row's buttons shown, as a bookmark does.
+  const says = css.includes("[data-says]")
+    ? `${row}[data-says]>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:none}` +
+      `.${RAWMD_ACT_CLASS}:not(${row}[data-says]:has(>.${RAWMD_HOST_CLASS})>[data-message-actions]>*){display:none}` +
+      `${L}[data-message-actions]:has(>.${RAWMD_ACT_CLASS}[${RAWMD_RAW_ATTR}])>button{opacity:1}`
+    : "";
   return (
     `${RAWMD_CSS_MARKER}.${RAWMD_HOST_CLASS}{position:relative}` +
     `${RAWMD_ROW_SEL}>.${RAWMD_HOST_CLASS}{align-self:stretch}` +
@@ -20971,7 +21049,8 @@ function rawMdLookCssBuild(css: string): string {
     `.vscode-high-contrast${btn}${HOVER}{border-color:var(--app-focus-ring)}` +
     `${btn}:focus-visible{outline-offset:-2px}` +
     `${btn} svg{display:block;width:${RAWMD_ICON_SIZE}px;height:${RAWMD_ICON_SIZE}px;` +
-    "stroke-width:var(--icon-line,1.25)}"
+    "stroke-width:var(--icon-line,1.25)}" +
+    says
   );
 }
 

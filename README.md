@@ -58,6 +58,7 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatJumpToMessageButtons        # prev/next above the input box: jump turns, if On
    ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
    ├── chatRawMarkdownButton           # response hover button: show its Markdown source, if On
+   │                                   #   (Claude Code 2.1.339+: in a text reply's button row)
    ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
    │                                   #   (in place of Claude Code's own Jump to bottom button)
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On

@@ -424,6 +424,10 @@ const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
 // look alone (the response's type and its code's size, the sent messages'
 // Markdown), and the look's copy button pin in a reply holding math and at
 // rest.
+// Markers only a new look that draws a reply of text alone without a dot owes
+// (Claude Code 2.1.339 on): the raw Markdown button in that reply's action
+// row.
+const SAYS_MARKERS = ["/*ccup:rawMdAct*/"];
 const NEW_LOOK_MARKERS = [
   ...LOOK_COPY_MARKERS,
   "/*ccup:lookScript*/",
@@ -568,6 +572,14 @@ function auditInstall(P, install, expected) {
       )
         ? ["/*ccup:permYankGuard*/"]
         : []),
+      // The raw Markdown button in a reply's action row, owed where the new
+      // look draws a reply of text alone without a dot (2.1.339 on).
+      ...(looks.includes("new") &&
+      readFileSync(join(work, "webview/index.js"), "utf8").includes(
+        '"data-says"',
+      )
+        ? []
+        : SAYS_MARKERS),
     ]);
     // An alternate-form marker is owed once any point it belongs to is served
     // by that form here (planSizeEnd is shared by the five plan points).

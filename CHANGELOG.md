@@ -10,6 +10,7 @@
   - `newLook.chatInputHistoryMarkdown`, its bullet lists included
   - a session you switch to showing your current selection
   - inline math spans that Claude Code leaves as text
+- In the new look on Claude Code 2.1.339 and later, a text-only response's Show raw Markdown button (`newLook.chatRawMarkdownButton`) sits after its copy and bookmark buttons.
 
 ## 1.8.5
 

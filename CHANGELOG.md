@@ -5,6 +5,7 @@
 - With `newLook.chatRawMarkdownButton` on:
   - the Show raw Markdown button after a text-only response's copy and bookmark buttons centers its icon as they do
   - raw Markdown shows at the size of the chat's code blocks
+- Hover popups from the input box's footer, such as the session idle note, cover the buttons above the box (`chatScrollToBottomDot`, `chatJumpToMessageButtons`, `chatPromptHistoryButton`, and their `newLook.` forms) as other tips do.
 
 ## 1.8.6
 

@@ -22,7 +22,8 @@
 //            first line after a thinking fold
 //   act      (2.1.339 on) a reply drawn without a dot hangs no button in the
 //            gutter and holds one in its action row instead, right after the
-//            bookmark button, at that row's button size, hidden at rest with
+//            bookmark button, at that row's button size, its icon centered
+//            in it and level with the row's other icons, hidden at rest with
 //            the row's other buttons and shown with them (at rest on the
 //            last reply, on hover elsewhere), with the look's tip naming it;
 //            a click shows the source in place and keeps the row's buttons
@@ -30,11 +31,14 @@
 //   pinned   under a folded prompt and under a short one, it pins the look's
 //            reach plus 6px below the top, as the look's copy button does, and
 //            below the whole prompt while that prompt is open
-//   raw      a click shows the source in place, the button stays at rest in
-//            raw mode, and a second click renders the reply again
+//   raw      a click shows the source in place, in a code block's code font
+//            and size, the button stays at rest in raw mode, and a second
+//            click renders the reply again
 //   keys     keyboard focus shows it
-//   sized    with the response at 1.25em of the chat (replyEm), it still
-//            centers on each dot and on the first line after a thinking fold
+//   sized    with the response at 1.25em of the chat (replyEm) and code at
+//            0.95em (replyCode), it still centers on each dot and on the
+//            first line after a thinking fold, and the source takes the code
+//            size a code block takes
 //   errors   nothing threw
 //
 //   node scripts/cdp-driver.mjs scripts/repro/raw-markdown-look.mjs 600 760
@@ -44,7 +48,7 @@
 // compile first), so the scenario runs exactly what an apply writes and
 // doubles as the drift canary. The native ones are the live ones with the
 // point taken out. Every pass leaves out the live sheet's own response type
-// lines, so only the sized pass sets one. The live bundle is found
+// lines, so only the sized pass sets them. The live bundle is found
 // under ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE
 // (the webview directory); the new look's script is CCUP's copy
 // (ccup-new-look.js) where an apply has derived one, else index.js.
@@ -168,9 +172,11 @@ const OPENS = REPLIES.map((r) => r.opens);
 const LABEL = "Show raw Markdown";
 const LABEL_ON = "Show rendered Markdown";
 const GAP = 6; // RAWMD_GAP, the look's own --copy-top
-// The response's size in the sized pass, in em of the chat's, and the lines
-// that set a response's type, which the other passes go without.
+// The response's size and its code's in the sized pass, in em of the chat's,
+// and the lines that set a response's type, which the other passes go
+// without.
 const EM = 1.25;
+const CODE_EM = 0.95;
 const REPLY_LINE_RE = /\n?\/\*ccup:reply(?:Em|Family|Code)\*\/[^\n]*/g;
 
 // The stub host: just enough of the init state for the chat to mount (see the
@@ -302,17 +308,23 @@ pinnedIs:p?(p===__hdr(i)?"own":"other"):"none",tall:!!p&&p.hasAttribute("data-ta
 reach:p?parseFloat(p.parentElement.style.getPropertyValue("--pinned-reach"))||0:null,
 height:p?parseFloat(p.style.getPropertyValue("--header-height"))||0:null}};
 window.__act=function(i){return __row(i).querySelector(":scope>[data-message-actions]>.ccup-rawmd-act")};
+window.__icon=function(b){var s=b.querySelector("svg"),sr=s&&s.getBoundingClientRect(),r=function(v){return Math.round(v*10)/10};
+return sr&&{cx:r(sr.left+sr.width/2),cy:r(sr.top+sr.height/2)}};
 window.__actGeom=function(i){var row=__row(i),a=__act(i),r=function(v){return Math.round(v*10)/10};
 if(!a)return null;var ar=a.getBoundingClientRect(),prev=a.previousElementSibling,pr=prev&&prev.getBoundingClientRect(),
 first=a.parentElement.firstElementChild,fr=first.getBoundingClientRect(),cs=getComputedStyle(a),fs=getComputedStyle(first),
 hit=document.elementFromPoint(ar.left+ar.width/2,ar.top+ar.height/2),host=row.querySelector(":scope>.ccup-rawmd-host");
 return{act:{left:r(ar.left),right:r(ar.right),top:r(ar.top),bottom:r(ar.bottom),w:r(ar.width),h:r(ar.height),cx:r(ar.left+ar.width/2),cy:r(ar.top+ar.height/2)},
+icon:__icon(a),
 prev:pr&&{right:r(pr.right),top:r(pr.top),bottom:r(pr.bottom),label:prev.getAttribute("aria-label")||prev.title||"",native:!prev.classList.contains("ccup-rawmd-act")&&/copyResponseButton_/.test(prev.className)},
-first:{w:r(fr.width),h:r(fr.height),opacity:fs.opacity,cls:first.className,has:[...a.classList].filter(function(c){return c!=="ccup-rawmd-act"}).every(function(c){return first.classList.contains(c)})},
+first:{w:r(fr.width),h:r(fr.height),opacity:fs.opacity,cls:first.className,icon:__icon(first),has:[...a.classList].filter(function(c){return c!=="ccup-rawmd-act"}).every(function(c){return first.classList.contains(c)})},
 display:cs.display,opacity:cs.opacity,cls:a.className,onTop:!!hit&&a.contains(hit),
 title:a.title,label:a.getAttribute("aria-label"),raw:a.hasAttribute("data-ccup-raw"),
 rails:[...row.querySelectorAll(":scope>.ccup-rawmd-host>.ccup-rawmd-rail")].map(function(x){return getComputedStyle(x).display}),
 source:(host&&host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent}};
+window.__code=function(i,j){var f=function(el){var cs=el&&getComputedStyle(el);return cs&&{size:cs.fontSize,family:cs.fontFamily}};
+return{raw:f(__row(i).querySelector(":scope>.ccup-rawmd-host pre.ccup-rawmd>code")),
+block:f(__row(j).querySelector(":scope>.ccup-rawmd-host pre:not(.ccup-rawmd)>code"))}};
 })()`;
 
 export async function run(ctx) {
@@ -340,7 +352,7 @@ export async function run(ctx) {
   const patched = P.rawMdLookWebview(live.js, live.css, true);
   const sized = patched && {
     js: patched.js,
-    css: P.replyTypeCss(patched.css, EM, undefined),
+    css: P.replyTypeCss(patched.css, EM, undefined, CODE_EM),
   };
   const chat = native.js.match(
     /messagesContainer:"(messagesContainer_[-\w]+)"/,
@@ -371,7 +383,7 @@ export async function run(ctx) {
     return false;
   if (
     !check(
-      `the patcher sizes the response at ${EM}em with the point on`,
+      `the patcher sizes the response at ${EM}em and its code at ${CODE_EM}em with the point on`,
       !!sized?.css,
     )
   )
@@ -504,6 +516,20 @@ export async function run(ctx) {
       `${mode}: after a thinking fold it centers on the response's first line`,
       fold.length > 0 && fold.every((r) => near(r.off, 0)),
       JSON.stringify(fold),
+    );
+  };
+  // Reply i's source, shown, against the code block the epsilon reply opens
+  // with: the same family and size, and that size `px`.
+  const codeLike = async (mode, i, px) => {
+    const c = await json(`__code(${i},${IX.epsilon})`);
+    check(
+      `${mode}: the source takes a code block's code font and size (${Math.round(px * 1000) / 1000}px)`,
+      !!c.raw &&
+        !!c.block &&
+        c.raw.size === c.block.size &&
+        c.raw.family === c.block.family &&
+        near(parseFloat(c.raw.size), px, 0.01),
+      JSON.stringify(c),
     );
   };
 
@@ -659,6 +685,8 @@ export async function run(ctx) {
         g.label === LABEL_ON,
       `${g.title} / ${(g.source ?? "").slice(0, 40)}`,
     );
+    // The look's own code size, .9em of the chat's 13px.
+    await codeLike("raw", FOLD, 13 * 0.9);
     await park();
     g = await json(`__geom(${FOLD})`);
     check(
@@ -730,6 +758,22 @@ export async function run(ctx) {
         ),
         JSON.stringify(
           rows.map((a) => a && [a.cls, a.first.cls, a.act.w, a.first.w]),
+        ).slice(0, 600),
+      );
+      check(
+        "act: its icon centers in it, level with the row's other icons",
+        rows.every(
+          (a) =>
+            a?.icon &&
+            a.first.icon &&
+            near(a.icon.cx, a.act.cx) &&
+            near(a.icon.cy, a.act.cy) &&
+            near(a.icon.cy, a.first.icon.cy),
+        ),
+        JSON.stringify(
+          rows.map(
+            (a) => a && { act: a.act.cy, icon: a.icon, first: a.first.icon },
+          ),
         ).slice(0, 600),
       );
       const kept =
@@ -853,6 +897,11 @@ export async function run(ctx) {
     );
     await park();
     await centers("sized");
+    await scrollTo(`__row(${FOLD})`, 200);
+    await hoverText(FOLD);
+    g = await json(`__geom(${FOLD})`);
+    await click({ x: g.btn.cx, y: g.btn.cy });
+    await codeLike("sized", FOLD, 13 * CODE_EM);
     await errors("sized");
   } finally {
     server.close();

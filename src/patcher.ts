@@ -20420,7 +20420,8 @@ export function uceWebview(js: string, on: boolean): string | null {
 // the chat's code font and size (including whatever codeFontFamily and
 // chatCodeBlockFontSize are set to), with none of a code block's panel chrome.
 // Our own CSS only has to drop the UA <pre> margin and let long source lines
-// wrap.
+// wrap. The new look sizes a code block's code by a variable of its own
+// instead, so there the raw view's code takes it too (see rawMdLookCssBuild).
 //
 // Scope: the rail is CSS-gated to responses, via
 // `[data-testid="assistant-message"]>.ccup-rawmd-host>.ccup-rawmd-rail`.
@@ -21082,6 +21083,10 @@ function splitTopLevel(list: string): string[] {
 // high-contrast theme draws the border in the focus ring's color. A <button>
 // where that one is a div, it takes the focus ring inside its edge as that
 // one does, not outside where the look rings a <button>.
+// The raw view's code takes the size the look gives a code block's code, its
+// own variable (set by chat.editor.fontSize and newLook.chatCodeFontSizeEm)
+// else .9em, where the markdown root's rule for code would keep it at .9em of
+// the response.
 function rawMdLookCssBuild(css: string): string {
   const L = "[data-look=new] ";
   const row = `${L}${RAWMD_ROW_SEL}`;
@@ -21105,10 +21110,15 @@ function rawMdLookCssBuild(css: string): string {
   // A reply drawn without a dot (2.1.339 on) keeps its blocks' rails hidden
   // and shows the button its action row holds instead (rawMdActEdit), which
   // takes the look's rules for that row's buttons, and with any block raw
-  // keeps that row's buttons shown, as a bookmark does.
+  // keeps that row's buttons shown, as a bookmark does. The row's own buttons
+  // center their icons by rules of their own modules (the copy button's and
+  // the bookmark button's), which this one lacks, so it centers its own where
+  // it shows.
+  const acts = `${row}[data-says]:has(>.${RAWMD_HOST_CLASS})>[data-message-actions]`;
   const says = css.includes("[data-says]")
     ? `${row}[data-says]>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:none}` +
-      `.${RAWMD_ACT_CLASS}:not(${row}[data-says]:has(>.${RAWMD_HOST_CLASS})>[data-message-actions]>*){display:none}` +
+      `.${RAWMD_ACT_CLASS}:not(${acts}>*){display:none}` +
+      `${acts}>.${RAWMD_ACT_CLASS}{display:flex;align-items:center;justify-content:center}` +
       `${L}[data-message-actions]:has(>.${RAWMD_ACT_CLASS}[${RAWMD_RAW_ATTR}])>button{opacity:1}`
     : "";
   return (
@@ -21116,6 +21126,7 @@ function rawMdLookCssBuild(css: string): string {
     `${RAWMD_ROW_SEL}>.${RAWMD_HOST_CLASS}{align-self:stretch}` +
     `${L}.${RAWMD_HOST_CLASS}>span{display:block}` +
     `.${RAWMD_PRE_CLASS}{margin:0;white-space:pre-wrap;overflow-wrap:break-word;tab-size:4}` +
+    `${L}.${RAWMD_PRE_CLASS}>code{font-size:var(--chosen-code-size,.9em)}` +
     `${L}.${RAWMD_RAIL_CLASS}{${rail}}` +
     `${row}>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:block}` +
     `${btn}{${square}}` +

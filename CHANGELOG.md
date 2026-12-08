@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- With `newLook.chatRawMarkdownButton` on:
+  - the Show raw Markdown button after a text-only response's copy and bookmark buttons centers its icon as they do
+  - raw Markdown shows at the size of the chat's code blocks
+
 ## 1.8.6
 
 - Deleting a session from the session list works right after you leave it for another session in the same tab or the sidebar, such as by archiving it, instead of saying it is still open in this window.

@@ -19288,6 +19288,10 @@ function planSendSet(c: string, on: Record<Look, boolean>): string {
 //   button's props and mirrors that button's disabled condition (still arming,
 //   or some question unanswered) by returning false instead of submitting, so
 //   the chord submits a complete form and otherwise falls back to advancing.
+//   Since 2.1.339 the primary shows the next unanswered question while one
+//   waits (`onClick:<next>?.show??<accept>`, `disabled:!(<next>?.isReady??
+//   <answered>)`) and arming no longer disables it, so there the condition
+//   is the answers alone.
 //   The keydown is handed to the accept call, which since 2.1.331 reads it to
 //   tell a key from a click (its guards refuse a keyboard answer right after
 //   VS Code's own Find, and since 2.1.332 one typed in a burst of keys), so
@@ -19311,8 +19315,11 @@ function planSendSet(c: string, on: Record<Look, boolean>): string {
 // input/onInputChange/options), the class around the AskUserQuestion render
 // site (the call that renders that same component from a permissionRequest
 // method, passing the method's params through), and the permission component
-// (its params destructure request/context/onPermissionModeChange), which holds
-// the feedback box's Enter handler, the primary button, the options literal,
+// (its params destructure request/context/onPermissionModeChange, and it
+// renders the card container, which 2.1.339's fallback card for a card that
+// failed to draw, destructuring the same, does not), which holds the feedback
+// box's Enter handler (since 2.1.339 a branch of one unbraced statement,
+// which the gate's fragment braces), the primary button, the options literal,
 // the card container's props, and the flag that tells a question card (the
 // request's tool name compared with the bundle's AskUserQuestion constant).
 // Every site is matched by its role and by the SET of keys it
@@ -19455,21 +19462,34 @@ function uceEnterBranches(
   ev: string,
   ime: (name: string) => boolean,
   unit: N,
-): { branch: N; rest: N[]; pos: number }[] {
-  const out: { branch: N; rest: N[]; pos: number }[] = [];
+  bare = false,
+): { branch: N; rest: N[]; pos: number; bare: boolean }[] {
+  const out: { branch: N; rest: N[]; pos: number; bare: boolean }[] = [];
   if (h.body.type !== "BlockStatement") return out;
   const stmts: N[] = h.body.body;
   stmts.forEach((s, i) => {
     if (s.type !== "IfStatement" || !uceIsEnterNoShift(s.test, ev)) return;
     const b = s.consequent;
+    const preceded = () =>
+      stmts.slice(0, i).some((x) => uceIsComposingReturn(x, ev, ime, unit));
+    // 2.1.339's permission feedback box: a single statement, unbraced,
+    // `if(<Enter>)ev.preventDefault(),<deny>(ev);else if(<Escape>)...`.
+    if (b.type === "ExpressionStatement") {
+      if (bare && preceded())
+        out.push({ branch: b, rest: [b], pos: b.start, bare: true });
+      return;
+    }
     if (b.type !== "BlockStatement") return;
     const body: N[] = b.body;
     if (uceIsComposingReturn(body[0], ev, ime, unit))
-      out.push({ branch: b, rest: body.slice(1), pos: body[0].end });
-    else if (
-      stmts.slice(0, i).some((x) => uceIsComposingReturn(x, ev, ime, unit))
-    )
-      out.push({ branch: b, rest: body, pos: b.start + 1 });
+      out.push({
+        branch: b,
+        rest: body.slice(1),
+        pos: body[0].end,
+        bare: false,
+      });
+    else if (preceded())
+      out.push({ branch: b, rest: body, pos: b.start + 1, bare: false });
   });
   return out;
 }
@@ -19623,7 +19643,18 @@ function uceBuild(c: string): string | null {
     "function",
     isFn,
     UCE_PARAMS_REACH,
-  ).filter((f) => hasKeys(f.params[0], UCE_PERM_KEYS));
+  ).filter((f) => {
+    // 2.1.339 adds a fallback card for a permission card that failed to
+    // draw, destructuring the same props; the card is the one rendering the
+    // card container.
+    if (!hasKeys(f.params[0], UCE_PERM_KEYS)) return false;
+    let holds = false;
+    walk(f, (n) => {
+      if (holds) return false;
+      if (uceIsCardProps(n)) holds = true;
+    });
+    return holds;
+  });
   if (perms.length !== 1) return null;
   const p = perms[0];
   const ctx = boundName(p.params[0], "context");
@@ -19637,11 +19668,11 @@ function uceBuild(c: string): string | null {
   if (!flag || !asks) return null;
   // The feedback box's handler: its Enter branch past the composition check,
   // which calls ev.preventDefault() before submitting.
-  const handlers: { ev: string; at: N; pos: number }[] = [];
+  const handlers: { ev: string; at: N; pos: number; bare: boolean }[] = [];
   const buttons: {
     obj: N;
     accept: string;
-    pending: string;
+    pending: string | null;
     answered: string;
   }[] = [];
   const contents: N[] = [];
@@ -19650,39 +19681,62 @@ function uceBuild(c: string): string | null {
     const ev =
       isFn(n) && n !== p && n.params.length === 1 ? idName(n.params[0]) : null;
     if (ev) {
-      for (const { rest, pos } of uceEnterBranches(n, ev, ime, p)) {
+      for (const { rest, pos, bare } of uceEnterBranches(n, ev, ime, p, true)) {
         if (rest.some((x) => callsOf(x, ev, "preventDefault")))
-          handlers.push({ ev, at: rest[0], pos });
+          handlers.push({ ev, at: rest[0], pos, bare });
       }
     }
     if (n.type !== "ObjectExpression") return;
     if (uceIsCardProps(n)) cards.push(n);
     if (hasKeys(n, ["className", "onClick", "disabled"])) {
       // className `${S.button} ${S.primary}` (with whatever else), onClick the
-      // accept call, disabled `pending||!answered`.
+      // accept call, disabled `pending||!answered`; or since 2.1.339, where a
+      // question card's primary shows the next question unanswered and the
+      // card no longer disables it while arming, onClick `next?.show??accept`
+      // and disabled `!(next?.isReady??answered)`.
       const cn = propOf(n, "className")!.value;
       const dis = propOf(n, "disabled")!.value;
-      const accept = idName(propOf(n, "onClick")!.value);
+      const click = propOf(n, "onClick")!.value;
       const parts: N[] = cn.type === "TemplateLiteral" ? cn.expressions : [];
       const sheet = idName(
         parts.find((x) => memberProp(x) === "button")?.object,
       );
-      if (
-        accept &&
-        sheet &&
-        parts.some((x) => isMember(x, sheet, "primary")) &&
+      const unchain = (x: N): N =>
+        x?.type === "ChainExpression" ? x.expression : x;
+      // `<next>?.<key> ?? <name>`: [next, name], or null.
+      const orNext = (x: N, key: string): [string, string] | null => {
+        if (x?.type !== "LogicalExpression" || x.operator !== "??") return null;
+        const l = unchain(x.left);
+        const next = memberProp(l) === key ? idName(l.object) : null;
+        const name = idName(x.right);
+        return next && name ? [next, name] : null;
+      };
+      const shows = orNext(click, "show");
+      const ready =
+        dis.type === "UnaryExpression" && dis.operator === "!"
+          ? orNext(dis.argument, "isReady")
+          : null;
+      const accept = idName(click) ?? shows?.[1] ?? null;
+      const plain =
+        !shows &&
         dis.type === "LogicalExpression" &&
         dis.operator === "||" &&
         idName(dis.left) &&
         dis.right.type === "UnaryExpression" &&
         dis.right.operator === "!" &&
-        idName(dis.right.argument)
+        idName(dis.right.argument);
+      const stepped = !!shows && !!ready && shows[0] === ready[0];
+      if (
+        accept &&
+        sheet &&
+        parts.some((x) => isMember(x, sheet, "primary")) &&
+        (plain || stepped)
       )
         buttons.push({
           obj: n,
           accept,
-          pending: idName(dis.left)!,
-          answered: idName(dis.right.argument)!,
+          pending: plain ? idName(dis.left)! : null,
+          answered: plain ? idName(dis.right.argument)! : ready![1],
         });
     }
     if (
@@ -19700,12 +19754,13 @@ function uceBuild(c: string): string | null {
     cards.length !== 1
   )
     return null;
-  const { ev, at, pos } = handlers[0];
+  const { ev, at, pos, bare } = handlers[0];
   const btn = buttons[0];
   const content = contents[0];
   const card = cards[0];
   if (bindingSite(at, ctx, p) !== p) return null;
   for (const name of [btn.accept, btn.pending, btn.answered]) {
+    if (!name) continue;
     if (bindingSite(content, name, p) !== bindingSite(btn.obj, name, p))
       return null;
     if (bindingSite(card, name, p) !== bindingSite(btn.obj, name, p))
@@ -19725,7 +19780,7 @@ function uceBuild(c: string): string | null {
     `var ccupT=ccupE.target;if(ccupT&&(ccupT.isContentEditable||` +
     `ccupT.tagName==="INPUT"||ccupT.tagName==="TEXTAREA"))return;` +
     `ccupE.preventDefault();ccupE.stopPropagation();` +
-    `if(!ccupE.repeat&&!${btn.pending}&&${btn.answered})${btn.accept}(${UCE_AS_ONE})}`;
+    `if(!ccupE.repeat&&${btn.pending ? `!${btn.pending}&&` : ""}${btn.answered})${btn.accept}(${UCE_AS_ONE})}`;
 
   const edits: Edit[] = [
     uceEdit("render", appendProp(render.obj, `ccupCtx:${render.ctx}`)),
@@ -19745,13 +19800,17 @@ function uceBuild(c: string): string | null {
       "submit",
       appendProp(
         content,
-        `ccupSubmit:(ccupE)=>{if(${btn.pending}||!${btn.answered})return!1;return ${btn.accept}(${UCE_AS_ONE}),!0}`,
+        `ccupSubmit:(ccupE)=>{if(${btn.pending ? `${btn.pending}||` : ""}!${btn.answered})return!1;return ${btn.accept}(${UCE_AS_ONE}),!0}`,
       ),
     ),
     uceEdit("perm", {
       pos,
-      text: `if(${ctx}.useCtrlEnterToSend&&!${ev}.metaKey&&!${ev}.ctrlKey)return;`,
+      text:
+        (bare ? "{" : "") +
+        `if(${ctx}.useCtrlEnterToSend&&!${ev}.metaKey&&!${ev}.ctrlKey)return;`,
     }),
+    // An unbraced branch takes braces, the closing one a fragment of its own.
+    ...(bare ? [uceEdit("perm", { pos: at.end, text: "}" })] : []),
     uceEdit("card", appendProp(card, chord)),
   ];
   const out = applyEdits(c, edits);

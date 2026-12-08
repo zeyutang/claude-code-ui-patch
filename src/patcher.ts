@@ -8404,6 +8404,30 @@ const COPYREST_REACH_COPY = "--ccup-pinned-reach";
 const COPYREST_FILL =
   'content:"";position:absolute;inset:-1px;z-index:-1;border:1px solid var(--app-hairline-strong);' +
   "border-radius:inherit;background:var(--app-raised);pointer-events:none";
+// The look's own copy button, whose fill and border color a stuck button
+// takes: var(--app-raised) and var(--app-hairline-strong) through 2.1.337,
+// and since 2.1.339 a well over the root background with no border. The
+// fill above stands in where the rule cannot be read.
+const COPYREST_LOOK_BTN_RE =
+  /:where\(\[data-look=new\]\) \.copyButton_[-\w]+\{([^{}]*)\}/g;
+function copyRestFill(sheet: string): string {
+  const bodies = [...sheet.matchAll(COPYREST_LOOK_BTN_RE)]
+    .map((m) => m[1])
+    .filter((b) => /(?:^|;)background:/.test(b));
+  const bg =
+    bodies.length === 1
+      ? bodies[0].match(/(?:^|;)background:([^;]+)/)?.[1]
+      : undefined;
+  const bc =
+    bodies.length === 1
+      ? bodies[0].match(/(?:^|;)border-color:([^;]+)/)?.[1]
+      : undefined;
+  if (!bg || !bc) return COPYREST_FILL;
+  return (
+    `content:"";position:absolute;inset:-1px;z-index:-1;border:1px solid ${bc};` +
+    `border-radius:inherit;background:${bg};pointer-events:none`
+  );
+}
 
 function copyRestCssBuild(css: string): string | undefined {
   const sheet = cssRemoveLine(css, COPYREST_CSS_MARKER);
@@ -8442,7 +8466,7 @@ function copyRestCssBuild(css: string): string | undefined {
     `@supports (container-type:scroll-state){` +
     turn +
     `${button("")}{${rest};container-type:scroll-state}` +
-    `@container scroll-state(stuck:top){${button(away, "::before")}{${COPYREST_FILL}}}` +
+    `@container scroll-state(stuck:top){${button(away, "::before")}{${copyRestFill(sheet)}}}` +
     `}`
   );
 }

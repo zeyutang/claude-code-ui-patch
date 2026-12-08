@@ -561,6 +561,13 @@ function auditInstall(P, install, expected) {
         g.ids.every((id) => inert.some((s) => s.id === id)),
       ).flatMap((g) => g.markers),
       ...(looks.includes("new") ? [] : NEW_LOOK_MARKERS),
+      // The scroll-to-bottom button's guard on the permission glide, where
+      // the chat drops that glide itself for a view scrolled away (2.1.339).
+      ...(P.permYankGuardNative?.(
+        readFileSync(join(work, "webview/index.js"), "utf8"),
+      )
+        ? ["/*ccup:permYankGuard*/"]
+        : []),
     ]);
     // An alternate-form marker is owed once any point it belongs to is served
     // by that form here (planSizeEnd is shared by the five plan points).

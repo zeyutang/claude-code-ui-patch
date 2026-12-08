@@ -12889,6 +12889,59 @@ function permYankGuardedText(
     `(window.__ccupPermGlide||${fn})(${ref},${smooth});return}`
   );
 }
+// Whether the chat drops its permission glide itself for a view scrolled away
+// (Claude Code 2.1.339): `if(<glide>.current&&<away>.current&&
+// !<bottom>.current)<glide>.current=!1,...`, the answered branch then
+// leaving such a view where it is too. Nothing is left to guard there, so the
+// settle finder finds no site and the guard writes nothing, which
+// permYankGuardOk already reads as health; scripts/anchor-audit.mjs asks this
+// to owe no guard marker there.
+function permYankNativeIn(c: string): boolean {
+  for (const fn of unitsWith(
+    c,
+    ".hasConversationContent.value",
+    "function",
+    isFn,
+    VKEEP_REACH,
+  )) {
+    let hit = false;
+    walk(fn, (n) => {
+      if (hit) return false;
+      if (n.type !== "IfStatement" || n.alternate) return;
+      const t = chainOf(n.test, "&&");
+      const g = vkeepRef(t[0]);
+      const away = vkeepRef(t[1]);
+      const neg = t[2];
+      const bottom =
+        neg?.type === "UnaryExpression" && neg.operator === "!"
+          ? vkeepRef(neg.argument)
+          : null;
+      const st = n.consequent;
+      const first =
+        st.type === "ExpressionStatement"
+          ? st.expression.type === "SequenceExpression"
+            ? st.expression.expressions[0]
+            : st.expression
+          : null;
+      if (
+        t.length === 3 &&
+        g &&
+        away &&
+        bottom &&
+        new Set([g, away, bottom]).size === 3 &&
+        vkeepSets(first, vkeepBool(false)) === g
+      )
+        hit = true;
+    });
+    if (hit) return true;
+  }
+  return false;
+}
+const permYankNative = memoLast(permYankNativeIn);
+export function permYankGuardNative(web: string): boolean {
+  return permYankNative(web.replace(PERM_YANK_SETTLE_FRAG_RE, ""));
+}
+
 // Strip any guard (current, legacy, or the 2.1.275 form) back to the native
 // branch, then re-apply when on. Both guarded one-branch forms spell the ref
 // before the helper (the stickiness check reads it first), so the strip

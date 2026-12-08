@@ -12,7 +12,10 @@
 //   url-restore  a boot with ?session=R, which must still restore R (the
 //                restore the fix keeps)
 // The native pass has to reproduce the jump: once it stops, Claude Code
-// itself has fixed it, and the point can be retired.
+// itself has fixed it, and the point can be retired. It was, on Claude Code
+// 2.1.339, which remembers the session it wrote into the URL and keeps a
+// blank on that ground: where the point reads inert the native pass runs
+// alone, every variant staying on Untitled and the reload still restoring R.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/untitled-stays.mjs 760 620
 //
@@ -144,11 +147,18 @@ const TYPES = {
 export async function run(ctx) {
   const dir = liveBundleDir();
   const web = readFileSync(join(dir, "index.js"), "utf8");
+  const P = loadPatcher();
   const bundles = {
     native: web.replace(FRAG_RE, ""),
-    patched: loadPatcher().untitledStaysWebview(web),
+    patched: P.untitledStaysWebview(web),
   };
+  // Where Claude Code keeps a blank itself, the point writes nothing.
+  const inert = P.untitledStaysInert(web);
   console.log(`live bundle: ${dir}`);
+  if (inert)
+    console.log(
+      "the point reads inert here: Claude Code keeps the blank itself, so the native pass runs alone",
+    );
 
   let ok = true;
   const check = (name, cond, detail) => {
@@ -158,7 +168,10 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher locates the guard", bundles.patched !== null))
+  if (
+    !inert &&
+    !check("the patcher locates the guard", bundles.patched !== null)
+  )
     return false;
 
   const server = createServer((req, res) => {
@@ -248,7 +261,7 @@ export async function run(ctx) {
   };
 
   try {
-    for (const mode of ["native", "patched"]) {
+    for (const mode of inert ? ["native"] : ["native", "patched"]) {
       for (const variant of ["boot", "boot-busy", "explicit"]) {
         const tag = `${mode} ${variant}`;
         await ctx.navigate(`${base}?mode=${mode}`);
@@ -300,7 +313,7 @@ export async function run(ctx) {
         const after = await state();
         const sent = await reqs();
         const jumped = after.title === "Running task";
-        if (mode === "native" && variant !== "explicit") {
+        if (mode === "native" && variant !== "explicit" && !inert) {
           check(
             `${tag}: opening the history jumps to R (the bug the point fixes)`,
             jumped,

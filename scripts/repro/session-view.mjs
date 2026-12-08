@@ -23,7 +23,11 @@
 //   undo     stripping the fragments gives back the native bytes, and a
 //            second build changes nothing
 // The native pass has to reproduce the landing: once it stops, Claude Code
-// itself keeps the view, and the point can be retired.
+// itself keeps the view, and the point can be retired. It was, on Claude Code
+// 2.1.339, which keeps a session's view and its folds itself: where the point
+// reads inert the native bundle runs alone, and the back, end, dialog,
+// folds and stick checks hold for it, while a session that asked for a
+// permission while away opens at its prompt.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-view.mjs 760 900
 //
@@ -226,7 +230,10 @@ export async function run(ctx) {
     FRAG_RE,
     "",
   );
-  const kept = P.viewKeepWebview(native);
+  // Where Claude Code keeps the view itself, the point writes nothing and the
+  // native bundle takes the kept checks alone.
+  const inert = P.viewKeepInert(native);
+  const kept = inert ? native : P.viewKeepWebview(native);
   const serve = {
     stock: P.sessionCardsWebview(native, "line"),
     kept: kept && P.sessionCardsWebview(kept, "line"),
@@ -246,21 +253,29 @@ export async function run(ctx) {
   const tags = (kept?.match(FRAG_RE) || []).map(
     (f) => f.match(/viewKeep:([-\w]+)/)[1],
   );
-  if (
-    !check(
-      "build: the patcher writes the save, folds and back fragments into this bundle, with the cards to switch by",
-      ["save", "folds", "back"].every((t) => tags.includes(t)) &&
-        tags.length === 3 &&
-        !!serve.stock &&
-        !!serve.kept,
-      tags.join(","),
+  if (inert) {
+    console.log(
+      "the point reads inert here: Claude Code keeps the view itself, so the native bundle runs alone",
+    );
+    if (!check("build: the strip builds into this bundle", !!serve.stock))
+      return false;
+  } else {
+    if (
+      !check(
+        "build: the patcher writes the save, folds and back fragments into this bundle, with the cards to switch by",
+        ["save", "folds", "back"].every((t) => tags.includes(t)) &&
+          tags.length === 3 &&
+          !!serve.stock &&
+          !!serve.kept,
+        tags.join(","),
+      )
     )
-  )
-    return false;
-  check(
-    "undo: stripping the fragments gives back the native bytes, and a second build changes nothing",
-    kept.replace(FRAG_RE, "") === native && P.viewKeepWebview(kept) === kept,
-  );
+      return false;
+    check(
+      "undo: stripping the fragments gives back the native bytes, and a second build changes nothing",
+      kept.replace(FRAG_RE, "") === native && P.viewKeepWebview(kept) === kept,
+    );
+  }
 
   const server = createServer((req, res) => {
     const rel = req.url.split("?")[0];
@@ -417,7 +432,7 @@ export async function run(ctx) {
 
   try {
     const runs = {};
-    for (const v of ["stock", "kept"]) {
+    for (const v of inert ? ["kept"] : ["stock", "kept"]) {
       variant = v;
       const R = (runs[v] = {});
       await ctx.navigate(base);
@@ -492,16 +507,18 @@ export async function run(ctx) {
 
     const st = runs.stock,
       kp = runs.kept;
-    check(
-      "native: a session left scrolled up comes back at its end",
-      st.parked.first && !atEnd(st.parked) && atEnd(st.back),
-      `left ${brief(st.parked)}, back ${brief(st.back)}`,
-    );
-    check(
-      "native: an opened fold comes back closed",
-      st.inFold?.open > 0 && st.foldBack?.open === 0,
-      `left ${brief(st.inFold)}, back ${brief(st.foldBack)}`,
-    );
+    if (!inert) {
+      check(
+        "native: a session left scrolled up comes back at its end",
+        st.parked.first && !atEnd(st.parked) && atEnd(st.back),
+        `left ${brief(st.parked)}, back ${brief(st.back)}`,
+      );
+      check(
+        "native: an opened fold comes back closed",
+        st.inFold?.open > 0 && st.foldBack?.open === 0,
+        `left ${brief(st.inFold)}, back ${brief(st.foldBack)}`,
+      );
+    }
     const moved = kp.backFrames.filter((f) => !same(f, kp.parked));
     check(
       "back: a session left scrolled up comes back with the same reply at the same offset, from the first frame on",
@@ -515,17 +532,18 @@ export async function run(ctx) {
     );
     check(
       "end: a session left at its end comes back at its end",
-      atEnd(st.b) && atEnd(kp.b) && atEnd(st.bAgain) && atEnd(kp.bAgain),
-      `stock ${brief(st.bAgain)}, kept ${brief(kp.bAgain)}`,
+      (inert || (atEnd(st.b) && atEnd(st.bAgain))) &&
+        atEnd(kp.b) &&
+        atEnd(kp.bAgain),
+      `stock ${brief(st?.bAgain)}, kept ${brief(kp.bAgain)}`,
     );
     check(
       "dialog: a switch through the Session history dialog brings the view back too",
       kp.picked &&
         !atEnd(kp.parked2) &&
         same(kp.dialog, kp.parked2) &&
-        st.picked &&
-        atEnd(st.dialog),
-      `left ${brief(kp.parked2)}, back ${brief(kp.dialog)}; stock ${brief(st.dialog)}`,
+        (inert || (st.picked && atEnd(st.dialog))),
+      `left ${brief(kp.parked2)}, back ${brief(kp.dialog)}; stock ${brief(st?.dialog)}`,
     );
     check(
       "folds: a fold left open comes back open, with the view inside it where it was",
@@ -540,8 +558,8 @@ export async function run(ctx) {
         kp.endFold.open > 0 &&
         atEnd(kp.endFoldBack) &&
         kp.endFoldBack.open === kp.endFold.open &&
-        st.endFoldBack?.open === 0,
-      `left ${brief(kp.endFold)}, back ${brief(kp.endFoldBack)}; stock ${brief(st.endFoldBack)}`,
+        (inert || st.endFoldBack?.open === 0),
+      `left ${brief(kp.endFold)}, back ${brief(kp.endFoldBack)}; stock ${brief(st?.endFoldBack)}`,
     );
     check(
       "stick: a view left less than 50px from the end comes back at the end",
@@ -551,17 +569,28 @@ export async function run(ctx) {
       `left ${brief(kp.stick)}, back ${brief(kp.stickBack)}`,
     );
     const pmoved = kp.promptFrames.filter((f) => !same(f, kp.parked3));
-    check(
-      guard
-        ? "prompt: a session that asked for a permission while away comes back where it was, and the guard keeps it there"
-        : "prompt: a session that asked for a permission while away comes back where it was, then Claude Code's glide takes it to the prompt (no guard in this bundle)",
-      kp.promptFrames.length > 0 &&
-        same(kp.promptFrames[0], kp.parked3) &&
-        (guard
-          ? pmoved.length === 0 && same(kp.prompt, kp.parked3)
-          : atEnd(kp.prompt)),
-      `left ${brief(kp.parked3)}, first frame ${brief(kp.promptFrames[0])}, frames elsewhere ${pmoved.length}/${kp.promptFrames.length}, after 1.5s ${brief(kp.prompt)}; stock ${brief(st.prompt)}`,
-    );
+    // Claude Code drops the place it kept once another permission waits, so
+    // there the session opens at its prompt, from the first frame on.
+    if (inert)
+      check(
+        "prompt: a session that asked for a permission while away opens at its prompt",
+        kp.promptFrames.length > 0 &&
+          kp.promptFrames.every((f) => atEnd(f)) &&
+          atEnd(kp.prompt),
+        `left ${brief(kp.parked3)}, first frame ${brief(kp.promptFrames[0])}, after 1.5s ${brief(kp.prompt)}`,
+      );
+    else
+      check(
+        guard
+          ? "prompt: a session that asked for a permission while away comes back where it was, and the guard keeps it there"
+          : "prompt: a session that asked for a permission while away comes back where it was, then Claude Code's glide takes it to the prompt (no guard in this bundle)",
+        kp.promptFrames.length > 0 &&
+          same(kp.promptFrames[0], kp.parked3) &&
+          (guard
+            ? pmoved.length === 0 && same(kp.prompt, kp.parked3)
+            : atEnd(kp.prompt)),
+        `left ${brief(kp.parked3)}, first frame ${brief(kp.promptFrames[0])}, frames elsewhere ${pmoved.length}/${kp.promptFrames.length}, after 1.5s ${brief(kp.prompt)}; stock ${brief(st.prompt)}`,
+      );
   } finally {
     server.close();
   }

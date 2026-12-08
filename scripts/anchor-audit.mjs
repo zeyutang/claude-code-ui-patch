@@ -304,6 +304,15 @@ const INERT_MARKERS = {
     "/*ccup:cstMetaEnd*/",
   ],
   mentionRedraw: ["/*ccup:mentionRedraw*/", "/*ccup:mentionRedrawEnd*/"],
+  // Claude Code keeps a session's view and its folds itself from 2.1.339,
+  // and a blank it opened in the history keeps its place too.
+  viewKeep: [
+    "/*ccup:viewKeep:save*/",
+    "/*ccup:viewKeep:folds*/",
+    "/*ccup:viewKeep:back*/",
+    "/*ccup:viewKeepEnd*/",
+  ],
+  untitledStays: ["/*ccup:untitledStays*/", "/*ccup:untitledStaysEnd*/"],
   chatMathSize: ["/*ccup:mathSize*/"],
   mathSpans: [
     "/*ccup:mathSpans:long*/",

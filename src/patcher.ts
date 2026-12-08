@@ -4561,7 +4561,9 @@ export function sessionDeleteHostClasses(
 // `new URLSearchParams(...).get("session")`), and the method must read
 // `.isLoading.value` off a session. Builds through 2.1.284 guard the restore
 // with createdByUser alone (2.1.280) or not at all (2.1.270), so the point
-// reads missing there.
+// reads missing there. Claude Code 2.1.339 keeps the blank itself (the
+// manager remembers the session it wrote into the URL, see
+// untitledStaysNativeIn), so the point writes nothing there and reads inert.
 // ---------------------------------------------------------------------------
 const STAY_MARKER = "/*ccup:untitledStays*/";
 const STAY_END = "/*ccup:untitledStaysEnd*/";
@@ -4782,8 +4784,10 @@ const untitledStaysBuild = sdelMemo((native) => {
   const out = applyEdits(native, [site.edit]);
   return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
 });
+// Where Claude Code keeps the blank itself, nothing (and the point reads
+// inert there).
 function untitledStaysPatch(native: string): string | null {
-  return untitledStaysBuild(native);
+  return untitledStaysNative(native) ? null : untitledStaysBuild(native);
 }
 
 // The webview bundle, patched or not, as an apply writes this point into it,
@@ -4792,6 +4796,86 @@ function untitledStaysPatch(native: string): string | null {
 // canary.
 export function untitledStaysWebview(web: string): string | null {
   return untitledStaysBuild(web.replace(STAY_FRAG_RE, ""));
+}
+
+// Whether the session list keeps a blank itself (Claude Code 2.1.339): the
+// manager remembers the session it wrote into the URL, `this.<f>`, drops the
+// parameter (`<url>.searchParams.delete("session"),this.<f>=void 0`) when the
+// view leaves that session for one with no id, and the restore's guard holds
+// `this.<f>!==void 0` among the blanks it keeps. Nothing is left to write
+// there.
+function untitledStaysNativeIn(c: string): boolean {
+  const mgrs = unitsWith(
+    c,
+    "doListSessions(",
+    "class ",
+    isClass,
+    STAY_CLASS_REACH,
+  ).filter(
+    (k) => sdelMethod(k, "doListSessions") && sdelField(k, "createdByUser"),
+  );
+  if (mgrs.length !== 1) return false;
+  const mgr = mgrs[0];
+  const fn: N = sdelMethod(mgr, "doListSessions")!.value;
+  // The fields the guard's blanks read as set, `this.<f>!==void 0`.
+  const held = new Set<string>();
+  walkOwn(fn, (n) => {
+    if (n.type !== "LogicalExpression" || n.operator !== "||") return;
+    const alts = chainOf(n, "||");
+    if (
+      !alts.some(
+        (x) =>
+          x.type === "CallExpression" &&
+          memberProp(x.callee) === "has" &&
+          sdelIsThisMember(x.callee.object, "createdByUser"),
+      )
+    )
+      return;
+    for (const x of alts) {
+      const f =
+        x.type === "BinaryExpression" &&
+        x.operator === "!==" &&
+        x.right.type === "UnaryExpression" &&
+        x.right.operator === "void" &&
+        x.left.type === "MemberExpression" &&
+        x.left.object.type === "ThisExpression"
+          ? memberProp(x.left)
+          : null;
+      if (f) held.add(f);
+    }
+  });
+  if (!held.size) return false;
+  // One of them cleared beside the URL's own session parameter.
+  let clears = false;
+  walk(mgr, (n) => {
+    if (clears) return false;
+    if (n.type !== "SequenceExpression") return;
+    const xs: N[] = n.expressions;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const del = xs[i];
+      const set = xs[i + 1];
+      if (
+        del.type === "CallExpression" &&
+        memberProp(del.callee) === "delete" &&
+        memberProp(del.callee.object) === "searchParams" &&
+        isStr(del.arguments[0], "session") &&
+        set.type === "AssignmentExpression" &&
+        set.right.type === "UnaryExpression" &&
+        set.right.operator === "void" &&
+        set.left.type === "MemberExpression" &&
+        set.left.object.type === "ThisExpression" &&
+        held.has(memberProp(set.left) ?? "")
+      )
+        clears = true;
+    }
+  });
+  return clears;
+}
+const untitledStaysNative = memoLast(untitledStaysNativeIn);
+// Whether the bundle keeps a blank itself, for scripts/repro's
+// untitled-stays.mjs, which then checks the native bundle alone.
+export function untitledStaysInert(web: string): boolean {
+  return untitledStaysNative(web.replace(STAY_FRAG_RE, ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -10119,6 +10203,14 @@ export function inputSeedWebview(web: string): string | null {
 // it is, as they do natively once you scroll up. Kept in memory per session for
 // the life of the view, so a reload lands at the end, as natively.
 //
+// Claude Code 2.1.339 keeps the view itself: the chat saves its rows' marks
+// per session as it unmounts, restores them at the first commit holding
+// messages and holds them while rows load, and keeps the Focus view folds per
+// session (see viewKeepNativeIn), so the point has nothing to write there and
+// reads inert. That view goes to a permission prompt the session raised while
+// you were away, where this point (with the scroll-to-bottom button's guard)
+// kept the place you left.
+//
 // Three fragments, /*ccup:viewKeep:<tag>*/.../*ccup:viewKeepEnd*/, in the
 // chat component:
 //   save   ahead of the statement declaring the scroller's ref, the view's
@@ -10544,6 +10636,76 @@ function viewKeepPatch(native: string): string | null {
 // canary.
 export function viewKeepWebview(web: string): string | null {
   return viewKeepBuild(web.replace(VKEEP_FRAG_RE, ""));
+}
+
+// Whether the chat keeps a session's view itself (Claude Code 2.1.339): its
+// scroll effect consults a restore before the first commit holding messages
+// lands at the end, `let <V>=...,<P>=<R>.current===0&&<V>>0;if(<R>.current=
+// <V>,<P>&&<restore>(<away>)){...;return}`, and its Focus view folds live
+// per session. Nothing is left to write there.
+function viewKeepNativeIn(c: string): boolean {
+  for (const fn of unitsWith(
+    c,
+    ".hasConversationContent.value",
+    "function",
+    isFn,
+    VKEEP_REACH,
+  )) {
+    if (fn.body.type !== "BlockStatement") continue;
+    let hit = false;
+    walk(fn, (n) => {
+      if (hit) return false;
+      if (
+        n.type !== "VariableDeclaration" ||
+        n.parent?.type !== "BlockStatement"
+      )
+        return;
+      for (const d of n.declarations as N[]) {
+        const init = d.init;
+        const p = idName(d.id);
+        const lt =
+          init?.type === "LogicalExpression" && init.operator === "&&"
+            ? init.left
+            : null;
+        const r = vkeepRef(lt?.left);
+        const v = idName(init?.right?.left);
+        if (
+          !p ||
+          !r ||
+          !v ||
+          lt?.type !== "BinaryExpression" ||
+          lt.operator !== "===" ||
+          !vkeepIsNum(lt.right, 0)
+        )
+          continue;
+        const stmts: N[] = n.parent.body;
+        const next = stmts[stmts.indexOf(n) + 1];
+        const xs: N[] =
+          next?.type === "IfStatement" &&
+          next.test.type === "SequenceExpression"
+            ? next.test.expressions
+            : [];
+        const gate = xs[1];
+        if (
+          xs.length === 2 &&
+          vkeepSets(xs[0], (x) => idName(x) === v) === r &&
+          gate.type === "LogicalExpression" &&
+          gate.operator === "&&" &&
+          idName(gate.left) === p &&
+          gate.right.type === "CallExpression"
+        )
+          hit = true;
+      }
+    });
+    if (hit) return true;
+  }
+  return false;
+}
+const viewKeepNative = memoLast(viewKeepNativeIn);
+// Whether the bundle keeps the view itself, for scripts/repro's
+// session-view.mjs, which then checks the native bundle alone.
+export function viewKeepInert(web: string): boolean {
+  return viewKeepNative(web.replace(VKEEP_FRAG_RE, ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -22491,6 +22653,7 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: VKEEP_FILE,
     frags: VKEEP_FRAG_RE,
     patch: viewKeepPatch,
+    inert: (native) => viewKeepNative(native),
   },
   {
     kind: "inline",
@@ -22523,6 +22686,7 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: STAY_FILE,
     frags: STAY_FRAG_RE,
     patch: untitledStaysPatch,
+    inert: (native) => untitledStaysNative(native),
   },
   {
     kind: "inline",

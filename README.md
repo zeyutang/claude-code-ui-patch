@@ -76,9 +76,11 @@ Always applied                         # no setting; installing this patch is th
    ├── hidden cursor                   # macOS: a cursor hidden by typing hovers nothing until moved
    ├── session delete button           # session list rows: move a conversation to the Trash
    ├── untitled session stays          # opening the history keeps you on an Untitled session
+   │                                   #   (Claude Code 2.1.339+ does this itself)
    ├── editor selection colors         # selected text in the editor's selection colors
    ├── session open landing            # an opened session shows its last lines at once, no jump
    ├── session view on return          # a session you go back to shows where you left it
+   │                                   #   (Claude Code 2.1.339+ does this itself)
    ├── selection on a session switch   # a session you switch to shows your current selection
    ├── inline math spans               # fix for math rendering
    ├── compacted history               # a reopened session shows its turns from before compactions
@@ -175,11 +177,13 @@ Always applied                         # no setting; installing this patch is th
    ├── hidden cursor                   # macOS: a cursor hidden by typing hovers nothing until moved
    ├── session delete button           # session list rows: move a conversation to the Trash
    ├── untitled session stays          # opening the history keeps you on an Untitled session
+   │                                   #   (Claude Code 2.1.339+ does this itself)
    ├── editor selection colors         # selected text in the editor's selection colors
    ├── input box redraw                # selecting chat text no longer redraws the input box
    ├── diff card release               # a session you switch away from no longer stays in memory
    ├── session open landing            # an opened session shows its last lines at once, no jump
    ├── session view on return          # a session you go back to shows where you left it
+   │                                   #   (Claude Code 2.1.339+ does this itself)
    ├── selection on a session switch   # a session you switch to shows your current selection
    ├── inline math spans               # fix for math rendering
    ├── last turn delete                # prompt history: delete the last turn within 30s

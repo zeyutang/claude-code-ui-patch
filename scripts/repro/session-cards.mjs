@@ -152,6 +152,12 @@
 //   editor    an editor tab (IS_SIDEBAR false) gets no strip
 //   empty     with no session to show the strip stays hidden and the input
 //             box keeps its native 16px
+//   look      in the new look (newLook.css, Claude Code 2.1.333 and later),
+//             both buttons draw their icons at the send button's icon size in
+//             the look's own line weight, New session wears the look's own Add
+//             icon, and a press starts a new session, the header's New
+//             session button there or not (2.1.339 moved it to VS Code's
+//             title bar)
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -160,7 +166,7 @@
 // what an apply writes and doubles as the drift canary. The live bundle is
 // found under ~/.vscode/extensions (newest Claude Code install) or via
 // $CCUP_BUNDLE (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -226,7 +232,7 @@ const ACTIVITY = { A: 10, B: 30, C: 120, D: 180, E: 240, F: 360, G: 1, Z: 5 };
 const PROMPT = { A: 150, B: 70, C: 130, D: 190, E: 250, F: 370, G: 2, Z: 6 };
 
 const page = `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/wv/index.css">
+<link rel="stylesheet" href="/wv/look.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -249,6 +255,7 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}'></div>
 <script>
 const Q = new URLSearchParams(location.search);
+if (Q.get("look") === "new") document.body.dataset.look = "new";
 window.IS_SIDEBAR = Q.get("editor") !== "1"; window.IS_FULL_EDITOR = Q.get("editor") === "1";
 window.IS_SESSION_LIST_ONLY = false;
 const S = ${JSON.stringify(S)}, TITLES = ${JSON.stringify(TITLES)};
@@ -472,6 +479,9 @@ export async function run(ctx) {
     seamless: P.sessionCardsWebview(native, "seamless"),
     lineLeft: P.sessionCardsWebview(native, "line", "left"),
   };
+  // The new look's, where the build ships the look, its sheet served for it.
+  const hasLook = existsSync(join(dir, "newLook.css"));
+  const lookJs = hasLook ? P.sessionCardsLookWebview(native, "line") : null;
   // Claude Code's attachment card (an image or file above the input box's
   // text), whose height the cards take; and the jump buttons' rule as the
   // patcher writes it, whose geometry the strip's buttons take.
@@ -534,7 +544,18 @@ export async function run(ctx) {
           "content-type": TYPES[".js"],
           "cache-control": "no-store",
         })
-        .end(serve[look]);
+        .end(look === "newLook" ? lookJs : serve[look]);
+    } else if (rel === "/wv/look.css") {
+      res
+        .writeHead(200, {
+          "content-type": TYPES[".css"],
+          "cache-control": "no-store",
+        })
+        .end(
+          readFileSync(
+            join(dir, look === "newLook" ? "newLook.css" : "index.css"),
+          ),
+        );
     } else if (rel.startsWith("/wv/")) {
       let data;
       try {
@@ -3483,6 +3504,94 @@ export async function run(ctx) {
       `document.getElementById("claude-error").textContent`,
     );
     check("no error surfaced", !err, err.slice(0, 200));
+
+    // The new look: the buttons' icons and New session.
+    if (
+      hasLook &&
+      check("look: the patcher builds the strip in the new look", !!lookJs)
+    ) {
+      await fetch(base + "__look/newLook");
+      const lookUp = !!(await boot("?look=new"));
+      await ctx.sleep(400);
+      const ADD = native
+        .match(/[{,]Add:([\w$]+)\.master16[,}]/)?.[1]
+        ?.replace(/\$/g, "\\$");
+      const addD = ADD
+        ? native.match(
+            new RegExp(
+              `(?<![\\w$.])${ADD}=\\{name:"[^"]*",master16:\\[\\{d:"([^"]*)"`,
+            ),
+          )?.[1]
+        : undefined;
+      // Each icon's size, its line weight in px (a computed stroke-width
+      // may read "calc(1.5625px)"), and the send button's icon's size, at
+      // the stub's 13px chat and at 15.25px, where the look's icons grow.
+      const measure = () =>
+        json(
+          `(function(){var r=function(sel){var s=document.querySelector(sel+" svg"),p=s&&s.querySelector("path"),b=s&&s.getBoundingClientRect();` +
+            `return s&&{w:b.width,h:b.height,vb:s.viewBox.baseVal.width,sw:parseFloat((getComputedStyle(p).strokeWidth.match(/[\\d.]+/)||[])[0]),d:p.getAttribute("d"),icon:s.getAttribute("data-icon")}};` +
+            `var send=document.querySelector('[class*="sendButton_"] svg');` +
+            `return{look:document.body.dataset.look,n:r(${JSON.stringify(NEW)}),h:r(${JSON.stringify(HIDE)}),` +
+            `send:send?send.getBoundingClientRect().width:null,head:!!document.querySelector(${JSON.stringify(HEAD_NEW)})}})()`,
+        );
+      const icons = await measure();
+      await ctx.evaluate(
+        `document.documentElement.style.setProperty("--vscode-chat-font-size","15.25px")`,
+      );
+      await ctx.sleep(300);
+      const big = await measure();
+      await ctx.evaluate(
+        `document.documentElement.style.removeProperty("--vscode-chat-font-size")`,
+      );
+      await ctx.sleep(300);
+      const line = (i) => (i ? (i.sw * i.w) / i.vb : 0);
+      const atSend = (m) =>
+        m.send !== null &&
+        [m.n, m.h].every(
+          (i) =>
+            i &&
+            i.icon === "regular" &&
+            Math.abs(i.w - m.send) < 0.1 &&
+            Math.abs(i.h - m.send) < 0.1,
+        );
+      check(
+        "look: both buttons draw their icons at the send button's icon size, which grows with the chat's",
+        lookUp &&
+          icons.look === "new" &&
+          atSend(icons) &&
+          atSend(big) &&
+          big.send > icons.send,
+        JSON.stringify({ at13: icons, at15: big }),
+      );
+      check(
+        "look: both icons take the look's line weight",
+        Math.abs(line(icons.n) - line(icons.h)) < 0.02 && line(icons.n) > 0,
+        `${line(icons.n).toFixed(3)} ${line(icons.h).toFixed(3)}`,
+      );
+      check(
+        "look: New session wears the look's own Add icon",
+        !!addD && icons.n?.d === addD,
+        `${icons.n?.d} / ${addD}`,
+      );
+      const before = await shownTitle();
+      await ctx.evaluate(
+        `window.__heads=0;document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(${JSON.stringify(HEAD_NEW)});if(b)window.__heads++},true)`,
+      );
+      await click(center(await box(q(NEW))));
+      await ctx.sleep(500);
+      const after = await shownTitle();
+      check(
+        icons.head
+          ? "look: New session presses the header's own button"
+          : "look: with no header button (2.1.339 on), New session starts a new session itself",
+        before === TITLES.A &&
+          after !== TITLES.A &&
+          (await ctx.evaluate("window.__heads")) === (icons.head ? 1 : 0),
+        JSON.stringify({ before, after, head: icons.head }),
+      );
+      await ctx.shot("session-cards-look");
+      await fetch(base + "__look/line");
+    }
   } finally {
     await ctx.shot("session-cards");
     server.close();

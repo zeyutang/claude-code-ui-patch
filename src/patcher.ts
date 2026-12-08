@@ -15433,10 +15433,13 @@ const SCARD_GAP: Record<Look, number> = { old: 8, new: 5 };
 const SCARD_BTN = 26;
 const SCARD_BTN_R = 5;
 const SCARD_BTN_ICON = 20;
-// The new look's: its composer buttons' corner and 16px icons, which the New
-// session button's icon, the header's own, already takes there.
+// The new look's: its composer buttons' corner, and its icons at the send
+// button's icon size (`--app-icon`, which grows with chat.fontSize from 16px
+// to 20px), as the buttons above the input box take them (FLOAT_ICON). Both
+// icons wear the look's own icon rules there (data-icon), so they take its
+// size and line weight, and New session wears the look's own Add icon.
 const SCARD_LOOK_BTN_R = "var(--corner-radius-medium,6px)";
-const SCARD_LOOK_BTN_ICON = 16;
+const SCARD_LOOK_BTN_ICON = "var(--app-icon,16px)";
 // One breath of a working session's circle, ease-in-out over the period of
 // the running label ("Thinking…", "Running Bash…") on a Focus view fold row
 // (focusFoldPulse, 2.1.317), but from full opacity down to .4 and back
@@ -15492,6 +15495,8 @@ interface ScardCfg {
   side: ScardSide; // the secondary side bar's side of the window
   hideReq: string; // the host request that hides it
   hideNote: string; // the notice while the host lacks that request
+  // The new look's Add icon, its viewBox and paths (the new look only).
+  add?: { box: string; d: string[] };
 }
 
 // The strip, built around the session manager by its constructor. Compiled
@@ -15905,17 +15910,22 @@ function ccupSessionCardsWeb(
   // Drawn on the header icon's 20-unit grid, so at any size their 1-unit
   // strokes match its outline.
   const SVG = "http://www.w3.org/2000/svg";
-  const glyph = (d: string): any => {
+  // In the new look an icon of the look's own (data-icon), which the look's
+  // rules size and stroke, a glyph on a 20-unit grid at its 16-unit line.
+  const glyph = (d: string | string[], box = "0 0 20 20"): any => {
     const s = doc.createElementNS(SVG, "svg");
-    s.setAttribute("viewBox", "0 0 20 20");
+    s.setAttribute("viewBox", box);
     s.setAttribute("fill", "none");
     s.setAttribute("stroke", "currentColor");
     s.setAttribute("stroke-linecap", "round");
     s.setAttribute("stroke-linejoin", "round");
     s.setAttribute("aria-hidden", "true");
-    const p = doc.createElementNS(SVG, "path");
-    p.setAttribute("d", d);
-    s.appendChild(p);
+    if (cfg.add) s.setAttribute("data-icon", "regular");
+    for (const x of Array.isArray(d) ? d : [d]) {
+      const p = doc.createElementNS(SVG, "path");
+      p.setAttribute("d", x);
+      s.appendChild(p);
+    }
     return s;
   };
   const button = (cls: string, label: string, icon: any): any => {
@@ -15928,11 +15938,12 @@ function ccupSessionCardsWeb(
     b.appendChild(icon);
     return b;
   };
-  // A plus until the header's own icon shows; an arrow to the bar's edge.
+  // The new look's own Add icon there; else a plus until the header's own
+  // icon shows. An arrow to the bar's edge.
   const newBtn = button(
     "ccup-cards-new",
     "New session",
-    glyph("M10 4.5v11M4.5 10h11"),
+    cfg.add ? glyph(cfg.add.d, cfg.add.box) : glyph("M10 4.5v11M4.5 10h11"),
   );
   const hideBtn = button(
     "ccup-cards-hide",
@@ -16101,7 +16112,7 @@ function ccupSessionCardsWeb(
       if (!bar.contains(x)) return x;
     return null;
   };
-  let ownIcon = false;
+  let ownIcon = !!cfg.add;
   const takeIcon = (): void => {
     try {
       const svg = header()?.querySelector("svg");
@@ -16115,17 +16126,20 @@ function ccupSessionCardsWeb(
     }
     ownIcon = true;
   };
-  // What the header's button does, else (no header) its fallback. With the
-  // focus outside the view, the view takes it first, as a click on the
-  // header's button does, so the new session's chat takes it into its input
-  // box as it mounts (or, where openNewInTab opens the session in an editor
-  // tab, that tab takes it).
+  // What the header's button does, else what it would do: open a tab where
+  // the user has new sessions open in one, and otherwise make the session
+  // here, as Claude Code's own New session does in VS Code's title bar, where
+  // the new look's sidebar keeps it (2.1.339 on). With the focus outside the
+  // view, the view takes it first, as a click on the header's button does,
+  // so the new session's chat takes it into its input box as it mounts (or,
+  // where a tab opens, that tab takes it).
   const newSession = (): void => {
     try {
       if (!doc.hasFocus()) g.focus();
       const h = header();
       if (h) h.click();
-      else void Promise.resolve(mgr.createSession()).catch(() => {});
+      else if (!mgr.context?.startNewConversationTab?.())
+        void Promise.resolve(mgr.createSession()).catch(() => {});
     } catch {
       // no new session
     }
@@ -16687,7 +16701,7 @@ function scardCss(chat: string, look: ScardLook): string {
   const groove = look === "line" ? 1 : 0;
   const newLook = settingsLook === "new";
   const btnR = newLook ? SCARD_LOOK_BTN_R : `${SCARD_BTN_R}px`;
-  const icon = newLook ? SCARD_LOOK_BTN_ICON : SCARD_BTN_ICON;
+  const icon = newLook ? SCARD_LOOK_BTN_ICON : `${SCARD_BTN_ICON}px`;
   // The band's height, a card's and the groove below it, as a sum and as a
   // length; a button stands half the difference above the band's bottom.
   const sum = groove
@@ -16715,7 +16729,7 @@ function scardCss(chat: string, look: ScardLook): string {
     ".ccup-cards-scroll[data-cut-r]{border-top-right-radius:0;border-bottom-right-radius:0}" +
     ".ccup-cards-scroll::-webkit-scrollbar{display:none}" +
     `.ccup-cards-btn{position:relative;display:flex;align-items:center;justify-content:center;flex:none;align-self:flex-end;width:${SCARD_BTN}px;height:${SCARD_BTN}px;box-sizing:border-box;margin:0 0 ${lift};padding:0;border:none;border-radius:${btnR};background:transparent;color:${grey};cursor:pointer;outline:none}` +
-    `.ccup-cards-btn svg{display:block;width:${icon}px;height:${icon}px;pointer-events:none}` +
+    `.ccup-cards-btn svg{display:block;width:${icon};height:${icon};pointer-events:none}` +
     `.ccup-cards-btn${HOVER}{${hover}}` +
     `.ccup-card{position:relative;display:flex;align-items:center;gap:6px;flex:0 0 var(--ccup-card-w,auto);width:var(--ccup-card-w,auto);height:var(--ccup-card-h);box-sizing:border-box;margin:0;padding:0 10px 0 8px;border:none;border-radius:var(--ccup-card-r);background:transparent;color:${grey};font-family:var(--vscode-font-family);font-size:var(--vscode-fontSize-body1,var(--vscode-font-size,13px));line-height:var(--ccup-card-h);text-align:left;cursor:pointer;outline:none}` +
     ".ccup-card-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
@@ -16838,6 +16852,33 @@ function sessionCardsFind(c: string): ScardSite | null {
 // missing or the edit would not parse. The sites are looked up once per
 // bundle, and the two most recent builds are kept.
 const sessionCardsSite = memoLast(sessionCardsFind);
+// The new look's own Add icon, which its New session button wears (in the
+// sidebar's header until 2.1.339 moved that button to VS Code's title bar):
+// the look's icon registry names it, `{Add:<X>.master16,...}`, and <X> holds
+// its paths, `<X>={name:"...",master16:[{d:"..."},...],...}`, drawn in the
+// viewBox the look's icon component takes by default (`viewBox:<map>[<name>]
+// ??"0 0 16 16"`, with no entry of Add's own). Null where any of it is gone,
+// and the strip draws its own plus.
+function scardAddIcon(c: string): { box: string; d: string[] } | null {
+  const keys = [...c.matchAll(/[{,]Add:([\w$]+)\.master16[,}]/g)];
+  if (keys.length !== 1) return null;
+  const x = keys[0][1].replace(/\$/g, "\\$");
+  const def = c.match(
+    new RegExp(
+      `(?<![\\w$.])${x}=\\{name:"[^"]*",master16:\\[((?:\\{d:"[^"\\\\]*"\\},?)+)\\]`,
+    ),
+  );
+  const box = c.match(
+    /viewBox:([\w$]+)\[[\w$]+\]\?\?"([\d. ]+)",fillRule:"evenodd","data-icon"/,
+  );
+  if (!def || !box) return null;
+  const map = box[1].replace(/\$/g, "\\$");
+  const own = c.match(new RegExp(`(?<![\\w$.])${map}=\\{([^{}]*)\\}`));
+  if (!own || /(?:^|,)Add:/.test(own[1])) return null;
+  const d = [...def[1].matchAll(/\{d:"([^"]*)"\}/g)].map((m) => m[1]);
+  return d.length ? { box: box[2], d } : null;
+}
+
 let scardBuilt: {
   native: string;
   look: ScardLook;
@@ -16874,6 +16915,8 @@ function sessionCardsBuild(
       hideReq: SHIDE_REQ,
       hideNote: SHIDE_RELOAD_NOTE,
     };
+    const add = ui === "new" ? scardAddIcon(native) : null;
+    if (add) cfg.add = add;
     const edit: Edit = {
       pos: site.pos,
       text:
@@ -16920,6 +16963,14 @@ export function sessionCardsWebview(
   side: ScardSide = "right",
 ): string | null {
   return sessionCardsBuild(scardStrip(js), look, side);
+}
+// The same as the new look's set writes it.
+export function sessionCardsLookWebview(
+  js: string,
+  look: ScardLook = "line",
+  side: ScardSide = "right",
+): string | null {
+  return withLook("new", () => sessionCardsBuild(scardStrip(js), look, side));
 }
 
 // ---------------------------------------------------------------------------

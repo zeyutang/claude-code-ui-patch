@@ -11,6 +11,7 @@
   - a session you switch to showing your current selection
   - inline math spans that Claude Code leaves as text
 - In the new look on Claude Code 2.1.339 and later, a text-only response's Show raw Markdown button (`newLook.chatRawMarkdownButton`) sits after its copy and bookmark buttons.
+- In the new look, the session cards' New session and hide buttons (`newLook.chatSessionCards`) draw their icons at the send button's icon size, and on Claude Code 2.1.339 and later New session keeps its icon.
 
 ## 1.8.5
 

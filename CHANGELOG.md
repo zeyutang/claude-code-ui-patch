@@ -7,6 +7,7 @@
 - Working again on Claude Code 2.1.339 and later:
   - `useCtrlEnterToSendEverywhere` and `newLook.useCtrlEnterToSendEverywhere`
   - `chatInputCtrlUpDownToHistory` and `newLook.chatInputCtrlUpDownToHistory`, in the new look from a typed draft too
+  - `newLook.chatInputHistoryMarkdown`, its bullet lists included
 
 ## 1.8.5
 

@@ -31,7 +31,8 @@
 //             natively the message is the text as typed. Where the look draws
 //             a prompt's code itself (Claude Code 2.1.334 on), the code is the
 //             look's and the point adds the rest around it, and the pinned
-//             preview keeps the look's own
+//             preview keeps the look's own; where it marks a bullet's marker
+//             itself (2.1.339 on), the bullet list still renders as a list
 //
 //   node scripts/cdp-driver.mjs scripts/repro/reply-type.mjs 900 1000
 //

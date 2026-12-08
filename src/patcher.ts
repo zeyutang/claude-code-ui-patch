@@ -20766,6 +20766,12 @@ export function rawMdLookWebview(
 // for your own prompts, not for one a screen reader reads), so there the
 // point adds the emphasis and the lists, around the look's own code. Its
 // pinned preview draws code apart, run by run, and keeps the rest as typed.
+// Claude Code 2.1.339 also wraps a `-` or `*` bullet's marker in an element
+// of its own (`[data-bullet]`, drawn as a dot over the marker), which the
+// renderer reads as the marker it holds, so such a list still renders as a
+// list, the element hidden with the rest of the marker; and it draws a quote
+// that opens a message (or a long paste) above the words, line by line, so
+// the point's quotes are the ones further in.
 //
 // The renderer takes a message's nodes, the strings and the elements (chips,
 // the look's code) the native code made of the text, and treats each element
@@ -20782,7 +20788,9 @@ export function rawMdLookWebview(
 //           destructures {text, context} and which returns
 //           `<jsx>("span",{dir:"auto",children:<linkify>(text,context,...)})`,
 //           where the linkifier is a function of the bundle making
-//           .mentionChip spans
+//           .mentionChip spans (since 2.1.339 called by a local arrow,
+//           `<draw>=(<r>)=><linkify>(<r>,context,...)`, which the children
+//           call on the text or hand to the look's AboveWords)
 // Two fragments, /*ccup:userMd*/.../*ccup:userMdEnd*/, wrap the site's nodes
 // in `(globalThis.__ccupUserMd??=(<renderer>))(<nodes>,<mode>,<jsx>)`, with
 // the plain-text renderer's own element factory, so React renders and owns
@@ -20823,10 +20831,26 @@ export const ccupUserMdWeb = (
   const mask = String.fromCharCode(0xe000);
   const segs: [number, any][] = [];
   let flat = "";
+  // Claude Code 2.1.339 wraps a bullet's marker in its own element
+  // ([data-bullet], drawn as a dot in place of the marker): that element
+  // reads as the marker it holds, so the list is still read here, the
+  // element going into the hidden marker with the rest of the marker.
+  const bullet = (node: any): string | null => {
+    const kids =
+      node?.props?.["data-bullet"] === "" ? node.props.children : null;
+    const text = Array.isArray(kids)
+      ? kids.every((k: any) => typeof k === "string")
+        ? kids.join("")
+        : null
+      : typeof kids === "string"
+        ? kids
+        : null;
+    return text === "-" || text === "*" ? text : null;
+  };
   for (const node of nodes) {
     if (typeof node === "string" && node.includes(mask)) return nodes;
     segs.push([flat.length, node]);
-    flat += typeof node === "string" ? node : mask;
+    flat += typeof node === "string" ? node : (bullet(node) ?? mask);
   }
   // An item's line: its indent, its bullet or number (and delimiter), and the
   // blanks before its text. A thematic break of bullets is no item.
@@ -21339,17 +21363,41 @@ function userMdTextSite(c: string): { fn: N; call: N; jsx: string } | null {
       !isStr(propOf(props, "dir")?.value, "auto")
     )
       continue;
-    const call = propOf(props, "children")?.value;
+    const kids = propOf(props, "children")?.value;
     const jsx = idName(ret.callee);
-    const link = call?.type === "CallExpression" ? idName(call.callee) : null;
+    // The linkifier's call: the children themselves, `<link>(<text>,<ctx>,
+    // ...)`, or since 2.1.339 a local arrow's, `<draw>=(<r>)=><link>(<r>,
+    // <ctx>,...)`, which the children call on the text or hand to the new
+    // look's AboveWords, which draws a quote or paste above the words.
+    const calls: N[] = [];
+    walk(fn, (n) => {
+      if (
+        n.type !== "CallExpression" ||
+        n.arguments.length < 2 ||
+        idName(n.arguments[1]) !== ctx ||
+        !idName(n.callee) ||
+        bindingSite(n.callee, idName(n.callee)!, fn) !== null ||
+        bindingSite(n.arguments[1], ctx, fn) !== fn
+      )
+        return;
+      const a = idName(n.arguments[0]);
+      const own = a ? bindingSite(n.arguments[0], a, fn) : null;
+      if (
+        a === text
+          ? own === fn
+          : !!own && own !== fn && isFn(own) && own.params.length === 1
+      )
+        calls.push(n);
+    });
+    const call = calls.length === 1 ? calls[0] : null;
+    const link = call ? idName(call.callee) : null;
     if (
       !jsx ||
+      !call ||
       !link ||
-      call.arguments.length < 2 ||
-      idName(call.arguments[0]) !== text ||
-      idName(call.arguments[1]) !== ctx ||
-      bindingSite(ret.callee, jsx, fn) !== null ||
-      bindingSite(call.callee, link, fn) !== null
+      !kids ||
+      (call !== kids && idName(call.arguments[0]) === text) ||
+      bindingSite(ret.callee, jsx, fn) !== null
     )
       continue;
     sites.push({ fn, call, jsx, link });

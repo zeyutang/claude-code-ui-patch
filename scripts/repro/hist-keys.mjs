@@ -16,6 +16,9 @@
 //             Cmd+Down brings the draft back
 //   gate      with the slash command menu up, the chord moves nothing
 //   native    with the setting off, Cmd+Ctrl+A moves nothing
+//   look      in the new look (newLook.css, 2.1.333 on) the recall pair
+//             recalls from a typed draft too, which the look's own Up refuses
+//             from 2.1.339, and plain Up and Down only move the caret
 //
 //   node scripts/cdp-driver.mjs scripts/repro/hist-keys.mjs 760 620
 //
@@ -25,7 +28,7 @@
 // on macOS only, and so is this run. The live bundle is found under
 // ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE (the
 // webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -80,7 +83,7 @@ const DRAFT = LINES.join("\n");
 // "Waiting for your plugins". Responses go out synchronously, or the first
 // render races ahead of get_claude_state.
 const page = `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/wv/index.css">
+<link rel="stylesheet" href="/wv/look.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -96,6 +99,7 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script>
+if (new URLSearchParams(location.search).get("look") === "new") document.body.dataset.look = "new";
 window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
 const R = "${R}", NOW = Date.now();
 const PROMPTS = ${JSON.stringify(PROMPTS)};
@@ -208,11 +212,18 @@ export async function run(ctx) {
   )
     return false;
   let serve = variants.patched;
+  let look = "old";
 
   const server = createServer((req, res) => {
     const rel = req.url.split("?")[0];
     if (rel === "/wv/index.js") {
       res.writeHead(200, { "content-type": TYPES[".js"] }).end(serve);
+    } else if (rel === "/wv/look.css") {
+      res
+        .writeHead(200, { "content-type": TYPES[".css"] })
+        .end(
+          readFileSync(join(dir, look === "new" ? "newLook.css" : "index.css")),
+        );
     } else if (rel.startsWith("/wv/")) {
       try {
         const file = join(dir, rel.slice(4));
@@ -287,7 +298,7 @@ export async function run(ctx) {
         `firstIn:charIn(0),lastIn:charIn(t.length-1),focus:document.activeElement===el}})()`,
     );
   const boot = async () => {
-    await ctx.navigate(base);
+    await ctx.navigate(look === "new" ? `${base}?look=new` : base);
     return until(
       `!!${q(INPUT)}&&document.querySelectorAll(${JSON.stringify(HDR)}).length===${PROMPTS.length}&&` +
         `getComputedStyle(${q(HDR)}).visibility==="visible"`,
@@ -448,6 +459,37 @@ export async function run(ctx) {
       s.text === DRAFT && unmoved(s, was),
       where(s),
     );
+
+    // The new look: the recall pair from a typed draft.
+    if (existsSync(join(dir, "newLook.css"))) {
+      look = "new";
+      serve = variants.patched;
+      check(
+        "look: the transcript and the input box mount in the new look",
+        !!(await boot()) &&
+          (await ctx.evaluate("document.body.dataset.look")) === "new",
+      );
+      await typeDraft();
+      await arrow("Up", 5);
+      s = await state();
+      check(
+        "look: plain Up moves the caret into the middle, no recall",
+        s.text === DRAFT && s.caret > 0 && s.caret < s.len,
+        where(s),
+      );
+      await arrow("Up", 1, META);
+      await ctx.sleep(150);
+      s = await state();
+      check(
+        "look: Cmd+Up from the middle of a typed draft recalls the last prompt",
+        s.text === PROMPTS[PROMPTS.length - 1],
+        JSON.stringify(s.text.slice(0, 40)),
+      );
+      await arrow("Down", 1, META);
+      await ctx.sleep(150);
+      s = await state();
+      check("look: Cmd+Down brings the draft back", s.text === DRAFT, s.len);
+    }
   } finally {
     server.close();
   }

@@ -6,6 +6,7 @@
   A session still at work out of view gets a message saying so (always applied).
 - Working again on Claude Code 2.1.339 and later:
   - `useCtrlEnterToSendEverywhere` and `newLook.useCtrlEnterToSendEverywhere`
+  - `chatInputCtrlUpDownToHistory` and `newLook.chatInputCtrlUpDownToHistory`, in the new look from a typed draft too
 
 ## 1.8.5
 

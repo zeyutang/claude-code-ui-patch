@@ -1914,10 +1914,15 @@ function histKeysGateFind(c: string): number[] | null {
     });
     return hit;
   };
+  // The direction test alone, or opening an && chain (2.1.339 skips the start
+  // gate while the new look walks an unedited recall from its first line,
+  // `if(<d>===-1&&!<walks>){...}`); the parked conjunct then joins the chain.
+  const leads = (t: N): N =>
+    t.type === "LogicalExpression" && t.operator === "&&" ? leads(t.left) : t;
   const gate = (st: N | undefined, d: string, v: 1 | -1) =>
     st?.type === "IfStatement" &&
     !st.alternate &&
-    dirIs(st.test, d, v) &&
+    dirIs(leads(st.test), d, v) &&
     st.consequent.type === "BlockStatement" &&
     refuses(st.consequent);
   const sites: number[][] = [];
@@ -1952,9 +1957,37 @@ function histKeysGateFind(c: string): number[] | null {
       )
         return;
       const body: N[] = fn.body.body;
+      // 2.1.339's new look refuses to start a walk from a typed draft,
+      // `if(<look>()){if(<d>===-1&&...)return!1}`: parked with the caret
+      // gates, so the chord recalls from a draft in both looks.
+      const drafts: number[] = [];
+      for (const st of body) {
+        const blk =
+          st.type === "IfStatement" &&
+          !st.alternate &&
+          st.test.type === "CallExpression" &&
+          st.test.arguments.length === 0 &&
+          st.consequent.type === "BlockStatement" &&
+          st.consequent.body.length === 1
+            ? st.consequent.body[0]
+            : null;
+        if (
+          blk?.type === "IfStatement" &&
+          !blk.alternate &&
+          blk.test.type === "LogicalExpression" &&
+          dirIs(leads(blk.test), d, -1) &&
+          blk.consequent.type === "ReturnStatement" &&
+          refuses(blk)
+        )
+          drafts.push(blk.test.end);
+      }
       for (let i = 0; i + 1 < body.length; i++)
         if (gate(body[i], d, -1) && gate(body[i + 1], d, 1))
-          sites.push([body[i].test.end, body[i + 1].test.end]);
+          sites.push([
+            ...(drafts.length === 1 ? drafts : []),
+            body[i].test.end,
+            body[i + 1].test.end,
+          ]);
     });
   return sites.length === 1 ? sites[0] : null;
 }

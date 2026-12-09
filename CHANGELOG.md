@@ -3,6 +3,7 @@
 ## Unreleased
 
 - In the new look, pressing a text-only response's Show raw Markdown button (`newLook.chatRawMarkdownButton`) leaves the button and the response's copy and bookmark buttons where they are, and the response's raw Markdown, or the response rendered again, extends upward from them.
+- The microphone's tooltip, such as "Microphone access is off", covers the buttons above the input box (`chatScrollToBottomDot`, `chatJumpToMessageButtons`, `chatPromptHistoryButton`, and their `newLook.` forms) as other tips do.
 
 ## 1.8.7
 

@@ -12556,28 +12556,37 @@ function btnHideCss(
     `${cls}[data-show]{opacity:0;pointer-events:none}`
   );
 }
-// The composer footer's hover popups (the prompt cache indicator's note, such
-// as 2.1.339's "This session has been idle for ...", and the context ring's
-// "N% of context remaining") are one module's popup_<hash>, z-index:1000, but
-// they stack inside the footer, which the app makes a stacking context of its
-// own at z-index:6 (a flex item's). In the composer's z:20 context the
-// buttons (z:21) and the history list (z:22) therefore paint over them, where
-// every other tip stands above both (the new look's own tip is a popover in
-// the top layer, CCUP's is fixed on the body). So while the footer holds one
-// of these popups, the footer as a whole stands above the buttons and the
-// list, and the popup covers them as a tip does. The footer draws no fill and
-// nothing else overlaps it, so nothing else changes. Both classes are read off
-// their own maps, and the rule drops out when either map is gone.
+// The input box's own tips stack inside boxes the app makes stacking contexts
+// of their own below the buttons: the footer at z-index:6 (a flex item's),
+// with its hover popups (the prompt cache indicator's note, such as
+// 2.1.339's "This session has been idle for ...", and the context ring's "N%
+// of context remaining", z-index:1000 inside it), and the microphone's
+// wrapper, positioned at the box's top right corner at z-index:2 (in the new
+// look at 6, until 2.1.339 moved the microphone into the footer, where the
+// wrapper's z-index no longer applies). The microphone's tooltip ("Microphone
+// access is off. ...", its shortcut, and the errors and notices it holds
+// open) opens right above that corner, where the buttons stand. In the
+// composer's z:20 context the buttons (z:21) and the history list (z:22)
+// therefore paint over these tips, where every other tip stands above both
+// (the new look's own tip is a popover in the top layer, CCUP's is fixed on
+// the body). So both boxes stand above the buttons and the list, whatever
+// opens a tip in them (hover, focus, or a state the app holds open), and the
+// tips cover them as a tip does. Neither box draws a fill, nothing of the
+// composer overlaps either, and what reaches out of them is only their tips
+// and menus (for which the buttons hide, see btnHideCss), so nothing else
+// changes. The rule is scoped to the box to win by specificity wherever it
+// sits. The footer's class is read off its own map and the wrapper's off the
+// input module's, and each selector drops out when its class is gone.
 const FOOTER_HASH_RE = /inputFooter:"inputFooter_([-\w]+)",spacer:"spacer_\1"/;
-const FOOTER_POPUP_HASH_RE =
-  /host:"host_([-\w]+)",popup:"popup_\1",content:"content_\1",text:"text_\1"/;
-const FOOTER_POPUP_Z = 23;
-function footerPopupCss(c: string): string {
+const BOX_TIPS_Z = 23;
+function boxTipsCss(c: string, input: string): string {
   const f = c.match(FOOTER_HASH_RE)?.[1];
-  const p = c.match(FOOTER_POPUP_HASH_RE)?.[1];
-  return f && p
-    ? `.inputFooter_${f}:has(.popup_${p}){z-index:${FOOTER_POPUP_Z}}`
-    : "";
+  const sel = [
+    f && `.inputContainer_${input} .inputFooter_${f}`,
+    c.includes(`micButtonWrapper:"micButtonWrapper_${input}"`) &&
+      `.inputContainer_${input} .micButtonWrapper_${input}`,
+  ].filter(Boolean);
+  return sel.length ? `${sel.join(",")}{z-index:${BOX_TIPS_Z}}` : "";
 }
 function btnHostsJs(
   host: string,
@@ -13069,10 +13078,10 @@ function scrollDotBuild(c: string): string | undefined {
     floatIcon(".ccup-scroll-btn") +
     // While one of the composer's own dropdowns or the fieldset's overlay
     // banners holds the button's strip, the button hides so it neither paints
-    // through nor blocks what opened there (see btnHideCss), and a footer
-    // popup covers it (see footerPopupCss).
+    // through nor blocks what opened there (see btnHideCss), and the box's
+    // own tips cover it (see boxTipsCss).
     btnHideCss(input, wrap, ".ccup-scroll-btn") +
-    footerPopupCss(c) +
+    boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
     floatCardCss(preq, ".ccup-scroll-btn") +
@@ -13300,10 +13309,10 @@ function jumpMsgBuild(c: string): string | undefined {
     // Hide both nav buttons while a composer dropdown or one of the fieldset's
     // overlay banners holds their strip; they mount in the composer wrapper (no
     // stacking context of its own), so their z:21 would otherwise paint through
-    // whatever opened above the box, and block it (see btnHideCss). A footer
-    // popup covers them (see footerPopupCss).
+    // whatever opened above the box, and block it (see btnHideCss). The box's
+    // own tips cover them (see boxTipsCss).
     btnHideCss(input, wrap, ".ccup-nav-btn") +
-    footerPopupCss(c) +
+    boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
     floatCardCss(preq, ".ccup-nav-btn") +
@@ -13757,8 +13766,8 @@ function promptHistBuild(c: string): string | undefined {
     ".ccup-hist-fold[data-cur]{background:var(--app-list-active-background);color:var(--app-list-active-foreground)}" +
     ".ccup-hist-fold[data-cur] .ccup-hist-fold-r{color:inherit}" +
     btnHideCss(input, wrap, ".ccup-hist-btn") +
-    // A footer popup covers the button and the list (see footerPopupCss).
-    footerPopupCss(c) +
+    // The box's own tips cover the button and the list (see boxTipsCss).
+    boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
     floatCardCss(preq, ".ccup-hist-btn") +

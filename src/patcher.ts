@@ -168,7 +168,6 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "hiddenCursorWatch",
   "selectionColorsCss",
   "selectionColors",
-  "sidebarHide",
   "inputSeed",
   "viewKeep",
   "selectionFollows",
@@ -15419,31 +15418,31 @@ export const stitchFrames = ccupStitchHost;
 //            terminal or window holding it waiting); and for every session,
 //            Claude Code's unread mark. The session on screen never shows one
 // The strip holds every such session and scrolls sideways like the editor's
-// tab row, the wheel included, bringing the card on screen into view when
-// it changes or moves. Two buttons stay put at its ends: New session at the
-// left, which presses the header's own (so a new conversation opens in a tab
-// when openNewInTab says so), with the header's icon once it shows, and at
-// the right one that hides the secondary side bar, its arrow pointing to the
-// window edge that bar sits on (opposite workbench.sideBar.location),
-// through the host (see sidebarHide). The cards scroll in the space between.
-// At rest that space shows whole cards only, as many as its width allows at
-// SCARD_CARD_MAX each (one more for every SCARD_CARD_MAX pixels), every card
-// an equal share of it with its title cut to fit by an ellipsis; revealing a
-// card and the wheel both come to rest on card boundaries, the wheel's glide
-// there setting off as soon as the wheel eases off. Cards that change places
-// slide to their new ones: a card moving first passes over the ones it
-// overtakes, which make way, and a new session's card slides in from the
-// strip's left end, pushing the others right. Each card is a button with its
-// whole title in a hover tip and its state in the accessible name, the strip
-// is a toolbar (one tab stop, arrow keys between its buttons), and a press
-// within the view keeps the focus where it was, as the jump buttons do.
-// Pressed while the focus is elsewhere (for instance, in an editor or the
-// terminal), a card or New session brings it to the input box of the
-// session it opens here, and the card on screen to its own, as a click on
-// the header's buttons or a pick in its dropdown leaves it. A session open
-// in an editor tab gets that tab focused, as ever. The session a card opens
-// here shows the editor's selection as it stands, as the session on screen
-// does, rather than the one it last had or none (see carry).
+// tab row, the wheel included, spanning the sidebar's whole width as that
+// row spans its editor group's, and bringing the card on screen into view
+// when it changes or moves. At rest it shows whole cards only, as many as its
+// width allows at SCARD_CARD_MAX each (one more for every SCARD_CARD_MAX
+// pixels), every card an equal share of it with its title cut to fit by an
+// ellipsis; revealing a card and the wheel both come to rest on card
+// boundaries, the wheel's glide there setting off as soon as the wheel eases
+// off. Where it rests is where it last brought the card on screen into view,
+// or where a card was pressed: a scroll of yours that leaves the cards
+// elsewhere springs back there once you leave the strip alone for
+// SCARD_SPRING_MS (the pointer off it, or hidden by typing, and the focus
+// outside it), and never while the pointer is on it, so no card moves from
+// under a press. Cards that change places slide to their new ones: a card
+// moving first passes over the ones it overtakes, which make way, and a new
+// session's card slides in from the strip's left end, pushing the others
+// right. Each card is a button with its whole title in a hover tip and its
+// state in the accessible name, the strip is a toolbar (one tab stop, arrow
+// keys between its cards), and a press within the view keeps the focus where
+// it was, as the jump buttons do. Pressed while the focus is elsewhere (for
+// instance, in an editor or the terminal), a card brings it to the input box
+// of the session it opens here, and the card on screen to its own, as a pick
+// in the Session history dropdown leaves it. A session open in an editor tab
+// gets that tab focused, as ever. The session a card opens here shows the
+// editor's selection as it stands, as the session on screen does, rather
+// than the one it last had or none (see carry).
 //
 // The strip lives in the session body (sessionBody_<hash>), the flex column
 // holding the chat, which a session switch keeps: the chat inside it remounts
@@ -15456,11 +15455,11 @@ export const stitchFrames = ccupStitchHost;
 // session body, which React never touches.
 //
 // Required: the manager (doListSessions, focusTabShowing, listSessions,
-// createSession, getConnection, activeSession, sessions, comms) with a block
-// constructor and a single effect callee there, the session class (every
-// member read above), a class carrying the host's session feed
-// (sessionStates, openSessionIds, unreadSessionKeys, liveElsewhereSessions),
-// and the session body and chat input container class map entries. If any
+// activeSession, sessions, comms) with a block constructor and a single
+// effect callee there, the session class (every member read above), a class
+// carrying the host's session feed (sessionStates, openSessionIds,
+// unreadSessionKeys, liveElsewhereSessions), and the session body and chat
+// input container class map entries. If any
 // is gone the point reports missing and the bundle stays native. Without the
 // input box's entry (messageInput) the card on screen shows no draft, while
 // the others still do.
@@ -15489,19 +15488,16 @@ const SCARD_CARD_MAX = 300;
 // ring.
 const SCARD_CARD_H = "calc(var(--vscode-chat-font-size,13px) + 11px)";
 const SCARD_GAP: Record<Look, number> = { old: 8, new: 5 };
-// The strip's two buttons take the jump buttons' geometry (.ccup-nav-btn): a
-// square of SCARD_BTN with SCARD_BTN_R corners, which their hover tint shows,
-// around an icon of SCARD_BTN_ICON.
-const SCARD_BTN = 26;
-const SCARD_BTN_R = 5;
-const SCARD_BTN_ICON = 20;
-// The new look's: its composer buttons' corner, and its icons at the send
-// button's icon size (`--app-icon`, which grows with chat.fontSize from 16px
-// to 20px), as the buttons above the input box take them (FLOAT_ICON). Both
-// icons wear the look's own icon rules there (data-icon), so they take its
-// size and line weight, and New session wears the look's own Add icon.
-const SCARD_LOOK_BTN_R = "var(--corner-radius-medium,6px)";
-const SCARD_LOOK_BTN_ICON = "var(--app-icon,16px)";
+// The cards' corner radius, which the card on screen's shoulders take too:
+// in the old look the input box's, and in the new look the side bar's own,
+// the radius VS Code gives the secondary side bar's card
+// (secondarySideBar.cornerRadius from VS Code 1.150, its large radius
+// before), so a card at the strip's end rounds off on the curve of the
+// bar's contour, which rounds the strip's ends.
+const SCARD_R: Record<Look, string> = {
+  old: "var(--corner-radius-large,8px)",
+  new: "var(--vscode-secondarySideBar-cornerRadius,var(--vscode-cornerRadius-large,8px))",
+};
 // One breath of a working session's circle, ease-in-out over the period of
 // the running label ("Thinking…", "Running Bash…") on a Focus view fold row
 // (focusFoldPulse, 2.1.317), but from full opacity down to .4 and back
@@ -15519,6 +15515,9 @@ const SCARD_SLIDE_EASE = "cubic-bezier(.2,0,0,1)";
 // How long the wheel goes without a step before its turn is over (and the
 // cards glide on to the next boundary, as they do as soon as it eases off).
 const SCARD_WHEEL_REST_MS = 80;
+// How long the strip, scrolled by you away from where it rests, waits once
+// left alone before it springs back there.
+const SCARD_SPRING_MS = 2000;
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -15554,11 +15553,8 @@ interface ScardCfg {
   slideMs: number; // a card's slide to a new place
   slideEase: string;
   restMs: number; // the wheel's pause that ends a turn
-  side: ScardSide; // the secondary side bar's side of the window
-  hideReq: string; // the host request that hides it
-  hideNote: string; // the notice while the host lacks that request
-  // The new look's Add icon, its viewBox and paths (the new look only).
-  add?: { box: string; d: string[] };
+  springMs: number; // the wait, once left alone, before a scroll springs back
+  hover: string; // a hover a cursor hidden by typing does not count for
 }
 
 // The strip, built around the session manager by its constructor. Compiled
@@ -15957,9 +15953,9 @@ function ccupSessionCardsWeb(
     return rows.slice(0, cfg.max);
   };
 
-  // The strip: its two buttons, and between them the scroller with the
-  // cards, keyed by session id (or a draft's own key) so a re-render keeps
-  // each card's element (and its hover and focus).
+  // The strip: the scroller with the cards, keyed by session id (or a
+  // draft's own key) so a re-render keeps each card's element (and its hover
+  // and focus).
   const sheet = doc.createElement("style");
   sheet.textContent = cfg.css;
   const bar = doc.createElement("div");
@@ -15969,56 +15965,7 @@ function ccupSessionCardsWeb(
   bar.hidden = true;
   const list = doc.createElement("div");
   list.className = "ccup-cards-scroll";
-  // Drawn on the header icon's 20-unit grid, so at any size their 1-unit
-  // strokes match its outline.
-  const SVG = "http://www.w3.org/2000/svg";
-  // In the new look an icon of the look's own (data-icon), which the look's
-  // rules size and stroke, a glyph on a 20-unit grid at its 16-unit line.
-  const glyph = (d: string | string[], box = "0 0 20 20"): any => {
-    const s = doc.createElementNS(SVG, "svg");
-    s.setAttribute("viewBox", box);
-    s.setAttribute("fill", "none");
-    s.setAttribute("stroke", "currentColor");
-    s.setAttribute("stroke-linecap", "round");
-    s.setAttribute("stroke-linejoin", "round");
-    s.setAttribute("aria-hidden", "true");
-    if (cfg.add) s.setAttribute("data-icon", "regular");
-    for (const x of Array.isArray(d) ? d : [d]) {
-      const p = doc.createElementNS(SVG, "path");
-      p.setAttribute("d", x);
-      s.appendChild(p);
-    }
-    return s;
-  };
-  const button = (cls: string, label: string, icon: any): any => {
-    const b = doc.createElement("button");
-    b.type = "button";
-    b.className = `ccup-cards-btn ${cls}`;
-    b.tabIndex = -1;
-    b.dataset.tip = label;
-    b.setAttribute("aria-label", label);
-    b.appendChild(icon);
-    return b;
-  };
-  // The new look's own Add icon there; else a plus until the header's own
-  // icon shows. An arrow to the bar's edge.
-  const newBtn = button(
-    "ccup-cards-new",
-    "New session",
-    cfg.add ? glyph(cfg.add.d, cfg.add.box) : glyph("M10 4.5v11M4.5 10h11"),
-  );
-  const hideBtn = button(
-    "ccup-cards-hide",
-    "Hide Secondary Side Bar",
-    glyph(
-      cfg.side === "left"
-        ? "M17 10H7M10.75 6.25 7 10l3.75 3.75M3.25 4.5v11"
-        : "M3 10h10M9.25 6.25 13 10l-3.75 3.75M16.75 4.5v11",
-    ),
-  );
-  bar.appendChild(newBtn);
   bar.appendChild(list);
-  bar.appendChild(hideBtn);
   const cards = new Map<string, any>();
   let rows: any[] = [];
   let shown = "";
@@ -16043,39 +15990,59 @@ function ccupSessionCardsWeb(
     if (i < first) list.scrollLeft = i * per;
     else if (i > first + k - 1) list.scrollLeft = (i - k + 1) * per;
   };
-  // The band of cards rounds off at both ends like the cards, which at rest
-  // sit on card boundaries; mid-scroll, an end that cuts through a card
-  // stays square, which the scroller marks per end. The card on screen out
-  // of view hides its shoulders, which would otherwise reach into the end
-  // card beside it. Both read the layout (a card i sits at i * per), which a
-  // card's slide to a new place leaves as it is.
+  // Where the strip rests (see the point's comment), whether you have
+  // scrolled it since (the wheel, or the arrow keys moving the focus along),
+  // and the wait for that scroll to spring back. The strip counts as left
+  // alone while neither the pointer, as the hover rules count it (so not a
+  // cursor hidden by typing), nor the focus is on it; still held when the
+  // wait ends, it stays, and leaving it starts the wait over.
+  let home = 0;
+  let moved = false;
+  let springT = 0;
+  const held = (): boolean => {
+    try {
+      return bar.matches(cfg.hover) || bar.contains(doc.activeElement);
+    } catch {
+      return true;
+    }
+  };
+  const rest = (): void => {
+    home = list.scrollLeft;
+    moved = false;
+    if (springT) g.clearTimeout(springT);
+    springT = 0;
+  };
+  const spring = (): void => {
+    if (springT) g.clearTimeout(springT);
+    springT = 0;
+    if (!moved) return;
+    springT = g.setTimeout(() => {
+      springT = 0;
+      if (bar.hidden || held()) return;
+      moved = false;
+      const to = Math.max(
+        0,
+        Math.min(list.scrollWidth - list.clientWidth, home),
+      );
+      if (Math.abs(to - list.scrollLeft) > 0.5)
+        list.scrollTo({ left: to, behavior: "smooth" });
+    }, cfg.springMs);
+  };
+  // The card on screen out of view hides its shoulders, which would
+  // otherwise reach into the card at the strip's end beside it. It reads
+  // the layout (a card i sits at i * per), which a card's slide to a new
+  // place leaves as it is.
   let away: any = null;
   const edges = (): void => {
-    let cutL = false;
-    let cutR = false;
     let off: any = null;
-    if (per > 0) {
-      const rl = list.getBoundingClientRect();
-      const n = list.children.length;
-      // A card straddles x, the scroller's offset of one of its ends.
-      const cut = (x: number): boolean => {
-        const i = Math.floor(x / per);
-        return i < n && x - i * per > 0.5 && (i + 1) * per - x > 0.5;
-      };
-      cutL = cut(list.scrollLeft);
-      cutR = cut(list.scrollLeft + rl.width);
-      const act = list.querySelector(":scope > [data-active]");
-      if (act) {
-        const x =
-          Array.prototype.indexOf.call(list.children, act) * per -
-          list.scrollLeft;
-        if (x + per < 0.5 || x > rl.width - 0.5) off = act;
-      }
+    const act = per > 0 ? list.querySelector(":scope > [data-active]") : null;
+    if (act) {
+      const x =
+        Array.prototype.indexOf.call(list.children, act) * per -
+        list.scrollLeft;
+      if (x + per < 0.5 || x > list.getBoundingClientRect().width - 0.5)
+        off = act;
     }
-    if (list.hasAttribute("data-cut-l") !== cutL)
-      list.toggleAttribute("data-cut-l", cutL);
-    if (list.hasAttribute("data-cut-r") !== cutR)
-      list.toggleAttribute("data-cut-r", cutR);
     if (off !== away) {
       away?.removeAttribute("data-away");
       off?.setAttribute("data-away", "");
@@ -16167,65 +16134,6 @@ function ccupSessionCardsWeb(
     }
   };
 
-  // The header's New session button (not this strip's), and its icon for
-  // the strip's own once the header shows it.
-  const header = (): any => {
-    for (const x of doc.querySelectorAll('button[aria-label="New session"]'))
-      if (!bar.contains(x)) return x;
-    return null;
-  };
-  let ownIcon = !!cfg.add;
-  const takeIcon = (): void => {
-    try {
-      const svg = header()?.querySelector("svg");
-      if (!svg) return;
-      const c = svg.cloneNode(true);
-      c.removeAttribute("class");
-      c.removeAttribute("style");
-      newBtn.replaceChildren(c);
-    } catch {
-      // the plus stays
-    }
-    ownIcon = true;
-  };
-  // What the header's button does, else what it would do: open a tab where
-  // the user has new sessions open in one, and otherwise make the session
-  // here, as Claude Code's own New session does in VS Code's title bar, where
-  // the new look's sidebar keeps it (2.1.339 on). With the focus outside the
-  // view, the view takes it first, as a click on the header's button does,
-  // so the new session's chat takes it into its input box as it mounts (or,
-  // where a tab opens, that tab takes it).
-  const newSession = (): void => {
-    try {
-      if (!doc.hasFocus()) g.focus();
-      const h = header();
-      if (h) h.click();
-      else if (!mgr.context?.startNewConversationTab?.())
-        void Promise.resolve(mgr.createSession()).catch(() => {});
-    } catch {
-      // no new session
-    }
-  };
-  // The host hides the secondary side bar; one still running its pre-patch
-  // code answers "Unknown request type.", which asks for the reload that
-  // loads the handler.
-  const hideBar = (): void => {
-    Promise.resolve()
-      .then(() => mgr.getConnection())
-      .then((c: any) =>
-        c.sendRequest({ type: cfg.hideReq }).catch((e: any) => {
-          const m = e?.message || String(e);
-          return c.showNotification(
-            m === "Unknown request type."
-              ? cfg.hideNote
-              : `Could not hide the side bar: ${m}`,
-            "warning",
-          );
-        }),
-      )
-      .catch(() => {});
-  };
-
   const mark = (on: boolean): void => {
     if (host && host.hasAttribute("data-ccup-cards") !== on)
       host.toggleAttribute("data-ccup-cards", on);
@@ -16309,7 +16217,6 @@ function ccupSessionCardsWeb(
         kept = 0;
       }
       mark(some);
-      if (some && !ownIcon) takeIcon();
       const w = some ? list.getBoundingClientRect().width : 0;
       const key = JSON.stringify([
         w,
@@ -16363,9 +16270,9 @@ function ccupSessionCardsWeb(
         const l = cards.get(r.id).lastChild;
         if (l.textContent !== r.title) l.textContent = r.title;
       }
-      // Whole cards in view, an equal share each of the space between the
-      // buttons, so the next card starts at the edge. A new share keeps the
-      // same first card in view, on the new boundary.
+      // Whole cards in view, an equal share each of the strip's width, so
+      // the next card starts at the edge. A new share keeps the same first
+      // card in view, on the new boundary, and the strip's rest with it.
       if (w > 0) {
         const was = per;
         per = w / Math.max(1, Math.ceil(w / cfg.cardMax));
@@ -16374,23 +16281,24 @@ function ccupSessionCardsWeb(
           const first = was > 0 ? Math.round(list.scrollLeft / was) : 0;
           list.style.setProperty("--ccup-card-w", v);
           if (first > 0) list.scrollLeft = first * per;
+          if (was > 0) home = Math.round(home / was) * per;
         }
       }
-      // One tab stop: the focused button, else the session on screen, else
+      // One tab stop: the focused card, else the session on screen, else
       // the first card.
       const f = doc.activeElement;
-      if (f && (f === newBtn || f === hideBtn || f.parentNode === list))
-        stop = f;
-      for (const b of [newBtn, hideBtn, ...cards.values()])
-        b.tabIndex = b === stop ? 0 : -1;
+      if (f && f.parentNode === list) stop = f;
+      for (const b of cards.values()) b.tabIndex = b === stop ? 0 : -1;
       // The card on screen comes into view when it changes or moves, as the
-      // editor reveals its active tab; a scroll of your own stays otherwise.
+      // editor reveals its active tab, and the strip rests there; a scroll
+      // of your own stays otherwise, until it springs back.
       const at = rows.findIndex((r) => r.active);
       const now = at < 0 ? "" : `${rows[at].id}:${at}`;
       if (!now) revealed = "";
       else if (now !== revealed && w > 0) {
         reveal(cards.get(rows[at].id));
         revealed = now;
+        rest();
       }
       edges();
       if (was && rank) fly(was, rank);
@@ -16485,17 +16393,15 @@ function ccupSessionCardsWeb(
     tip.style.left = `${Math.max(4, Math.min(r.left, vw - w - 4))}px`;
     tip.style.top = `${r.top - tip.offsetHeight - 6}px`;
   };
-  // A card or one of the strip's buttons, else null.
+  // A card, else null.
   const itemAt = (t: any): any => {
     const b = t?.closest?.("button");
-    return b === newBtn || b === hideBtn || (b && b.parentNode === list)
-      ? b
-      : null;
+    return b && b.parentNode === list ? b : null;
   };
+  // A card pressed is picked where it shows, so the strip rests there.
   const press = (b: any): void => {
-    if (b === newBtn) newSession();
-    else if (b === hideBtn) hideBar();
-    else open(b.dataset.id);
+    rest();
+    open(b.dataset.id);
   };
 
   bar.addEventListener("mousedown", (e: any) => {
@@ -16508,7 +16414,7 @@ function ccupSessionCardsWeb(
   });
   bar.addEventListener("keydown", (e: any) => {
     if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const all = [newBtn, ...Array.from(list.children), hideBtn] as any[];
+    const all = Array.from(list.children) as any[];
     const i = all.indexOf(doc.activeElement);
     if (i < 0) return;
     // Pressed here rather than by the button's own activation, so no handler
@@ -16535,7 +16441,9 @@ function ccupSessionCardsWeb(
     all[i].tabIndex = -1;
     all[j].tabIndex = 0;
     all[j].focus({ preventScroll: true });
+    const sl = list.scrollLeft;
     reveal(all[j]);
+    if (list.scrollLeft !== sl) moved = true;
   });
   // The wheel over the strip scrolls the cards sideways, either axis, as over
   // the editor's tabs, and they glide on to the next card boundary in the
@@ -16602,6 +16510,8 @@ function ccupSessionCardsWeb(
         if (settle) g.clearTimeout(settle);
         settle = g.setTimeout(glide, cfg.restMs);
       }
+      moved = true;
+      spring();
     },
     { passive: false },
   );
@@ -16609,6 +16519,11 @@ function ccupSessionCardsWeb(
     scrolled = list.scrollLeft;
     hideTip();
     edges();
+  });
+  // Leaving the strip, the pointer or the focus, starts the wait over.
+  bar.addEventListener("mouseleave", spring);
+  bar.addEventListener("focusout", (e: any) => {
+    if (!bar.contains(e.relatedTarget)) spring();
   });
   bar.addEventListener("mouseover", (e: any) => {
     const b = itemAt(e.target);
@@ -16673,22 +16588,20 @@ function ccupSessionCardsWeb(
 // geometry (no groove left of the first card, the text size). The look
 // follows window.density.layout, which applies under the modern UI
 // (workbench.experimental.modernUI). At the default density the cards reach
-// the bottom of the view ("seamless"), where VS Code's floating panel then
-// leaves its own few pixels of padding, outside the webview. At the compact
-// density the cards keep a hairline groove below them and the card on screen
-// carries the tab's blue accent line, along its bottom edge rather than the
-// top, since the strip sits below the chat rather than above it ("line");
-// the classic tabs, without the modern UI, do the same. The hide button's
-// arrow follows workbench.sideBar.location. These settings are read, never
-// written, at patch time, so a change to any of them re-applies (see
+// the bottom of the view ("seamless"), whose corners VS Code's floating
+// panel rounds (and below which, before VS Code 1.150, it left a few pixels
+// of its own, outside the webview). At the compact density the cards keep a
+// hairline groove below them and the card on screen carries the tab's blue
+// accent line, along its bottom edge rather than the top, since the strip
+// sits below the chat rather than above it ("line"); the classic tabs,
+// without the modern UI, do the same. These settings are read, never
+// written, at patch time, so a change to either re-applies (see
 // Patcher.register) and asks for a webview refresh. The card height needs
 // neither, being the webview's own CSS (SCARD_CARD_H).
 export type ScardLook = "seamless" | "line";
-export type ScardSide = "left" | "right";
 export const SCARD_LOOK_KEYS = [
   "window.density.layout",
   "workbench.experimental.modernUI",
-  "workbench.sideBar.location",
 ];
 function scardLook(): ScardLook {
   try {
@@ -16701,27 +16614,14 @@ function scardLook(): ScardLook {
     return "line"; // outside VS Code: the repro scenarios pass a look
   }
 }
-// The secondary side bar's side of the window, across from the primary one.
-function scardSide(): ScardSide {
-  try {
-    return vscode.workspace
-      .getConfiguration()
-      .get<string>("workbench.sideBar.location") === "right"
-      ? "left"
-      : "right";
-  } catch {
-    return "right";
-  }
-}
 
-// The strip's stylesheet: on the chat's own background (the card on
-// screen's) across the sidebar's width, its two buttons in the jump buttons'
-// geometry (SCARD_BTN) with the ghost hover color of the header's icon
-// buttons, centered on the band of cards, or flush with its bottom while
-// the band is the shorter of the two, and between them the band of cards,
-// each an attachment card's height (SCARD_CARD_H), in the connected tab
-// row's background, groove included, so it stands apart from them,
-// scrolling sideways with no scrollbar of its own: cards with a leading
+// The strip's stylesheet: the band of cards across the sidebar's whole
+// width, end to end as the editor's tab row spans its group, each card an
+// attachment card's height (SCARD_CARD_H), in the connected tab row's
+// background, groove included, scrolling sideways with no scrollbar of its
+// own. The band's own ends are square: where it meets the bar's edges,
+// VS Code's floating panel rounds the view's bottom corners (at the default
+// density), as an editor group rounds its tab row's. Cards with a leading
 // state circle (in the card's own color a hollow ring while the session is
 // idle, and filled and still while its input box holds a draft or the
 // session on screen waits on you, as an editor tab's dot for unsaved changes
@@ -16729,28 +16629,22 @@ function scardSide(): ScardSide {
 // gauge, the used arc of the pie beside the input box's menu, and
 // breathing, while it works with nothing asked of you; solid amber, Claude
 // Code's warning accent, under a title breathing in the same time but only
-// down to .55, while a prompt or question waits on you; and solid green, the transcript's own
-// dot for a tool call that succeeded, while a turn that ended is unseen,
-// each over a draft's dot; a breath moves opacity alone, which the
-// compositor runs by itself),
-// the card on screen in the chat's background with its corners
-// and shoulders and the look's line, its text in the input box's color (the
-// editor tab's white read as distracting, and the others' grey would not set
-// it apart), and the input box's lowered gap. The cards' corners take the
-// input box's own radius (the webview's --corner-radius-large, 8px) and the
-// shoulders the same curve, drawn as masked squares in the chat's background
-// just outside the card's top corners, so they paint only where the strip
-// meets the chat. The band rounds off at its ends the same way at rest, the
-// chat's background beyond its corners, so a hovered end card shows no shade
-// of the strip beside a button and the card on screen there merges into the
-// button's background; an end cutting through a card mid-scroll stays
-// square. Scrolled out of view, the card on screen has no shoulders, which
-// would reach into the end card. A card sliding ahead of others to a new
-// place goes over them, in the strip's own color unless it is the card on
-// screen, so their titles never show through it. The text takes the editor
-// tab's size (fontSize.body1). At the default density the webview itself is
-// clipped to VS Code's large radius (cornerRadius.large), so there the
-// strip's ends stay that far in from the sides, clear of that clip.
+// down to .55, while a prompt or question waits on you; and solid green, the
+// transcript's own dot for a tool call that succeeded, while a turn that
+// ended is unseen, each over a draft's dot; a breath moves opacity alone,
+// which the compositor runs by itself), the card on screen in the chat's
+// background with its corners and shoulders and the look's line, its text
+// in the input box's color (the editor tab's white read as distracting, and
+// the others' grey would not set it apart), and the input box's lowered gap.
+// The cards' corners take SCARD_R, so in the new look a card at the band's
+// end meets the bar's rounded corner on its own curve, and the shoulders the
+// same curve, drawn as masked squares in the chat's background just outside
+// the card's top corners, so they paint only where the strip meets the chat.
+// Scrolled out of view, the card on screen has no shoulders, which would
+// reach into the end card. A card sliding ahead of others to a new place
+// goes over them, in the strip's own color unless it is the card on screen,
+// so their titles never show through it. The text takes the editor tab's
+// size (fontSize.body1).
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
@@ -16760,21 +16654,9 @@ function scardCss(chat: string, look: ScardLook): string {
   const green = "#74c991"; // the transcript's dot for a tool call that succeeded
   const grey = tab("inactiveForeground", "var(--app-secondary-foreground)");
   const hover = `background:var(--app-ghost-button-hover-background);color:${tab("hoverForeground", "var(--app-primary-foreground)")}`;
-  const groove = look === "line" ? 1 : 0;
-  const newLook = settingsLook === "new";
-  const btnR = newLook ? SCARD_LOOK_BTN_R : `${SCARD_BTN_R}px`;
-  const icon = newLook ? SCARD_LOOK_BTN_ICON : `${SCARD_BTN_ICON}px`;
-  // The band's height, a card's and the groove below it, as a sum and as a
-  // length; a button stands half the difference above the band's bottom.
-  const sum = groove
-    ? `var(--ccup-card-h) + ${groove}px`
-    : "var(--ccup-card-h)";
-  const band = groove ? `calc(${sum})` : sum;
-  const lift = `max(0px,(${sum} - ${SCARD_BTN}px) / 2)`;
-  const ends =
-    look === "seamless"
-      ? "width:calc(100% - 2 * var(--vscode-cornerRadius-large,8px));margin:0 var(--vscode-cornerRadius-large,8px)"
-      : "width:100%;margin:0";
+  // The band's height: a card's, and the groove below it.
+  const band =
+    look === "line" ? "calc(var(--ccup-card-h) + 1px)" : "var(--ccup-card-h)";
   const shoulder = (at: string) =>
     `radial-gradient(circle at ${at},transparent calc(var(--ccup-card-r) - .5px),#000 var(--ccup-card-r))`;
   const strip =
@@ -16784,15 +16666,10 @@ function scardCss(chat: string, look: ScardLook): string {
       ? `;background-image:linear-gradient(${tab("activeBorderTop", "var(--vscode-focusBorder)")},${tab("activeBorderTop", "var(--vscode-focusBorder)")});background-repeat:no-repeat;background-position:50% 100%;background-size:calc(100% - 2 * var(--ccup-card-r)) 1px`
       : "";
   return (
-    `.ccup-cards{--ccup-card-r:var(--corner-radius-large,8px);--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H};position:relative;display:flex;flex:none;box-sizing:border-box;${ends};height:${band};padding:0;background:var(--ccup-card-bg)}` +
+    `.ccup-cards{--ccup-card-r:${SCARD_R[settingsLook]};--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H};position:relative;display:flex;flex:none;box-sizing:border-box;width:100%;height:${band};margin:0;padding:0}` +
     ".ccup-cards[hidden]{display:none}" +
-    `.ccup-cards-scroll{position:relative;display:flex;flex:1 1 auto;min-width:0;height:${band};border-radius:var(--ccup-card-r);overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;background:${strip}}` +
-    ".ccup-cards-scroll[data-cut-l]{border-top-left-radius:0;border-bottom-left-radius:0}" +
-    ".ccup-cards-scroll[data-cut-r]{border-top-right-radius:0;border-bottom-right-radius:0}" +
+    `.ccup-cards-scroll{position:relative;display:flex;flex:1 1 auto;min-width:0;height:${band};overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;background:${strip}}` +
     ".ccup-cards-scroll::-webkit-scrollbar{display:none}" +
-    `.ccup-cards-btn{position:relative;display:flex;align-items:center;justify-content:center;flex:none;align-self:flex-end;width:${SCARD_BTN}px;height:${SCARD_BTN}px;box-sizing:border-box;margin:0 0 ${lift};padding:0;border:none;border-radius:${btnR};background:transparent;color:${grey};cursor:pointer;outline:none}` +
-    `.ccup-cards-btn svg{display:block;width:${icon};height:${icon};pointer-events:none}` +
-    `.ccup-cards-btn${HOVER}{${hover}}` +
     `.ccup-card{position:relative;display:flex;align-items:center;gap:6px;flex:0 0 var(--ccup-card-w,auto);width:var(--ccup-card-w,auto);height:var(--ccup-card-h);box-sizing:border-box;margin:0;padding:0 10px 0 8px;border:none;border-radius:var(--ccup-card-r);background:transparent;color:${grey};font-family:var(--vscode-font-family);font-size:var(--vscode-fontSize-body1,var(--vscode-font-size,13px));line-height:var(--ccup-card-h);text-align:left;cursor:pointer;outline:none}` +
     ".ccup-card-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
     ".ccup-card-dot{flex:none;box-sizing:border-box;width:8px;height:8px;border:1.5px solid currentColor;border-radius:50%;background:transparent}" +
@@ -16811,7 +16688,7 @@ function scardCss(chat: string, look: ScardLook): string {
     `.ccup-card[data-active]::before{right:100%;-webkit-mask:${shoulder("0 100%")};mask:${shoulder("0 100%")}}` +
     `.ccup-card[data-active]::after{left:100%;-webkit-mask:${shoulder("100% 100%")};mask:${shoulder("100% 100%")}}` +
     ".ccup-card[data-active][data-away]::before,.ccup-card[data-active][data-away]::after{display:none}" +
-    ".ccup-card:focus-visible,.ccup-cards-btn:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}" +
+    ".ccup-card:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}" +
     `[data-ccup-cards] .inputContainer_${chat}{bottom:${SCARD_GAP[settingsLook]}px}` +
     hoverTipCss()
   );
@@ -16841,14 +16718,9 @@ function sessionCardsFind(c: string): ScardSite | null {
     STAY_CLASS_REACH,
   ).filter(
     (k) =>
-      [
-        "doListSessions",
-        "focusTabShowing",
-        "listSessions",
-        "createSession",
-        "getConnection",
-      ].every((m) => sdelMethod(k, m)) &&
-      ["activeSession", "sessions", "comms"].every((f) => sdelField(k, f)),
+      ["doListSessions", "focusTabShowing", "listSessions"].every((m) =>
+        sdelMethod(k, m),
+      ) && ["activeSession", "sessions", "comms"].every((f) => sdelField(k, f)),
   );
   if (mgrs.length !== 1 || mgrs[0].superClass) return null;
   const mgr = mgrs[0];
@@ -16914,49 +16786,16 @@ function sessionCardsFind(c: string): ScardSite | null {
 // missing or the edit would not parse. The sites are looked up once per
 // bundle, and the two most recent builds are kept.
 const sessionCardsSite = memoLast(sessionCardsFind);
-// The new look's own Add icon, which its New session button wears (in the
-// sidebar's header until 2.1.339 moved that button to VS Code's title bar):
-// the look's icon registry names it, `{Add:<X>.master16,...}`, and <X> holds
-// its paths, `<X>={name:"...",master16:[{d:"..."},...],...}`, drawn in the
-// viewBox the look's icon component takes by default (`viewBox:<map>[<name>]
-// ??"0 0 16 16"`, with no entry of Add's own). Null where any of it is gone,
-// and the strip draws its own plus.
-function scardAddIcon(c: string): { box: string; d: string[] } | null {
-  const keys = [...c.matchAll(/[{,]Add:([\w$]+)\.master16[,}]/g)];
-  if (keys.length !== 1) return null;
-  const x = keys[0][1].replace(/\$/g, "\\$");
-  const def = c.match(
-    new RegExp(
-      `(?<![\\w$.])${x}=\\{name:"[^"]*",master16:\\[((?:\\{d:"[^"\\\\]*"\\},?)+)\\]`,
-    ),
-  );
-  const box = c.match(
-    /viewBox:([\w$]+)\[[\w$]+\]\?\?"([\d. ]+)",fillRule:"evenodd","data-icon"/,
-  );
-  if (!def || !box) return null;
-  const map = box[1].replace(/\$/g, "\\$");
-  const own = c.match(new RegExp(`(?<![\\w$.])${map}=\\{([^{}]*)\\}`));
-  if (!own || /(?:^|,)Add:/.test(own[1])) return null;
-  const d = [...def[1].matchAll(/\{d:"([^"]*)"\}/g)].map((m) => m[1]);
-  return d.length ? { box: box[2], d } : null;
-}
-
 let scardBuilt: {
   native: string;
   look: ScardLook;
-  side: ScardSide;
   ui: Look;
   out: string | null;
 }[] = [];
-function sessionCardsBuild(
-  native: string,
-  look: ScardLook,
-  side: ScardSide,
-): string | null {
+function sessionCardsBuild(native: string, look: ScardLook): string | null {
   const ui = settingsLook;
   const hit = scardBuilt.find(
-    (b) =>
-      b.native === native && b.look === look && b.side === side && b.ui === ui,
+    (b) => b.native === native && b.look === look && b.ui === ui,
   );
   if (hit) return hit.out;
   const site = sessionCardsSite(native);
@@ -16973,12 +16812,9 @@ function sessionCardsBuild(
       slideMs: SCARD_SLIDE_MS,
       slideEase: SCARD_SLIDE_EASE,
       restMs: SCARD_WHEEL_REST_MS,
-      side,
-      hideReq: SHIDE_REQ,
-      hideNote: SHIDE_RELOAD_NOTE,
+      springMs: SCARD_SPRING_MS,
+      hover: HOVER,
     };
-    const add = ui === "new" ? scardAddIcon(native) : null;
-    if (add) cfg.add = add;
     const edit: Edit = {
       pos: site.pos,
       text:
@@ -16988,10 +16824,7 @@ function sessionCardsBuild(
     const o = applyEdits(native, [edit]);
     if (unitsReparse(o, [edit], [[site.unit, isClass]])) out = o;
   }
-  scardBuilt = [{ native, look, side, ui, out }, ...scardBuilt].slice(
-    0,
-    MEMO_SLOTS,
-  );
+  scardBuilt = [{ native, look, ui, out }, ...scardBuilt].slice(0, MEMO_SLOTS);
   return out;
 }
 const scardStrip = (c: string): string => c.replace(SCARD_FRAG_RE, "");
@@ -17005,7 +16838,7 @@ function sessionCardsPresent(c: string): boolean {
 // nothing to remove.
 function sessionCardsCurrentOn(c: string): boolean | undefined {
   const native = scardStrip(c);
-  const want = sessionCardsBuild(native, scardLook(), scardSide());
+  const want = sessionCardsBuild(native, scardLook());
   if (native !== c) return want === null || want === c;
   return want === null ? undefined : false;
 }
@@ -17013,118 +16846,24 @@ function sessionCardsSet(c: string, on: boolean): string {
   const native = scardStrip(c);
   if (!on) return native;
   // sites gone: leave the file as it is
-  return sessionCardsBuild(native, scardLook(), scardSide()) ?? c;
+  return sessionCardsBuild(native, scardLook()) ?? c;
 }
 
-// The webview bundle with the strip in for a look and side bar side, or null
-// when a site is gone. scripts/repro's session-cards.mjs serves this, so it
-// runs exactly what an apply writes and doubles as the drift canary.
+// The webview bundle with the strip in for a look, or null when a site is
+// gone. scripts/repro's session-cards.mjs serves this, so it runs exactly
+// what an apply writes and doubles as the drift canary.
 export function sessionCardsWebview(
   js: string,
   look: ScardLook = "line",
-  side: ScardSide = "right",
 ): string | null {
-  return sessionCardsBuild(scardStrip(js), look, side);
+  return sessionCardsBuild(scardStrip(js), look);
 }
 // The same as the new look's set writes it.
 export function sessionCardsLookWebview(
   js: string,
   look: ScardLook = "line",
-  side: ScardSide = "right",
 ): string | null {
-  return withLook("new", () => sessionCardsBuild(scardStrip(js), look, side));
-}
-
-// ---------------------------------------------------------------------------
-// Sidebar hide request (always on, the session cards' host half): the cards'
-// right-hand button hides the secondary side bar, which only the host can do,
-// and Claude Code's host runs no command a webview names. One fragment,
-// /*ccup:sidebarHide*/.../*ccup:sidebarHideEnd*/, adds a ccup_close_sidebar
-// case to the comms base class's request switch, running VS Code's own
-// workbench.action.closeAuxiliaryBar. It answers nothing else, so with the
-// cards off it is inert.
-//
-// It sits right before the switch's default clause, which natively falls out
-// to "Unknown request type.": a case after an empty default would catch every
-// unknown request by fallthrough, and one before it can be fallen into from
-// the case above, so the case checks the type itself before acting. Found by
-// structure: an async processRequest(<env>) whose first statement switches on
-// <env>.request.type (see readsRequestType), with an init case and a default.
-// ---------------------------------------------------------------------------
-const SHIDE_MARKER = "/*ccup:sidebarHide*/";
-const SHIDE_END = "/*ccup:sidebarHideEnd*/";
-const SHIDE_FRAG_RE =
-  /\/\*ccup:sidebarHide\*\/[\s\S]*?\/\*ccup:sidebarHideEnd\*\//g;
-const SHIDE_FILE = "extension.js";
-// The request the cards' button sends, and the notice it shows while the
-// host has not loaded this case yet.
-const SHIDE_REQ = "ccup_close_sidebar";
-const SHIDE_RELOAD_NOTE =
-  "Reload the window to start using the side bar hide button.";
-// How far ahead of a processRequest its class may start (the comms base
-// class alone spans about 145KB).
-const SHIDE_REACH = 400000;
-
-function sidebarHideFind(c: string): { unit: N; edit: Edit } | null {
-  const sites: { unit: N; edit: Edit }[] = [];
-  for (const k of unitsWith(
-    c,
-    "processRequest(",
-    "class ",
-    isClass,
-    SHIDE_REACH,
-  )) {
-    for (const m of k.body.body as N[]) {
-      if (
-        m.type !== "MethodDefinition" ||
-        m.computed ||
-        idName(m.key) !== "processRequest" ||
-        !m.value.async
-      )
-        continue;
-      const env = idName(m.value.params[0]);
-      const sw = m.value.body.body[0];
-      if (
-        !env ||
-        sw?.type !== "SwitchStatement" ||
-        !readsRequestType(sw.discriminant, env)
-      )
-        continue;
-      const cases: N[] = sw.cases;
-      const dflt = cases.find((x) => x.test === null);
-      if (!dflt || !cases.some((x) => isStr(x.test, "init"))) continue;
-      sites.push({
-        unit: k,
-        edit: {
-          pos: dflt.start,
-          text:
-            `${SHIDE_MARKER}case"${SHIDE_REQ}":if(${env}.request.type==="${SHIDE_REQ}"){` +
-            `try{await require("vscode").commands.executeCommand("workbench.action.closeAuxiliaryBar")}catch(ccupE){}` +
-            `return{type:"${SHIDE_REQ}_response"}}${SHIDE_END}`,
-        },
-      });
-    }
-  }
-  return sites.length === 1 ? sites[0] : null;
-}
-
-// The native host bundle with the fragment in, or null when the site is
-// missing or the edit would not parse.
-const sidebarHideBuild = sdelMemo((native) => {
-  const site = sidebarHideFind(native);
-  if (!site) return null;
-  const out = applyEdits(native, [site.edit]);
-  return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
-});
-
-function sidebarHidePatch(native: string): string | null {
-  return sidebarHideBuild(native);
-}
-
-// The host bundle, patched or not, as an apply writes this point into it, or
-// null when its site is gone.
-export function sidebarHideHost(host: string): string | null {
-  return sidebarHideBuild(host.replace(SHIDE_FRAG_RE, ""));
+  return withLook("new", () => sessionCardsBuild(scardStrip(js), look));
 }
 
 // ---------------------------------------------------------------------------
@@ -22923,14 +22662,6 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
   },
   {
     kind: "inline",
-    id: "sidebarHide",
-    label: "sidebar hide request",
-    file: SHIDE_FILE,
-    frags: SHIDE_FRAG_RE,
-    patch: sidebarHidePatch,
-  },
-  {
-    kind: "inline",
     id: "inputSeed",
     label: "session open landing",
     file: ISEED_FILE,
@@ -26280,8 +26011,7 @@ export interface Snapshot {
 // from, read at patch time and never written. The plan comment box takes
 // claudeCode.useCtrlEnterToSend through the commentCtrlEnter fold
 // (readToggles). The session cards bake how the card on screen stands out
-// from VS Code's own layout density (see ScardLook), and which way the hide
-// button's arrow points from the side bar's location. The editor scrollbar
+// from VS Code's own layout density (see ScardLook). The editor scrollbar
 // fix bakes VS Code's own scrollbar visibility.
 const FOREIGN_PATCH_KEYS: string[] = [
   "claudeCode.useCtrlEnterToSend",

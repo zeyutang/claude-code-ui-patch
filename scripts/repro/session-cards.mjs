@@ -7,13 +7,10 @@
 //             whole width on its bottom edge, the input box 8px above it,
 //             its cards an attachment card's height (24px at the stub's 13px
 //             chat font) in the editor tab's 13px text over a 1px groove, the
-//             New session button at its left end and the hide button at its
-//             right, each the jump buttons' 26px square flush with the
-//             strip's bottom while the strip is the shorter, the cards
-//             scrolling between them
+//             band of cards spanning the strip end to end with no button
+//             beside it, the first card at its left end
 //   height    a card is as tall as Claude Code's own attachment card in the
-//             input box, at the stub's chat font size and a larger one, where
-//             the buttons stay 26px and center on the band
+//             input box, at the stub's chat font size and a larger one
 //   order     cards run from the session of your last message: the booted
 //             one by its newest prompt (not by the later activity the list
 //             reports for it), the others by the list's activity time, no
@@ -23,17 +20,6 @@
 //             interruption marker landing in a session leave it in place
 //   active    the session on screen is marked, never shows pending, and its
 //             text takes the input box's color
-//   buttons   both sit on the chat's own background, the card on screen's,
-//             groove included, the band of cards starting right at each, the
-//             ghost hover under the pointer, each with its own tip, and both
-//             in the jump buttons' geometry as the patcher writes their rule
-//             (square, corners, and icon); New
-//             session presses the header's own button (by click or key, once
-//             each) and wears its icon, or with no header creates the session
-//             itself; the hide button asks the host to hide the secondary
-//             side bar, a host without that request gets the reload notice,
-//             and its arrow points to the bar's edge of the window, either
-//             side
 //   pending   the host's feed: awaiting input in a tab, and Claude Code's
 //             unread mark, each mark the card, its reason in the label read
 //             out to assistive tech
@@ -58,13 +44,10 @@
 //   seamless  the card on screen is the chat's own background, joined to
 //             the chat above with no edge, its bottom corners rounded and the
 //             strip curving into it at the top, on the screen's pixels, and
-//             beside a button it merges into the chat around the band's
-//             rounded end, no sliver of the strip between them
-//   edges     at rest the band of cards rounds off at both ends like the
-//             cards, the chat beyond its corners, so a hovered end card shows
-//             no shade of the strip beside a button; mid-scroll, an end that
-//             cuts through a card is square, and the card on screen just out
-//             of view reaches no shoulder into the end card
+//             at the strip's right end it reaches the view's edge
+//   edges     the band's ends are square, at rest and mid-scroll alike, its
+//             corners left to the view's own, and the card on screen just
+//             out of view reaches no shoulder into the end card
 //   click     a session open in an editor tab asks the host to focus that
 //             tab, any other opens here, the strip staying the same element
 //             and the input box staying put, and a card clicked in a
@@ -73,8 +56,8 @@
 //             is on screen turns its circle green until you open it, a grey
 //             ring once you move on, and a permission request arriving there
 //             turns it amber, its title breathing in step
-//   keys      the strip is one tab stop, arrows move between its buttons
-//             and cards (Home and End reaching the buttons), and Enter opens
+//   keys      the strip is one tab stop, arrows move between its cards
+//             (Home and End reaching the first and the last), and Enter opens
 //             a card
 //   press     a press within the view keeps focus where it was
 //   relist    a session the feed reports that the list has not read asks
@@ -85,10 +68,10 @@
 //             which read the store before that prompt, and the first window,
 //             reloaded on a new session, shows that session's card first
 //   shares    at rest only whole cards show, one more for every 300px of the
-//             space between the buttons, each an equal share of it, the next
-//             card starting at the edge, at every width from 900px to 250px,
-//             and a scrolled strip that changes width keeps its first card in
-//             view on the new boundary
+//             strip's width, each an equal share of it, the next card
+//             starting at the edge, at every width from 900px to 250px, and a
+//             scrolled strip that changes width keeps its first card in view
+//             on the new boundary
 //   titles    each label carries its whole title, the browser cutting a long
 //             one with an ellipsis
 //   scroll    the strip holds every non-archived session, scrolls sideways
@@ -127,21 +110,27 @@
 //   settle    an idle strip mutates nothing
 //   look      the strip follows VS Code's layout density: at the default
 //             density no groove, the cards on the view's bottom edge, no
-//             line, and the strip's ends 8px in so its corners stay square
-//             under the rounded clip VS Code puts on the webview there
-//             (emulated), and when compact the 1px groove and the blue line
-//             along the bottom of the card on screen (both built here, as
-//             the patcher would from window.density.layout); the card on
-//             screen first sits in the band's rounded end, the chat all
-//             around it
+//             line, and the strip end to end under the rounded clip VS Code
+//             puts on the webview there (emulated), the card on screen at
+//             the strip's end rounding off on the clip's own curve, and when
+//             compact the 1px groove and the blue line along the bottom of
+//             the card on screen (both built here, as the patcher would from
+//             window.density.layout); the card on screen first sits at the
+//             strip's left end
+//   spring    a scroll of yours springs back to where the strip rested once
+//             you leave it alone: never while the pointer is on it, coming
+//             back on it holding it again, the wait counted from when the
+//             pointer leaves, a cursor hidden by typing counting as gone, the
+//             arrow keys' scroll waiting for the focus to leave, and a card
+//             pressed (or the card on screen coming into view) making where
+//             it shows the new rest
 //   outside   with the view in a frame of a page whose editor holds the
 //             focus, a card pressed brings the focus into the view and to
 //             the input box of the session it opens here, the card on
-//             screen to its own and New session to the new session's, while
-//             a session open in an editor tab is left to that tab; within
-//             the view a press still leaves the focus to Claude Code (the
-//             input box of the session it opens, or a text box of the view's
-//             own that holds it)
+//             screen to its own, while a session open in an editor tab is
+//             left to that tab; within the view a press still leaves the
+//             focus to Claude Code (the input box of the session it opens,
+//             or a text box of the view's own that holds it)
 //   selection the session a card opens shows the editor's selection as it
 //             stands (lines, or a caret's file by name), as the session on
 //             screen does, rather than the one it last had or none; one
@@ -153,11 +142,10 @@
 //   empty     with no session to show the strip stays hidden and the input
 //             box keeps its native 16px
 //   look      in the new look (newLook.css, Claude Code 2.1.333 and later),
-//             both buttons draw their icons at the send button's icon size in
-//             the look's own line weight, New session wears the look's own Add
-//             icon, and a press starts a new session, the header's New
-//             session button there or not (2.1.339 moved it to VS Code's
-//             title bar)
+//             the strip spans the view end to end with no button, and the
+//             cards' corners, the card on screen's shoulders included, take
+//             the radius VS Code gives the secondary side bar's card, else
+//             its large radius, else 8px, rather than the input box's
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -449,13 +437,10 @@ const TYPES = {
 const BAR = ".ccup-cards";
 const LIST = ".ccup-cards-scroll";
 const CARD = ".ccup-card";
-const NEW = ".ccup-cards-new";
-const HIDE = ".ccup-cards-hide";
-// The header's own New session button.
-const HEAD_NEW = 'button[aria-label="New session"]:not(.ccup-cards-btn)';
+// The header's own New session button (the old look's; 2.1.339 moved the new
+// look's to VS Code's title bar).
+const HEAD_NEW = 'button[aria-label="New session"]';
 const INPUT = '[aria-label="Message input"]';
-const HIDE_TIP = "Hide Secondary Side Bar";
-const RELOAD = "Reload the window to start using the side bar hide button.";
 // The circle's colors as computed: amber (Claude Code's warning accent) for a
 // session waiting on you, orange (its context gauge's used arc) for one at
 // work, green (the transcript's dot for a tool call that succeeded) for a turn
@@ -471,20 +456,17 @@ export async function run(ctx) {
   const dir = liveBundleDir();
   const P = loadPatcher();
   const native = readFileSync(join(dir, "index.js"), "utf8");
-  // Both looks, as the patcher builds them for each layout density, and the
-  // hide button for a secondary side bar on the left; the stub server hands
-  // out the one /__look/<name> last picked.
+  // Both looks, as the patcher builds them for each layout density; the stub
+  // server hands out the one /__look/<name> last picked.
   const serve = {
     line: P.sessionCardsWebview(native, "line"),
     seamless: P.sessionCardsWebview(native, "seamless"),
-    lineLeft: P.sessionCardsWebview(native, "line", "left"),
   };
   // The new look's, where the build ships the look, its sheet served for it.
   const hasLook = existsSync(join(dir, "newLook.css"));
   const lookJs = hasLook ? P.sessionCardsLookWebview(native, "line") : null;
   // Claude Code's attachment card (an image or file above the input box's
-  // text), whose height the cards take; and the jump buttons' rule as the
-  // patcher writes it, whose geometry the strip's buttons take.
+  // text), whose height the cards take.
   const PILL = native.match(
     /pill:"(pill_[-\w]+)",icon:"icon_[-\w]+",thumbIcon:"thumbIcon_[-\w]+"/,
   )?.[1];
@@ -494,20 +476,6 @@ export async function run(ctx) {
   const PIE_VAR = native.match(
     /stroke:"var\((--[\w-]+)\)",strokeWidth:"1\.5",strokeLinecap:"round"\}\)\]\}\)\}var [\w$]+=\{usage:"usage_[-\w]+",pie:"pie_[-\w]+"\}/,
   )?.[1];
-  // The jump buttons' square and icon as the patcher writes them.
-  const navCss = P.floatButtonCss(".ccup-nav-btn");
-  const navRule = (sel) =>
-    navCss.match(
-      new RegExp(`${sel.replace(/[.]/g, "\\.")}\\{([^}"]*)\\}`),
-    )?.[1] ?? "";
-  const navPx = (rule, prop) =>
-    rule.match(new RegExp(`(?:^|;)${prop}:([\\d.]+)px`))?.[1];
-  const nav = {
-    w: navPx(navRule(".ccup-nav-btn"), "width"),
-    h: navPx(navRule(".ccup-nav-btn"), "height"),
-    r: navPx(navRule(".ccup-nav-btn"), "border-radius"),
-    icon: navPx(navRule(".ccup-nav-btn svg"), "width"),
-  };
   let look = "line";
   const cls = (key) =>
     native.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1];
@@ -527,7 +495,7 @@ export async function run(ctx) {
   };
   if (
     !check(
-      "the patcher builds the strip into this bundle for every look and side",
+      "the patcher builds the strip into this bundle for every look",
       Object.values(serve).every(Boolean),
     )
   )
@@ -705,7 +673,7 @@ export async function run(ctx) {
         `cut:c.lastChild.scrollWidth>c.lastChild.clientWidth+0.5,te:getComputedStyle(c.lastChild).textOverflow}})}})()`,
     );
   // The share rule: K whole cards in view, one more for every 300px of the
-  // space between the buttons, each an equal share of it; at any scroll the
+  // strip's width, each an equal share of it; at any scroll the
   // cards rest on a card boundary and the card after the last whole one
   // starts at the edge. Every label carries its whole title, the browser
   // cutting it.
@@ -722,13 +690,14 @@ export async function run(ctx) {
       L.cards.every((c) => c.text === c.title);
     return { ok, K, per: +per.toFixed(2), first, n: L.cards.length };
   };
-  // Which ends of the band cut through a card (square), and its own corner
-  // radius there.
-  const cutNow = () =>
+  // The band's own corner radii, top left, bottom left, top right, bottom
+  // right.
+  const bandCorners = () =>
     json(
-      `(function(){var L=${q(LIST)},s=getComputedStyle(L);return{l:L.hasAttribute("data-cut-l"),r:L.hasAttribute("data-cut-r"),` +
-        `rl:s.borderTopLeftRadius+" "+s.borderBottomLeftRadius,rr:s.borderTopRightRadius+" "+s.borderBottomRightRadius}})()`,
+      `(function(){var s=getComputedStyle(${q(LIST)});return[s.borderTopLeftRadius,s.borderBottomLeftRadius,` +
+        `s.borderTopRightRadius,s.borderBottomRightRadius].join(" ")})()`,
     );
+  const SQUARE = "0px 0px 0px 0px";
   // Where each card shows, from the scroller's left edge, a slide's
   // transform included, and the cards' order.
   const spots = () =>
@@ -816,11 +785,10 @@ export async function run(ctx) {
     const g = await json(
       `(function(){var b=${q(BAR)},f=${q(BOX)} && ${q(BOX)}.querySelector("fieldset"),c=b.querySelectorAll(${JSON.stringify(CARD)});` +
         `var rb=b.getBoundingClientRect(),rf=f.getBoundingClientRect(),c0=c[0].getBoundingClientRect();` +
-        `var L=${q(LIST)},rl=L.getBoundingClientRect(),n=${q(NEW)}.getBoundingClientRect(),h=${q(HIDE)}.getBoundingClientRect();` +
+        `var L=${q(LIST)},rl=L.getBoundingClientRect();` +
         `return{last:b.parentNode.matches(${JSON.stringify(BODY)})&&!b.nextSibling,h:rb.height,ch:c0.height,top:c0.top-rb.top,gap:rb.top-rf.bottom,` +
         `edge:innerHeight-rb.bottom,left:rb.left,right:innerWidth-rb.right,first:c0.left-rl.left+L.scrollLeft,` +
-        `nl:n.left-rb.left,nw:n.width,nh:n.height,nbot:rb.bottom-n.bottom,hr:rb.right-h.right,hw:h.width,hh:h.height,hbot:rb.bottom-h.bottom,` +
-        `between:Math.abs(rl.left-n.right)<0.6&&Math.abs(h.left-rl.right)<0.6&&L.parentNode===b,` +
+        `band:[rl.left-rb.left,rb.right-rl.right,rl.height],only:b.children.length===1&&L.parentNode===b,buttons:b.querySelectorAll("button:not(.ccup-card)").length,` +
         `size:getComputedStyle(c[0].lastChild).fontSize,marked:b.parentNode.hasAttribute("data-ccup-cards"),n:c.length}})()`,
     );
     check(
@@ -840,23 +808,18 @@ export async function run(ctx) {
       g.ch === 24 && Math.abs(g.top) < 0.6 && g.h === 25 && g.size === "13px",
     );
     check(
-      "mount: New session at the strip's left end, the hide button at its right, both 26px squares flush with its bottom, the cards scrolling between from the first",
-      Math.abs(g.nl) < 0.6 &&
-        Math.abs(g.hr) < 0.6 &&
-        g.nw === 26 &&
-        g.nh === 26 &&
-        g.hw === 26 &&
-        g.hh === 26 &&
-        Math.abs(g.nbot) < 0.6 &&
-        Math.abs(g.hbot) < 0.6 &&
-        g.between &&
+      "mount: the band of cards spans the strip end to end, no button beside it, the first card at its left end",
+      g.only &&
+        g.buttons === 0 &&
+        Math.abs(g.band[0]) < 0.6 &&
+        Math.abs(g.band[1]) < 0.6 &&
+        g.band[2] === 25 &&
         Math.abs(g.first) < 0.6,
       JSON.stringify(g),
     );
     // Height: a card is as tall as Claude Code's own attachment card, a probe
     // of its class measured beside the strip, at the stub's chat font size
-    // and at the user's larger one, where the band outgrows the buttons and
-    // they stand centered on it.
+    // and at the user's larger one.
     const tall = async (px) => {
       await ctx.evaluate(
         px
@@ -866,27 +829,22 @@ export async function run(ctx) {
       await ctx.sleep(100);
       return json(
         `(function(){var p=document.createElement("div");p.className=${JSON.stringify(PILL)};document.body.appendChild(p);` +
-          `var ph=p.getBoundingClientRect().height;p.remove();var b=${q(BAR)}.getBoundingClientRect(),c=${q(CARD)}.getBoundingClientRect(),` +
-          `n=${q(NEW)}.getBoundingClientRect(),h=${q(HIDE)}.getBoundingClientRect();` +
-          `return{pill:ph,card:c.height,bar:b.height,n:[n.width,n.height,n.top-b.top,b.bottom-n.bottom],` +
-          `h:[h.width,h.height,h.top-b.top,b.bottom-h.bottom],gap:b.top-${q(BOX)}.querySelector("fieldset").getBoundingClientRect().bottom}})()`,
+          `var ph=p.getBoundingClientRect().height;p.remove();var b=${q(BAR)}.getBoundingClientRect(),c=${q(CARD)}.getBoundingClientRect();` +
+          `return{pill:ph,card:c.height,bar:b.height,gap:b.top-${q(BOX)}.querySelector("fieldset").getBoundingClientRect().bottom}})()`,
       );
     };
     const t13 = await tall(0);
     const t15 = await tall(15.25);
     await tall(0);
-    const centered = (x) =>
-      x[0] === 26 && x[1] === 26 && x[2] > 0 && Math.abs(x[2] - x[3]) < 0.1;
     check(
-      "height: a card is as tall as Claude Code's attachment card at either chat font size, the buttons centered on the taller band",
+      "height: a card is as tall as Claude Code's attachment card at either chat font size, the strip that and its groove",
       !!PILL &&
         t13.pill === 24 &&
         t13.card === t13.pill &&
+        t13.bar === 25 &&
         Math.abs(t15.pill - 26.25) < 0.01 &&
         t15.card === t15.pill &&
         Math.abs(t15.bar - (t15.pill + 1)) < 0.01 &&
-        centered(t15.n) &&
-        centered(t15.h) &&
         Math.abs(t15.gap - 8) < 0.6,
       JSON.stringify({ PILL, t13, t15 }),
     );
@@ -1101,52 +1059,30 @@ export async function run(ctx) {
     await ctx.sleep(150);
     const a = await box(cardEl("A"));
     const cIdle = await box(cardEl("C"));
-    // A, brought into view at boot, ends at the hide button, where the band
-    // rounds off: the chat all around A's corner there, the blue line
-    // stopping short of it.
-    const hb = await box(q(HIDE));
+    // A, brought into view at boot, ends at the strip's right end, which is
+    // the view's: C and A in view, the band square at both of its ends.
     const lb = await box(q(LIST));
-    const cut0 = await cutNow();
-    // The cards' corners and shoulders take the input box's 8px radius, the
-    // buttons the jump buttons' 5px; C, first in view, keeps all its
-    // corners, the band rounding off over them.
+    const vw = await ctx.evaluate("innerWidth");
+    const ends0 = await bandCorners();
+    // The cards' corners and shoulders take the input box's 8px radius; C,
+    // first in view, keeps all its corners.
     const radii = await json(
-      `(function(){var r=function(e,k){return getComputedStyle(e)[k]};var A=${cardEl("A")},C=${cardEl("C")},n=${q(NEW)};` +
+      `(function(){var r=function(e,k){return getComputedStyle(e)[k]};var A=${cardEl("A")},C=${cardEl("C")};` +
         `return{token:getComputedStyle(A).getPropertyValue("--corner-radius-large").trim(),active:r(A,"borderBottomLeftRadius"),` +
         `activeTop:r(A,"borderTopLeftRadius"),shoulder:getComputedStyle(A,"::before").width,idle:r(C,"borderTopRightRadius"),` +
-        `idleEdge:r(C,"borderTopLeftRadius")+" "+r(C,"borderBottomLeftRadius"),button:r(n,"borderTopLeftRadius")}})()`,
+        `idleEdge:r(C,"borderTopLeftRadius")+" "+r(C,"borderBottomLeftRadius")}})()`,
     );
-    const [
-      above,
-      joined,
-      shoulder,
-      beside,
-      cornerOut,
-      cornerIn,
-      foot,
-      joinTop,
-      joinCorner,
-      joinLine,
-      joinButton,
-      joinFoot,
-      bandTL,
-      bandTLin,
-    ] = await colorsAt([
-      [a.x + a.w / 2, a.y - 3],
-      [a.x + a.w / 2, a.y + 0.5],
-      [a.x - 1, a.y + 0.5],
-      [a.x - 1, a.y + 6.5],
-      [a.x + 0.5, a.b - 0.5],
-      [a.x + 8, a.b - 1.5],
-      [cIdle.x + cIdle.w / 2, cIdle.b + 0.5],
-      [a.r - 0.5, a.y + 0.5],
-      [a.r - 0.5, a.b - 2.5],
-      [a.r - 0.5, a.b - 0.5],
-      [a.r + 0.5, a.y + 0.5],
-      [a.r + 0.5, a.b + 0.5],
-      [lb.x + 0.5, lb.y + 0.5],
-      [lb.x + 2.5, lb.y + 6],
-    ]);
+    const [above, joined, shoulder, beside, cornerOut, cornerIn, foot, bandTL] =
+      await colorsAt([
+        [a.x + a.w / 2, a.y - 3],
+        [a.x + a.w / 2, a.y + 0.5],
+        [a.x - 1, a.y + 0.5],
+        [a.x - 1, a.y + 6.5],
+        [a.x + 0.5, a.b - 0.5],
+        [a.x + 8, a.b - 1.5],
+        [cIdle.x + cIdle.w / 2, cIdle.b + 0.5],
+        [lb.x + 0.5, lb.y + 0.5],
+      ]);
     const CHAT = "rgb(24, 24, 24)";
     const STRIP = "rgb(43, 43, 43)";
     // Above the card, in the gap below the input box, lies the foot of Claude
@@ -1179,45 +1115,34 @@ export async function run(ctx) {
         foot === STRIP,
       JSON.stringify({ shoulder, beside, cornerOut, cornerIn, foot }),
     );
+    // The side bar's own radius, which the new look's cards take, leaves
+    // these at the input box's.
+    const oldKeeps = await ctx.evaluate(
+      `(function(){var s=document.documentElement.style;s.setProperty("--vscode-secondarySideBar-cornerRadius","5px");` +
+        `var r=getComputedStyle(${cardEl("A")}).borderBottomLeftRadius;s.removeProperty("--vscode-secondarySideBar-cornerRadius");return r})()`,
+    );
     check(
-      "seamless: the cards' corners and shoulders match the input box's 8px, the buttons the jump buttons' 5px",
+      "seamless: the cards' corners and shoulders match the input box's 8px, whatever radius VS Code gives the side bar",
       radii.token === "8px" &&
         radii.active === "8px" &&
         radii.activeTop === "0px" &&
         radii.shoulder === "8px" &&
         radii.idle === "8px" &&
-        nav.r === "5" &&
-        radii.button === `${nav.r}px`,
-      JSON.stringify({ radii, nav }),
-    );
-    check(
-      "edges: at rest the band rounds off at both ends like the cards, the chat beyond its corners",
-      !cut0.l &&
-        !cut0.r &&
-        cut0.rl === "8px 8px" &&
-        cut0.rr === "8px 8px" &&
         radii.idleEdge === "8px 8px" &&
-        bandTL === CHAT &&
-        bandTLin === STRIP,
-      JSON.stringify({ cut0, idleEdge: radii.idleEdge, bandTL, bandTLin }),
+        oldKeeps === "8px",
+      JSON.stringify({ radii, oldKeeps }),
     );
     check(
-      "seamless: beside the hide button it merges into the chat around the band's rounded end, no sliver of the strip between",
-      Math.abs(a.r - hb.x) < 0.6 &&
-        joinTop === CHAT &&
-        joinCorner === CHAT &&
-        joinLine === CHAT &&
-        joinButton === CHAT &&
-        joinFoot === CHAT,
-      JSON.stringify({
-        ar: a.r,
-        hx: hb.x,
-        joinTop,
-        joinCorner,
-        joinLine,
-        joinButton,
-        joinFoot,
-      }),
+      "edges: the band's ends are square, the strip itself in its corner",
+      ends0 === SQUARE && bandTL === STRIP,
+      JSON.stringify({ ends0, bandTL }),
+    );
+    check(
+      "seamless: at the strip's right end the card on screen reaches the view's edge",
+      Math.abs(a.r - lb.r) < 0.6 &&
+        Math.abs(lb.r - vw) < 0.6 &&
+        Math.abs(lb.x) < 0.6,
+      JSON.stringify({ ar: a.r, lb, vw }),
     );
     // The tip is the full title, above the card, though the card's own label
     // cuts it; the label read out to assistive tech names the reason too.
@@ -1272,9 +1197,7 @@ export async function run(ctx) {
     );
     await ctx.sleep(100);
 
-    // Buttons: the chat's own background, groove included, until hovered,
-    // each with its tip, and the band of cards starting right at each (here
-    // with B and C in view, the card on screen out of it).
+    // Edges, here with B and C in view, the card on screen out of it.
     const away = async () => {
       await ctx.cdp("Input.dispatchMouseEvent", {
         type: "mouseMoved",
@@ -1283,97 +1206,21 @@ export async function run(ctx) {
       });
       await ctx.sleep(150);
     };
-    const shownTip = () =>
-      until(
-        `(function(){var t=[].find.call(document.querySelectorAll(".ccup-hover-tip"),function(e){return e.style.display==="block"});` +
-          `return t&&t.textContent})()`,
-        1500,
-      );
-    const nb = await box(q(NEW));
-    const hb1 = await box(q(HIDE));
-    // The groove's row and the band's top right corner, from the strip's
-    // own boxes (the buttons reach past the band's top while it is shorter).
-    const bar1 = await box(q(BAR));
     const lb1 = await box(q(LIST));
-    const [newRest, hideRest, newFoot, hideFoot, bandL, bandR, bandTopR] =
-      await colorsAt([
-        [nb.x + 1.5, nb.y + nb.h / 2],
-        [hb1.r - 1.5, hb1.y + hb1.h / 2],
-        [nb.x + nb.w / 2, bar1.b - 0.5],
-        [hb1.x + hb1.w / 2, bar1.b - 0.5],
-        [nb.r + 0.5, nb.y + nb.h / 2],
-        [hb1.x - 0.5, hb1.y + hb1.h / 2],
-        [lb1.r - 3, lb1.y + 3],
-      ]);
-    const sides0 = await cutNow();
+    const [bandTopR] = await colorsAt([[lb1.r - 3, lb1.y + 3]]);
     // A sits just past the right end, so its left shoulder would reach into
     // C's corner there; out of view, it draws none.
     const awayA = await ctx.evaluate(
       `${cardEl("A")}.hasAttribute("data-away")&&getComputedStyle(${cardEl("A")},"::before").display==="none"`,
-    );
-    // The pointer on a button, then the page's style read and two frames
-    // run before the capture: under load a hover the button already holds
-    // can still be missing from the frame a capture takes until something
-    // asks for the page's style. The pointer moves again a pixel over until
-    // the hover shows, should the strip be redrawing when a move lands.
-    const settled = () =>
-      ctx.cdp("Runtime.evaluate", {
-        awaitPromise: true,
-        expression:
-          "new Promise((r) => { void document.body.offsetHeight; requestAnimationFrame(() => requestAnimationFrame(r)); })",
-      });
-    const hover = async (b) => {
-      const at = center(b);
-      let t;
-      let px;
-      for (let i = 0; i < 10; i++) {
-        await ctx.cdp("Input.dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: at.x + (i % 2),
-          y: at.y,
-        });
-        t = await shownTip();
-        await settled();
-        [px] = await colorsAt([[b.x + 1.5, b.y + b.h / 2]]);
-        if (px !== CHAT) break;
-      }
-      await away();
-      return { t, px };
-    };
-    const newHover = await hover(nb);
-    const hideHover = await hover(hb1);
-    check(
-      "buttons: the chat's background, groove included, until hovered, each with its own tip",
-      newRest === CHAT &&
-        hideRest === CHAT &&
-        newFoot === CHAT &&
-        hideFoot === CHAT &&
-        newHover.px !== CHAT &&
-        hideHover.px !== CHAT &&
-        newHover.t === "New session" &&
-        hideHover.t === HIDE_TIP,
-      JSON.stringify({
-        newRest,
-        hideRest,
-        newFoot,
-        hideFoot,
-        newHover,
-        hideHover,
-      }),
-    );
-    check(
-      "buttons: the band of cards starts right at each, B and C at its ends while the card on screen is out of view",
-      bandL === STRIP && bandR === STRIP && !sides0.l && !sides0.r,
-      JSON.stringify({ bandL, bandR, sides0 }),
     );
     check(
       "edges: the card on screen, just out of view, reaches no shoulder into the end card",
       awayA && bandTopR === STRIP,
       JSON.stringify({ awayA, bandTopR }),
     );
-    // Edges: hovered, B (at the left end) and C (at the right) round off
-    // with the band, the chat beyond their outer corners rather than a shade
-    // of the strip, while their inner corners show the strip as any card's.
+    // Hovered, B (at the left end) and C (at the right) keep the corners
+    // every card has, the strip showing in their outer ones as in their
+    // inner ones.
     const hoverEdge = async (k, outer, inner) => {
       const b = await box(cardEl(k));
       await ctx.cdp("Input.dispatchMouseEvent", {
@@ -1401,20 +1248,20 @@ export async function run(ctx) {
       (b) => b.x + 0.5,
     );
     check(
-      "edges: a hovered card at either end rounds off with the band, the chat beyond its outer corners",
+      "edges: a hovered card at either end keeps its rounded corners, the strip in its outer ones",
       [edgeB, edgeC].every(
         (e) =>
           e.ref !== STRIP &&
           e.ref !== CHAT &&
-          e.top === CHAT &&
-          e.bottom === CHAT &&
+          e.top === STRIP &&
+          e.bottom === STRIP &&
           e.in1 === STRIP,
       ),
       JSON.stringify({ edgeB, edgeC }),
     );
     // Mid-scroll, half a card in, both ends cut through a card (C on the
-    // left, D on the right, A whole between them) and stay square; back on
-    // a boundary they round off again.
+    // left, D on the right, A whole between them), and the band stays square
+    // there, as at rest.
     const midAt = async (sl) => {
       await ctx.evaluate(`${q(LIST)}.scrollLeft=${sl}`);
       await ctx.sleep(150);
@@ -1423,7 +1270,7 @@ export async function run(ctx) {
         [L.x + 0.5, L.y + 0.5],
         [L.r - 0.5, L.y + 0.5],
       ]);
-      return { cut: await cutNow(), tl, tr };
+      return { ends: await bandCorners(), tl, tr };
     };
     const perMid = await ctx.evaluate(
       `parseFloat(${q(LIST)}.style.getPropertyValue("--ccup-card-w"))`,
@@ -1431,92 +1278,17 @@ export async function run(ctx) {
     const mid = await midAt(perMid * 1.5);
     const atRest = await midAt(0);
     check(
-      "edges: mid-scroll an end cutting through a card is square, at rest it rounds off again",
-      mid.cut.l &&
-        mid.cut.r &&
-        mid.cut.rl === "0px 0px" &&
-        mid.cut.rr === "0px 0px" &&
-        mid.tl === STRIP &&
-        mid.tr === STRIP &&
-        !atRest.cut.l &&
-        !atRest.cut.r &&
-        atRest.tl === CHAT &&
-        atRest.tr === CHAT,
+      "edges: mid-scroll as at rest the band's ends stay square, the strip in their corners",
+      mid.ends === SQUARE &&
+        atRest.ends === SQUARE &&
+        [mid.tl, mid.tr, atRest.tl, atRest.tr].every((c) => c === STRIP),
       JSON.stringify({ perMid, mid, atRest }),
     );
-    // Buttons: the jump buttons' square and icon, as the patcher writes their
-    // rule, the icon centered (3px in from the top and bottom).
-    const icons = await json(
-      `[${JSON.stringify(NEW)},${JSON.stringify(HIDE)}].map(function(s){var b=document.querySelector(s).getBoundingClientRect(),` +
-        `i=document.querySelector(s+" svg").getBoundingClientRect();return[b.width,b.height,i.width,i.height,i.top-b.top,b.bottom-i.bottom]})`,
-    );
-    check(
-      "buttons: the jump buttons' 26px square around their 20px icon, centered",
-      nav.w === "26" &&
-        nav.h === "26" &&
-        nav.icon === "20" &&
-        icons.every(
-          (i) => i.join() === `${nav.w},${nav.h},${nav.icon},${nav.icon},3,3`,
-        ),
-      JSON.stringify({ icons, nav }),
-    );
-    // The hide button's arrow points right, to the edge a secondary side bar
-    // on the right sits on (VS Code's default): above the arrowhead only its
-    // bar shows, near the icon's right side (16.75 of its 20 units, the
-    // other side's spot mirrored at 3.25), against the button's own
-    // background.
-    const arrowAt = async () => {
-      const b = await box(q(HIDE));
-      const i = await box(q(`${HIDE} svg`));
-      const k = i.w / 20;
-      const [ground, l, r] = await colorsAt([
-        [b.x + 0.5, b.y + b.h / 2],
-        [i.x + 3.25 * k, i.y + 5.25 * k],
-        [i.x + 16.75 * k, i.y + 5.25 * k],
-      ]);
-      return { l: l !== ground, r: r !== ground };
-    };
-    const arrowR = await arrowAt();
-    check(
-      "hide: the arrow points to the right edge, its bar there",
-      arrowR.r && !arrowR.l,
-      JSON.stringify(arrowR),
-    );
-
-    // New session with no header button to press (renamed away here): the
-    // strip creates the session itself, as the header's fallback does.
-    const onScreen = () =>
-      json(
-        `({title:${q(TITLE)}&&${q(TITLE)}.textContent,card:window.__ccupSessionCards.rows.some(function(r){return r.active})})`,
+    // A new session, from the header's own button (the strip has none).
+    const newSession = () =>
+      ctx.evaluate(
+        `(function(){var b=${q(HEAD_NEW)};if(b)b.click();return!!b})()`,
       );
-    await ctx.evaluate(
-      `window.__heads=0;document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(${JSON.stringify(HEAD_NEW)});if(b)window.__heads++},true)`,
-    );
-    const icon = await json(
-      `(function(){var a=${q(NEW)}.querySelector("path"),b=${q(HEAD_NEW)};b=b&&b.querySelector("path");` +
-        `return{head:!!b,own:!!a&&!!b&&a.getAttribute("d")===b.getAttribute("d")}})()`,
-    );
-    check(
-      "new: the button wears the header's own New session icon",
-      icon.head && icon.own,
-      JSON.stringify(icon),
-    );
-    await ctx.evaluate(
-      `window.__head=${q(HEAD_NEW)};window.__head.setAttribute("aria-label","Renamed")`,
-    );
-    await click(center(await box(q(NEW))));
-    await ctx.sleep(400);
-    const lone = await onScreen();
-    await ctx.evaluate(
-      `window.__head.setAttribute("aria-label","New session")`,
-    );
-    check(
-      "new: with no header button the strip creates the session itself",
-      lone.title !== TITLES.A &&
-        !lone.card &&
-        (await ctx.evaluate("window.__heads")) === 0,
-      JSON.stringify(lone),
-    );
     const backToA = async () => {
       await clickCard("A");
       await until(
@@ -1524,27 +1296,6 @@ export async function run(ctx) {
       );
       await ctx.sleep(200);
     };
-    await backToA();
-    // With the header's button, a click presses it, and so does Enter on the
-    // focused button, once each.
-    await click(center(await box(q(NEW))));
-    await ctx.sleep(400);
-    const viaHead = await onScreen();
-    const heads1 = await ctx.evaluate("window.__heads");
-    await backToA();
-    await ctx.evaluate(`${q(NEW)}.focus()`);
-    await key("Enter", "Enter", 13);
-    await ctx.sleep(400);
-    const heads2 = await ctx.evaluate("window.__heads");
-    check(
-      "new: a click and Enter each press the header's own New session once",
-      heads1 === 1 &&
-        heads2 === 2 &&
-        viaHead.title !== TITLES.A &&
-        !viaHead.card,
-      JSON.stringify({ heads1, heads2, viaHead }),
-    );
-    await backToA();
 
     // A new session's card arrives once the session starts (its first
     // prompt sent), first and on screen: it slides in from just before the
@@ -1552,7 +1303,7 @@ export async function run(ctx) {
     // from where it showed (here with the strip scrolled two cards in, so
     // the reveal of the new card rides the same slide). Its turn ends
     // there, then A is back on screen.
-    await click(center(await box(q(NEW))));
+    await newSession();
     await until(
       `!window.__ccupSessionCards.rows.some(function(r){return r.active})&&!!${q(INPUT)}`,
     );
@@ -1611,42 +1362,6 @@ export async function run(ctx) {
     await ctx.evaluate(`window.__finish(window.__minted[0])`);
     await ctx.sleep(300);
     await backToA();
-
-    // Hide: the host is asked to hide the secondary side bar, and a host
-    // that answers the request as unknown gets the reload notice (here from
-    // the keyboard).
-    const hides = async (go) => {
-      const m0 = (await sent()).length;
-      await go();
-      await ctx.sleep(300);
-      const after = (await sent()).slice(m0);
-      return {
-        asked: after.filter((m) => m.type === "request:ccup_close_sidebar")
-          .length,
-        notes: after
-          .filter((m) => m.type === "request:show_notification")
-          .map((m) => m.message),
-      };
-    };
-    const hide1 = await hides(async () => click(center(await box(q(HIDE)))));
-    await ctx.evaluate(`window.__unknown.push("ccup_close_sidebar")`);
-    const hide2 = await hides(async () => {
-      await ctx.evaluate(`${q(HIDE)}.focus()`);
-      await key("Enter", "Enter", 13);
-    });
-    await ctx.evaluate(`window.__unknown.length=0`);
-    check(
-      "hide: a click asks the host to hide the secondary side bar",
-      hide1.asked === 1 && hide1.notes.length === 0,
-      JSON.stringify(hide1),
-    );
-    check(
-      "hide: a host without the request gets the reload notice, Enter pressing the button once",
-      hide2.asked === 1 &&
-        hide2.notes.length === 1 &&
-        hide2.notes[0] === RELOAD,
-      JSON.stringify(hide2),
-    );
 
     // A press keeps focus: the input box keeps it through a click on the
     // card of the session on screen, which does nothing else.
@@ -2139,9 +1854,9 @@ export async function run(ctx) {
       JSON.stringify({ s7, why, t7 }),
     );
 
-    // Keys: one tab stop; arrows move, Home and End reaching the buttons;
-    // Enter opens.
-    const ITEMS = JSON.stringify(`${CARD},${NEW},${HIDE}`);
+    // Keys: one tab stop; arrows move, Home and End reaching the first and
+    // the last card; Enter opens.
+    const ITEMS = JSON.stringify(CARD);
     const stops = await ctx.evaluate(
       `[].filter.call(document.querySelectorAll(${ITEMS}),function(b){return b.tabIndex===0}).length`,
     );
@@ -2150,7 +1865,7 @@ export async function run(ctx) {
     );
     const focused = () =>
       ctx.evaluate(
-        `(function(){var e=document.activeElement;return e.dataset.id||(e.matches(${JSON.stringify(NEW)})?"new":e.matches(${JSON.stringify(HIDE)})?"hide":"?")})()`,
+        `(function(){var e=document.activeElement;return e.dataset.id||"?"})()`,
       );
     const f0 = await focused();
     await key("ArrowLeft", "ArrowLeft", 37);
@@ -2167,19 +1882,20 @@ export async function run(ctx) {
       `[].map.call(document.querySelectorAll(${JSON.stringify(CARD)}),function(b){return b.dataset.id})`,
     );
     check(
-      "keys: one tab stop, on the session on screen, arrows move, Home and End reach the buttons",
+      "keys: one tab stop, on the session on screen, arrows move, Home and End reach the first and the last card",
       stops === 1 &&
         f0 === S.E &&
         f1 === order[Math.max(0, order.indexOf(S.E) - 1)] &&
-        f2 === "hide" &&
-        f3 === order[order.length - 1] &&
-        f4 === "new" &&
-        f5 === order[0],
+        f2 === order[order.length - 1] &&
+        f3 === order[order.length - 2] &&
+        f4 === order[0] &&
+        f5 === order[1],
       JSON.stringify({
         stops,
         f: [f0, f1, f2, f3, f4, f5].map((i) => LETTER[i] ?? i),
       }),
     );
+    await key("ArrowLeft", "ArrowLeft", 37);
     await key("Enter", "Enter", 13);
     const keyed = await until(
       `${q(TITLE)}&&${q(TITLE)}.textContent===${JSON.stringify(TITLES[LETTER[order[0]]])}`,
@@ -2282,17 +1998,14 @@ export async function run(ctx) {
     });
     await ctx.sleep(250);
     const after0 = sharesOk(await layout());
-    const cutAfter = await cutNow();
     check(
-      "shares: a scrolled strip that changes width keeps its first card in view, on the new boundary, its ends rounded",
+      "shares: a scrolled strip that changes width keeps its first card in view, on the new boundary",
       before0.ok &&
         before0.first === 1 &&
         after0.ok &&
         after0.first === 1 &&
-        after0.per !== before0.per &&
-        !cutAfter.l &&
-        !cutAfter.r,
-      JSON.stringify({ before0, after0, cutAfter }),
+        after0.per !== before0.per,
+      JSON.stringify({ before0, after0 }),
     );
 
     // Widths from a wide sidebar down to a narrow one (eight sessions by now,
@@ -2337,9 +2050,8 @@ export async function run(ctx) {
     await ctx.evaluate(
       `(function(){var t=[].slice.call(document.querySelectorAll(${ITEMS})).find(function(b){return b.tabIndex===0});t.focus()})()`,
     );
-    // End reaches the hide button, the last card just before it.
+    // End reaches the last card.
     await key("End", "End", 35);
-    await key("ArrowLeft", "ArrowLeft", 37);
     await key("Enter", "Enter", 13);
     await until(
       `!!${q(LIST)}.querySelector('[data-id="${lastId}"][data-active]')`,
@@ -2353,7 +2065,7 @@ export async function run(ctx) {
       );
     const before = await inView();
     // A new render (the next feed report) brings it back only if it moved or
-    // changed, so a scroll of your own stays.
+    // changed, so the strip stays where it was put.
     await ctx.evaluate(
       `window.__push({type:"session_states_update",sessions:[],activeSessionId:"",openSessionIds:[],unreadSessionKeys:[]})`,
     );
@@ -2368,9 +2080,8 @@ export async function run(ctx) {
     await ctx.evaluate(
       `(function(){var t=[].slice.call(document.querySelectorAll(${ITEMS})).find(function(b){return b.tabIndex===0});t.focus()})()`,
     );
-    // Home reaches the New session button, the first card just after it.
+    // Home reaches the first card.
     await key("Home", "Home", 36);
-    await key("ArrowRight", "ArrowRight", 39);
     await key("Enter", "Enter", 13);
     await until(
       `!!${q(LIST)}.querySelector('[data-id="${firstId}"][data-active]')`,
@@ -2378,7 +2089,7 @@ export async function run(ctx) {
     );
     await ctx.sleep(200);
     check(
-      "scroll: the card on screen comes into view when it changes, a scroll of your own stays otherwise",
+      "scroll: the card on screen comes into view when it changes, a render leaving the strip where it was otherwise",
       before === false && stays && (await inView()),
       JSON.stringify({ before, stays }),
     );
@@ -2389,6 +2100,157 @@ export async function run(ctx) {
       mobile: false,
     });
 
+    // Spring: a scroll of yours springs back to where the strip rested (here
+    // its start, the first card on screen) once you leave the strip alone
+    // for 2s: the pointer off it, the focus outside it. The pointer on it
+    // holds it, coming back before the wait ends holds it again, and leaving
+    // starts the wait over; a cursor hidden by typing counts as gone; a card
+    // pressed makes where it shows the new rest.
+    const SPRING_MS = 2000;
+    await ctx.sleep(300);
+    const LB = await box(q(LIST));
+    const sl = () => ctx.evaluate(`${q(LIST)}.scrollLeft`);
+    const near = (a, b) => Math.abs(a - b) < 1;
+    const onStrip = () =>
+      ctx.cdp("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: LB.x + LB.w / 2,
+        y: LB.y + LB.h / 2,
+      });
+    const offStrip = () =>
+      ctx.cdp("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: LB.x + LB.w / 2,
+        y: LB.y - 120,
+      });
+    // A turn of the wheel over the strip, a vertical one as a mouse sends,
+    // and the glide on to a card boundary that follows it.
+    const wheelOn = async () => {
+      await onStrip();
+      for (let i = 0; i < 12; i++) {
+        await ctx.cdp("Input.dispatchMouseEvent", {
+          type: "mouseWheel",
+          x: LB.x + LB.w / 2,
+          y: LB.y + LB.h / 2,
+          deltaX: 0,
+          deltaY: 40,
+        });
+        await ctx.sleep(30);
+      }
+      await ctx.sleep(600);
+      return sl();
+    };
+    const home0 = await sl();
+    const sp1 = await wheelOn();
+    await ctx.sleep(SPRING_MS + 700);
+    const sp2 = await sl();
+    check(
+      "spring: a scroll of yours stays while the pointer is on the strip",
+      sp1 > home0 + 1 && near(sp2, sp1),
+      JSON.stringify({ home0, sp1, sp2 }),
+    );
+    await offStrip();
+    await ctx.sleep(SPRING_MS - 600);
+    const sp3 = await sl();
+    await ctx.sleep(1300);
+    const sp4 = await sl();
+    check(
+      "spring: 2s after the pointer leaves, and not before, it springs back to where the strip rested",
+      near(sp3, sp1) && near(sp4, home0),
+      JSON.stringify({ home0, sp1, sp3, sp4 }),
+    );
+    // Back on the strip before the wait ends, and off it again.
+    const sp5 = await wheelOn();
+    await offStrip();
+    await ctx.sleep(1000);
+    await onStrip();
+    await ctx.sleep(SPRING_MS + 200);
+    const sp6 = await sl();
+    await offStrip();
+    await ctx.sleep(SPRING_MS + 700);
+    const sp7 = await sl();
+    check(
+      "spring: back on the strip before the wait ends holds it again, leaving starting the wait over",
+      sp5 > home0 + 1 && near(sp6, sp5) && near(sp7, home0),
+      JSON.stringify({ home0, sp5, sp6, sp7 }),
+    );
+    // A cursor hidden by typing (macOS hides it until the mouse moves, and
+    // the always-on hidden cursor watch leaves it hovering nothing) counts as
+    // gone, though it rests on the strip. The typing goes to a text box of
+    // the page's own, since the session on screen may hold a prompt in place
+    // of its input box, and a key adding no text is enough.
+    if (native.includes("/*ccup:hiddenCursor*/")) {
+      const sp8 = await wheelOn();
+      await ctx.evaluate(
+        `(function(){var i=document.createElement("input");i.id="ccup-probe-type";` +
+          `i.style.cssText="position:fixed;left:4px;top:4px;width:80px";document.body.appendChild(i);i.focus();return true})()`,
+      );
+      await key("ArrowRight", "ArrowRight", 39);
+      const hid = await ctx.evaluate(
+        `${q(BAR)}.hasAttribute("data-ccup-nohover")`,
+      );
+      await ctx.sleep(SPRING_MS + 700);
+      const sp9 = await sl();
+      await ctx.evaluate(`document.getElementById("ccup-probe-type").remove()`);
+      await offStrip();
+      await ctx.sleep(100);
+      check(
+        "spring: a cursor hidden by typing counts as gone, the strip springing back under it",
+        sp8 > home0 + 1 && hid && near(sp9, home0),
+        JSON.stringify({ home0, sp8, hid, sp9 }),
+      );
+    }
+    // The arrow keys move the focus along the cards and scroll the strip:
+    // it waits while the focus is on it, and springs back once it leaves
+    // (here by a blur, as a click elsewhere takes it). The page counts as
+    // focused here, so the focus leaving the strip is reported as it is in
+    // VS Code.
+    await ctx.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await ctx.evaluate(
+      `[].find.call(document.querySelectorAll(${JSON.stringify(CARD)}),function(b){return b.tabIndex===0}).focus()`,
+    );
+    for (let i = 0; i < 3; i++) await key("ArrowRight", "ArrowRight", 39);
+    await ctx.sleep(200);
+    const sp10 = await sl();
+    await ctx.sleep(SPRING_MS + 700);
+    const sp11 = await sl();
+    await ctx.evaluate(`document.activeElement.blur()`);
+    await ctx.sleep(SPRING_MS + 700);
+    const sp12 = await sl();
+    await ctx.cdp("Emulation.setFocusEmulationEnabled", { enabled: false });
+    check(
+      "spring: the arrow keys' scroll waits while the focus is on the strip, springing back once it leaves",
+      sp10 > home0 + 1 && near(sp11, sp10) && near(sp12, home0),
+      JSON.stringify({ home0, sp10, sp11, sp12 }),
+    );
+    // A card pressed after a scroll: where it shows is the strip's rest now,
+    // so nothing springs back once the pointer leaves.
+    const sp13 = await wheelOn();
+    const pressed = await ctx.evaluate(
+      `(function(){var L=${q(LIST)},r=L.getBoundingClientRect();return[].map.call(L.children,function(b){return b}).filter(function(b){` +
+        `var x=b.getBoundingClientRect();return x.left>=r.left-0.5&&x.right<=r.right+0.5&&!b.hasAttribute("data-active")})[0].dataset.id})()`,
+    );
+    await click(center(await box(q(`${CARD}[data-id="${pressed}"]`))));
+    await ctx.sleep(400);
+    await offStrip();
+    await ctx.sleep(SPRING_MS + 700);
+    const sp14 = await sl();
+    check(
+      "spring: a card pressed after a scroll makes where it shows the strip's rest, nothing springing back",
+      sp13 > home0 + 1 && near(sp14, sp13),
+      JSON.stringify({
+        home0,
+        sp13,
+        pressed: LETTER[pressed] ?? pressed,
+        sp14,
+      }),
+    );
+    await ctx.cdp("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: 5,
+      y: 5,
+    });
+
     // Blank: a new session that Claude Code names before any prompt (the
     // view takes a session's id from the first system message the CLI sends
     // it, here one the stub sends at launch) holds no conversation yet, so it
@@ -2396,7 +2258,7 @@ export async function run(ctx) {
     // prompt brings its card in, first and on screen, sliding in. Last before
     // the reload, which forgets the session again.
     await ctx.evaluate(`window.__early=[];true`);
-    await click(center(await box(q(NEW))));
+    await newSession();
     const named = await until(
       `window.__early.length===1&&window.__sent.some(function(m){return m.type==="request:update_session_state"&&m.sessionId===window.__early[0]})`,
       5000,
@@ -2480,7 +2342,7 @@ export async function run(ctx) {
           `title:b.lastChild.textContent,pending:b.getAttribute("data-pending")}})`,
       );
     const startDraft = async (text) => {
-      await click(center(await box(q(NEW))));
+      await newSession();
       await until(
         `!window.__ccupSessionCards.rows.some(function(r){return r.active})&&!!${q(INPUT)}`,
       );
@@ -2625,7 +2487,7 @@ export async function run(ctx) {
 
     // Look: the line form (compact density, or no modern UI) draws the tab's
     // blue accent along the bottom edge of the card on screen, inset by its
-    // rounded corners (A's right one here, its left joining New session, as
+    // rounded corners (A's right one here, its left at the strip's end, as
     // checked next), and the seamless form (default density) draws none.
     // Both keep the card in the chat's background.
     const paint = (k) =>
@@ -2649,43 +2511,31 @@ export async function run(ctx) {
         lineCorner !== "rgb(0, 120, 212)",
       JSON.stringify({ line, lineMid, lineCorner }),
     );
-    // A, first since the send, sits right after the New session button, in
-    // the band's rounded end: the chat all around it there, nothing of the
-    // strip between the two, the blue line stopping short of the corner.
+    // A, first since the send, sits at the strip's left end, the view's own:
+    // its top corner joins the chat above, and its bottom one rounds off
+    // over the strip there, as every card's does, with no clip in this look
+    // to round the view's corner.
     const lead = await json(
-      `(function(){var b=${cardEl("A")},n=${q(NEW)};return{first:b===b.parentNode.firstElementChild,` +
-        `corner:getComputedStyle(b).borderBottomLeftRadius,` +
-        `gap:b.getBoundingClientRect().left-n.getBoundingClientRect().right}})()`,
+      `(function(){var b=${cardEl("A")},r=b.getBoundingClientRect();return{first:b===b.parentNode.firstElementChild,` +
+        `corner:getComputedStyle(b).borderBottomLeftRadius,x:r.left}})()`,
     );
-    const [leadTop, leadButton, leadCorner, leadLine, leadFoot] =
-      await (async () => {
-        const b = await box(cardEl("A"));
-        return colorsAt([
-          [b.x + 0.5, b.y + 0.5],
-          [b.x - 0.5, b.y + 0.5],
-          [b.x + 0.1, b.b - 2.5],
-          [b.x + 0.5, b.b - 0.5],
-          [b.x - 0.5, b.b + 0.5],
-        ]);
-      })();
+    const [leadTop, leadCorner, leadLine] = await (async () => {
+      const b = await box(cardEl("A"));
+      return colorsAt([
+        [b.x + 0.5, b.y + 0.5],
+        [b.x + 0.1, b.b - 2.5],
+        [b.x + 0.5, b.b - 0.5],
+      ]);
+    })();
     check(
-      "look: the card on screen first sits in the band's rounded end, the chat all around it",
+      "look: the card on screen first sits at the strip's left end, the view's, joining the chat at its top corner",
       lead.first &&
-        Math.abs(lead.gap) < 0.6 &&
+        Math.abs(lead.x) < 0.6 &&
         lead.corner === "8px" &&
         leadTop === CHAT &&
-        leadButton === CHAT &&
-        leadCorner === CHAT &&
-        leadLine === CHAT &&
-        leadFoot === CHAT,
-      JSON.stringify({
-        lead,
-        leadTop,
-        leadButton,
-        leadCorner,
-        leadLine,
-        leadFoot,
-      }),
+        leadCorner === STRIP &&
+        leadLine === STRIP,
+      JSON.stringify({ lead, leadTop, leadCorner, leadLine }),
     );
     await ctx.shot("session-cards-line");
     await fetch(base + "__look/seamless");
@@ -2713,80 +2563,61 @@ export async function run(ctx) {
       seat.h === 24 && seat.ch === 24 && Math.abs(seat.edge) < 0.6,
       JSON.stringify(seat),
     );
-    // There VS Code clips the webview to its 8px radius, so the strip's ends
-    // keep 8px in, over the chat's background, and its corners stay square:
-    // the buttons' chat background at its ends, and the band of cards
-    // rounding off at both of its own, the chat beyond its corners (A, the
-    // card on screen, first on the left). The clip is emulated by a box over
-    // the whole view with those corners, its shadow painting what falls
-    // outside them in a color nothing else uses, and the view's own corner
-    // shows that it took.
+    // There VS Code clips the webview to its 8px radius, and the strip runs
+    // end to end under that clip, its own ends square: the clip rounds the
+    // view's corners, and the card on screen at the left end (A) rounds off
+    // on the clip's own curve, so no sliver of the strip shows between the
+    // two, the card's color just inside the curve and the clip just outside
+    // it. The clip is emulated by a box over the whole view with those
+    // corners, its shadow painting what falls outside them in a color nothing
+    // else uses, and the view's own corner shows that it took.
     const ends = await json(
-      `(function(){var e=${q(BAR)},b=e.getBoundingClientRect(),s=getComputedStyle(e),` +
-        `n=${q(NEW)}.getBoundingClientRect(),h=${q(HIDE)}.getBoundingClientRect();` +
-        `return{left:b.left,right:innerWidth-b.right,x:b.x,r:b.right,b:b.bottom,w:innerWidth,h:innerHeight,` +
-        `nr:n.right,hx:h.left,radius:s.borderBottomLeftRadius+" "+s.borderBottomRightRadius}})()`,
+      `(function(){var b=${q(BAR)}.getBoundingClientRect(),a=${cardEl("A")}.getBoundingClientRect();` +
+        `return{left:b.left,right:innerWidth-b.right,w:innerWidth,h:innerHeight,ax:a.left,ab:a.bottom}})()`,
     );
+    const ends1 = await bandCorners();
     const CLIPPED = "rgb(255, 0, 255)";
     await ctx.evaluate(
       `(function(){var d=document.createElement("div");d.id="ccup-clip";` +
         `d.style.cssText="position:fixed;inset:0;border-radius:8px;box-shadow:0 0 0 64px #f0f;pointer-events:none;z-index:2147483647";` +
         `document.body.appendChild(d)})()`,
     );
-    const [viewCorner, endLeft, endRight, pastEnd, bandLeft, bandRight] =
-      await colorsAt([
-        [ends.w - 0.5, ends.h - 0.5],
-        [ends.x + 0.5, ends.b - 0.5],
-        [ends.r - 0.5, ends.b - 0.5],
-        [ends.r + 4, ends.b - 4],
-        [ends.nr + 0.5, ends.b - 0.5],
-        [ends.hx - 0.5, ends.b - 0.5],
-      ]);
+    // Points on the corner's diagonal, 7 and 9.5px out from the center the
+    // clip's 8px curve and the card's share.
+    const diag = (d) => [8 - d / Math.SQRT2, ends.h - 8 + d / Math.SQRT2];
+    const [viewCorner, clipIn, clipOut, bandFoot] = await colorsAt([
+      [ends.w - 0.5, ends.h - 0.5],
+      diag(7),
+      diag(9.5),
+      [ends.w * 0.75, ends.h - 0.5],
+    ]);
     await ctx.shot("session-cards-seamless-clip");
     await ctx.evaluate(`document.getElementById("ccup-clip").remove()`);
     check(
-      "look: default keeps the strip's ends 8px in, its corners square under VS Code's rounded clip",
-      Math.abs(ends.left - 8) < 0.6 &&
-        Math.abs(ends.right - 8) < 0.6 &&
-        ends.radius === "0px 0px" &&
+      "look: default runs the strip end to end under VS Code's rounded clip, its own ends square",
+      Math.abs(ends.left) < 0.6 &&
+        Math.abs(ends.right) < 0.6 &&
+        ends1 === SQUARE &&
         viewCorner === CLIPPED &&
-        endLeft === CHAT &&
-        endRight === CHAT &&
-        pastEnd === CHAT &&
-        bandLeft === CHAT &&
-        bandRight === CHAT,
-      JSON.stringify({
-        ends,
-        viewCorner,
-        endLeft,
-        endRight,
-        pastEnd,
-        bandLeft,
-        bandRight,
-      }),
+        bandFoot === STRIP,
+      JSON.stringify({ ends, ends1, viewCorner, bandFoot }),
+    );
+    check(
+      "look: the card on screen at the strip's end rounds off on the clip's own curve, no sliver of the strip between",
+      Math.abs(ends.ax) < 0.6 &&
+        Math.abs(ends.ab - ends.h) < 0.6 &&
+        clipIn === CHAT &&
+        clipOut === CLIPPED,
+      JSON.stringify({ ax: ends.ax, ab: ends.ab, clipIn, clipOut }),
     );
     await ctx.shot("session-cards-seamless");
-    // A secondary side bar on the left (the primary moved right): the arrow
-    // points left, its bar near the button's left side, with the same tip.
-    await fetch(base + "__look/lineLeft");
-    await boot();
-    await ctx.sleep(400);
-    await away();
-    const arrowL = await arrowAt();
-    const tipL = await ctx.evaluate(`${q(HIDE)}.dataset.tip`);
-    check(
-      "hide: on the left the arrow points to the left edge, with the same tip",
-      arrowL.l && !arrowL.r && tipL === HIDE_TIP,
-      JSON.stringify({ arrowL, tipL }),
-    );
     await fetch(base + "__look/line");
 
     // Outside: the view framed by the page around it, an editor there
     // holding the focus. A card pressed from the editor brings the focus into
-    // the view and to the input box of the session it opens here, the card
-    // on screen to its own, New session to the new session's; a session open
-    // in an editor tab is left to that tab (which the host focuses), the view
-    // taking nothing. Within the view a press leaves the focus to Claude Code
+    // the view and to the input box of the session it opens here, and the
+    // card on screen to its own; a session open in an editor tab is left to
+    // that tab (which the host focuses), the view taking nothing. Within the view a press leaves the focus to Claude Code
     // as before: into the input box of the session it opens, unless a text
     // box of the view's own holds it. The headless page counts as focused
     // from here on, so the frame's document.hasFocus() follows where the
@@ -2896,27 +2727,6 @@ export async function run(ctx) {
           (m) => m.type === "request:open_in_editor" && m.sessionId === S.C,
         ).length === 1,
       JSON.stringify({ out3, sent3 }),
-    );
-    await toEditor();
-    await vx(
-      `window.__heads=0;document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(${JSON.stringify(HEAD_NEW)});if(b)window.__heads++},true);true`,
-    );
-    await click(center(await vbox(q(NEW))));
-    await vuntil(
-      `!(${q(TITLE)}&&${q(TITLE)}.textContent===${JSON.stringify(TITLES.B)})`,
-    );
-    await ctx.sleep(400);
-    const out4 = await where();
-    const heads = await vx("window.__heads");
-    check(
-      "outside: New session pressed from the editor opens the new session, the focus in its input box",
-      heads === 1 &&
-        out4.title !== TITLES.B &&
-        !out4.card &&
-        out4.page === "view" &&
-        out4.has &&
-        out4.input,
-      JSON.stringify({ heads, out4 }),
     );
     // Within the view: from the input box, the session a card opens takes
     // the focus into its own, as Claude Code leaves it.
@@ -3505,7 +3315,8 @@ export async function run(ctx) {
     );
     check("no error surfaced", !err, err.slice(0, 200));
 
-    // The new look: the buttons' icons and New session.
+    // The new look: the strip end to end with no button, and the cards'
+    // corners on the radius VS Code gives the secondary side bar's card.
     if (
       hasLook &&
       check("look: the patcher builds the strip in the new look", !!lookJs)
@@ -3513,81 +3324,67 @@ export async function run(ctx) {
       await fetch(base + "__look/newLook");
       const lookUp = !!(await boot("?look=new"));
       await ctx.sleep(400);
-      const ADD = native
-        .match(/[{,]Add:([\w$]+)\.master16[,}]/)?.[1]
-        ?.replace(/\$/g, "\\$");
-      const addD = ADD
-        ? native.match(
-            new RegExp(
-              `(?<![\\w$.])${ADD}=\\{name:"[^"]*",master16:\\[\\{d:"([^"]*)"`,
-            ),
-          )?.[1]
-        : undefined;
-      // Each icon's size, its line weight in px (a computed stroke-width
-      // may read "calc(1.5625px)"), and the send button's icon's size, at
-      // the stub's 13px chat and at 15.25px, where the look's icons grow.
-      const measure = () =>
-        json(
-          `(function(){var r=function(sel){var s=document.querySelector(sel+" svg"),p=s&&s.querySelector("path"),b=s&&s.getBoundingClientRect();` +
-            `return s&&{w:b.width,h:b.height,vb:s.viewBox.baseVal.width,sw:parseFloat((getComputedStyle(p).strokeWidth.match(/[\\d.]+/)||[])[0]),d:p.getAttribute("d"),icon:s.getAttribute("data-icon")}};` +
-            `var send=document.querySelector('[class*="sendButton_"] svg');` +
-            `return{look:document.body.dataset.look,n:r(${JSON.stringify(NEW)}),h:r(${JSON.stringify(HIDE)}),` +
-            `send:send?send.getBoundingClientRect().width:null,head:!!document.querySelector(${JSON.stringify(HEAD_NEW)})}})()`,
-        );
-      const icons = await measure();
-      await ctx.evaluate(
-        `document.documentElement.style.setProperty("--vscode-chat-font-size","15.25px")`,
+      const geo = await json(
+        `(function(){var b=${q(BAR)},r=b.getBoundingClientRect(),L=${q(LIST)}.getBoundingClientRect();` +
+          `return{look:document.body.dataset.look,left:r.left,right:innerWidth-r.right,band:[L.left-r.left,r.right-L.right],` +
+          `buttons:b.querySelectorAll("button:not(.ccup-card)").length}})()`,
       );
-      await ctx.sleep(300);
-      const big = await measure();
-      await ctx.evaluate(
-        `document.documentElement.style.removeProperty("--vscode-chat-font-size")`,
-      );
-      await ctx.sleep(300);
-      const line = (i) => (i ? (i.sw * i.w) / i.vb : 0);
-      const atSend = (m) =>
-        m.send !== null &&
-        [m.n, m.h].every(
-          (i) =>
-            i &&
-            i.icon === "regular" &&
-            Math.abs(i.w - m.send) < 0.1 &&
-            Math.abs(i.h - m.send) < 0.1,
-        );
       check(
-        "look: both buttons draw their icons at the send button's icon size, which grows with the chat's",
+        "look: the strip spans the view end to end, no button beside the cards",
         lookUp &&
-          icons.look === "new" &&
-          atSend(icons) &&
-          atSend(big) &&
-          big.send > icons.send,
-        JSON.stringify({ at13: icons, at15: big }),
+          geo.look === "new" &&
+          Math.abs(geo.left) < 0.6 &&
+          Math.abs(geo.right) < 0.6 &&
+          Math.abs(geo.band[0]) < 0.6 &&
+          Math.abs(geo.band[1]) < 0.6 &&
+          geo.buttons === 0,
+        JSON.stringify(geo),
       );
+      // The card on screen's bottom corner and shoulder, an idle card's
+      // corner, and the card on screen's square top, with VS Code's radii
+      // set on the view as VS Code sets them: the secondary side bar's and
+      // its large one, the large one alone, or neither. Claude Code's own
+      // large radius, the input box's, is set apart throughout, which the
+      // cards no longer take.
+      const radiusWith = async (vars) => {
+        const all = { "--corner-radius-large": "11px", ...vars };
+        await ctx.evaluate(
+          `(function(){var s=document.documentElement.style;` +
+            Object.entries(all)
+              .map(
+                ([k, v]) =>
+                  `s.setProperty(${JSON.stringify(k)},${JSON.stringify(v)});`,
+              )
+              .join("") +
+            `return true})()`,
+        );
+        await ctx.sleep(100);
+        const r = await ctx.evaluate(
+          `(function(){var A=${cardEl("A")},C=document.querySelector(${JSON.stringify(`${CARD}:not([data-active])`)});` +
+            `return[getComputedStyle(A).borderBottomLeftRadius,getComputedStyle(A,"::before").width,` +
+            `getComputedStyle(C).borderTopLeftRadius,getComputedStyle(A).borderTopLeftRadius].join(" ")})()`,
+        );
+        await ctx.evaluate(
+          `(function(){var s=document.documentElement.style;` +
+            Object.keys(all)
+              .map((k) => `s.removeProperty(${JSON.stringify(k)});`)
+              .join("") +
+            `return true})()`,
+        );
+        return r;
+      };
+      const rBar = await radiusWith({
+        "--vscode-secondarySideBar-cornerRadius": "5px",
+        "--vscode-cornerRadius-large": "6px",
+      });
+      const rLarge = await radiusWith({ "--vscode-cornerRadius-large": "6px" });
+      const rNone = await radiusWith({});
       check(
-        "look: both icons take the look's line weight",
-        Math.abs(line(icons.n) - line(icons.h)) < 0.02 && line(icons.n) > 0,
-        `${line(icons.n).toFixed(3)} ${line(icons.h).toFixed(3)}`,
-      );
-      check(
-        "look: New session wears the look's own Add icon",
-        !!addD && icons.n?.d === addD,
-        `${icons.n?.d} / ${addD}`,
-      );
-      const before = await shownTitle();
-      await ctx.evaluate(
-        `window.__heads=0;document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(${JSON.stringify(HEAD_NEW)});if(b)window.__heads++},true)`,
-      );
-      await click(center(await box(q(NEW))));
-      await ctx.sleep(500);
-      const after = await shownTitle();
-      check(
-        icons.head
-          ? "look: New session presses the header's own button"
-          : "look: with no header button (2.1.339 on), New session starts a new session itself",
-        before === TITLES.A &&
-          after !== TITLES.A &&
-          (await ctx.evaluate("window.__heads")) === (icons.head ? 1 : 0),
-        JSON.stringify({ before, after, head: icons.head }),
+        "look: the cards' corners and shoulders take the secondary side bar's radius, else VS Code's large one, else 8px, never the input box's",
+        rBar === "5px 5px 5px 0px" &&
+          rLarge === "6px 6px 6px 0px" &&
+          rNone === "8px 8px 8px 0px",
+        JSON.stringify({ rBar, rLarge, rNone }),
       );
       await ctx.shot("session-cards-look");
       await fetch(base + "__look/line");

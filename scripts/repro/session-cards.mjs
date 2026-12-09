@@ -142,10 +142,14 @@
 //   empty     with no session to show the strip stays hidden and the input
 //             box keeps its native 16px
 //   look      in the new look (newLook.css, Claude Code 2.1.333 and later),
-//             the strip spans the view end to end with no button, and the
-//             cards' corners, the card on screen's shoulders included, take
-//             the radius VS Code gives the secondary side bar's card, else
-//             its large radius, else 8px, rather than the input box's
+//             the strip spans the view end to end with no button, its cards
+//             as tall as a row of the look's own Session history dropdown,
+//             their titles in the look's secondary text size, as their tips,
+//             one more whole card in view for every 300px as ever, the input
+//             box 8px above the strip, and the cards' corners, the card on
+//             screen's shoulders included, take the radius VS Code gives the
+//             secondary side bar's card, else its large radius, else 8px,
+//             rather than the input box's
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -3339,6 +3343,77 @@ export async function run(ctx) {
           Math.abs(geo.band[1]) < 0.6 &&
           geo.buttons === 0,
         JSON.stringify(geo),
+      );
+      // A step up for reading: each card as tall as a row of the look's own
+      // Session history dropdown (the chat's font size and 15px more, 28px
+      // at the least), its title in the look's secondary text size (as its
+      // tip, the look's own, takes it), at the stub's 13px chat font and the
+      // user's 15.25px; the band that and its groove here (the compact
+      // form); and still one more whole card in view for every 300px.
+      const lookSize = async (px) => {
+        await ctx.evaluate(
+          px
+            ? `document.documentElement.style.setProperty("--vscode-chat-font-size","${px}px")`
+            : `document.documentElement.style.removeProperty("--vscode-chat-font-size")`,
+        );
+        await ctx.sleep(150);
+        return json(
+          `(function(){var c=${q(CARD)},l=c.lastChild,b=${q(LIST)}.getBoundingClientRect(),p=document.createElement("span");` +
+            `p.style.fontSize="var(--app-font-size-secondary)";document.body.appendChild(p);var sec=getComputedStyle(p).fontSize;p.remove();` +
+            `return{h:c.getBoundingClientRect().height,band:b.height,text:getComputedStyle(l).fontSize,sec:sec}})()`,
+        );
+      };
+      const z13 = await lookSize(0);
+      const z15 = await lookSize(15.25);
+      await showCard("B");
+      await ctx.sleep(50);
+      await ctx.cdp("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        ...center(await box(cardEl("B"))),
+      });
+      const tipSize = await until(
+        `(function(){var t=[].find.call(document.querySelectorAll(".ccup-hover-tip"),function(e){return e.style.display==="block"});` +
+          `return t&&getComputedStyle(t).fontSize})()`,
+        1500,
+      );
+      await ctx.cdp("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: 5,
+        y: 5,
+      });
+      await lookSize(0);
+      check(
+        "look: cards as tall as the look's own session rows, titles in its secondary text size, as their tips",
+        z13.h === 28 &&
+          z13.band === 29 &&
+          z13.text === "12px" &&
+          z13.text === z13.sec &&
+          Math.abs(z15.h - 30.25) < 0.01 &&
+          Math.abs(z15.band - 31.25) < 0.01 &&
+          z15.text === z15.sec &&
+          Math.abs(parseFloat(z15.text) - (15.25 * 12) / 13) < 0.01 &&
+          tipSize === z15.text,
+        JSON.stringify({ z13, z15, tipSize }),
+      );
+      const shL = sharesOk(await layout());
+      check(
+        "look: at 420px still two whole cards in view, each half the strip",
+        shL.ok && shL.K === 2,
+        JSON.stringify(shL),
+      );
+      // The input box 8px above the strip, clear, the look's own room below
+      // the box set to that.
+      const gapL = await json(
+        `(function(){var b=${q(BAR)}.getBoundingClientRect(),c=${q(BOX)},f=c.querySelector("fieldset");` +
+          `return{gap:b.top-c.getBoundingClientRect().bottom,box:f?b.top-f.getBoundingClientRect().bottom:null,` +
+          `below:getComputedStyle(c).getPropertyValue("--below-box").trim()}})()`,
+      );
+      check(
+        "look: the input box sits 8px above the strip, the look's own room below the box the same",
+        Math.abs(gapL.gap - 8) < 0.6 &&
+          (gapL.box === null || Math.abs(gapL.box - 8) < 0.6) &&
+          gapL.below === "8px",
+        JSON.stringify(gapL),
       );
       // The card on screen's bottom corner and shoulder, an idle card's
       // corner, and the card on screen's square top, with VS Code's radii

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, the session cards (`newLook.chatSessionCards`) are taller, sit further below the input box, and size their titles with `chat.fontSize` as the look's other small text does.
+
 ## 1.8.8
 
 - In the new look, pressing a text-only response's Show raw Markdown button (`newLook.chatRawMarkdownButton`) leaves the button and the response's copy and bookmark buttons where they are, and the response's raw Markdown, or the response rendered again, extends upward from them.

@@ -15478,16 +15478,31 @@ const SCARD_STORE_CAP = 200;
 // 18 to 42 title characters at 13px past its 32px of padding and circle.
 const SCARD_MAX = 100;
 const SCARD_CARD_MAX = 300;
-// A card's height, Claude Code's own for an attachment card in the input box
-// (an image or a file above the text): the chat's font size and 11px more,
-// so the cards follow chat.fontSize as those do (24px at the default 13px).
+// A card's height and its text's size. In the old look the height is Claude
+// Code's own for an attachment card in the input box (an image or a file
+// above the text): the chat's font size and 11px more, so the cards follow
+// chat.fontSize as those do (24px at the default 13px), over the editor
+// tab's text size (fontSize.body1). The new look takes a step up on both,
+// for reading: the height of a row in its own Session history dropdown (the
+// chat's font size and 15px more, 28px at the least), and its secondary
+// text size (12/13 of the chat's), which the cards' tips take too.
+const SCARD_CARD_H: Record<Look, string> = {
+  old: "calc(var(--vscode-chat-font-size,13px) + 11px)",
+  new: "max(28px,var(--vscode-chat-font-size,13px) + 15px)",
+};
+const SCARD_TEXT: Record<Look, string> = {
+  old: "var(--vscode-fontSize-body1,var(--vscode-font-size,13px))",
+  new: "var(--app-font-size-secondary,calc(var(--vscode-chat-font-size,13px) * 12 / 13))",
+};
 // The strip spans the sidebar's whole width and sits on its bottom edge,
-// SCARD_GAP below the input box. That is the band the buttons above the box
-// keep (see FLOAT_TOP): 8px in the old look, whose focused box rings 3px out
-// into it, and the 5px left clear there in the new look, whose box has no
-// ring.
-const SCARD_CARD_H = "calc(var(--vscode-chat-font-size,13px) + 11px)";
-const SCARD_GAP: Record<Look, number> = { old: 8, new: 5 };
+// SCARD_GAP below the input box: 8px in the old look, whose focused box
+// rings 3px out into it, and 8px clear in the new look, whose box has no
+// ring, a step more than the 5px band the buttons above the box keep (see
+// FLOAT_TOP), as the look itself keeps 8px below the box in a small view.
+// There it is also the look's own room below the box (--below-box), into
+// which the look draws the backdrop behind the box and, where room is short,
+// the foot of a tall permission card, so both stop at the strip.
+const SCARD_GAP: Record<Look, number> = { old: 8, new: 8 };
 // The cards' corner radius, which the card on screen's shoulders take too:
 // in the old look the input box's, and in the new look the side bar's own,
 // the radius VS Code gives the secondary side bar's card
@@ -16597,7 +16612,7 @@ function ccupSessionCardsWeb(
 // without the modern UI, do the same. These settings are read, never
 // written, at patch time, so a change to either re-applies (see
 // Patcher.register) and asks for a webview refresh. The card height needs
-// neither, being the webview's own CSS (SCARD_CARD_H).
+// neither, being the webview's own CSS (SCARD_CARD_H, SCARD_TEXT).
 export type ScardLook = "seamless" | "line";
 export const SCARD_LOOK_KEYS = [
   "window.density.layout",
@@ -16616,12 +16631,12 @@ function scardLook(): ScardLook {
 }
 
 // The strip's stylesheet: the band of cards across the sidebar's whole
-// width, end to end as the editor's tab row spans its group, each card an
-// attachment card's height (SCARD_CARD_H), in the connected tab row's
-// background, groove included, scrolling sideways with no scrollbar of its
-// own. The band's own ends are square: where it meets the bar's edges,
-// VS Code's floating panel rounds the view's bottom corners (at the default
-// density), as an editor group rounds its tab row's. Cards with a leading
+// width, end to end as the editor's tab row spans its group, each card
+// SCARD_CARD_H tall, in the connected tab row's background, groove
+// included, scrolling sideways with no scrollbar of its own. The band's
+// own ends are square: where it meets the bar's edges, VS Code's floating
+// panel rounds the view's bottom corners (at the default density), as an
+// editor group rounds its tab row's. Cards with a leading
 // state circle (in the card's own color a hollow ring while the session is
 // idle, and filled and still while its input box holds a draft or the
 // session on screen waits on you, as an editor tab's dot for unsaved changes
@@ -16643,8 +16658,7 @@ function scardLook(): ScardLook {
 // Scrolled out of view, the card on screen has no shoulders, which would
 // reach into the end card. A card sliding ahead of others to a new place
 // goes over them, in the strip's own color unless it is the card on screen,
-// so their titles never show through it. The text takes the editor tab's
-// size (fontSize.body1).
+// so their titles never show through it. The text takes SCARD_TEXT.
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
@@ -16666,11 +16680,11 @@ function scardCss(chat: string, look: ScardLook): string {
       ? `;background-image:linear-gradient(${tab("activeBorderTop", "var(--vscode-focusBorder)")},${tab("activeBorderTop", "var(--vscode-focusBorder)")});background-repeat:no-repeat;background-position:50% 100%;background-size:calc(100% - 2 * var(--ccup-card-r)) 1px`
       : "";
   return (
-    `.ccup-cards{--ccup-card-r:${SCARD_R[settingsLook]};--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H};position:relative;display:flex;flex:none;box-sizing:border-box;width:100%;height:${band};margin:0;padding:0}` +
+    `.ccup-cards{--ccup-card-r:${SCARD_R[settingsLook]};--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H[settingsLook]};position:relative;display:flex;flex:none;box-sizing:border-box;width:100%;height:${band};margin:0;padding:0}` +
     ".ccup-cards[hidden]{display:none}" +
     `.ccup-cards-scroll{position:relative;display:flex;flex:1 1 auto;min-width:0;height:${band};overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;background:${strip}}` +
     ".ccup-cards-scroll::-webkit-scrollbar{display:none}" +
-    `.ccup-card{position:relative;display:flex;align-items:center;gap:6px;flex:0 0 var(--ccup-card-w,auto);width:var(--ccup-card-w,auto);height:var(--ccup-card-h);box-sizing:border-box;margin:0;padding:0 10px 0 8px;border:none;border-radius:var(--ccup-card-r);background:transparent;color:${grey};font-family:var(--vscode-font-family);font-size:var(--vscode-fontSize-body1,var(--vscode-font-size,13px));line-height:var(--ccup-card-h);text-align:left;cursor:pointer;outline:none}` +
+    `.ccup-card{position:relative;display:flex;align-items:center;gap:6px;flex:0 0 var(--ccup-card-w,auto);width:var(--ccup-card-w,auto);height:var(--ccup-card-h);box-sizing:border-box;margin:0;padding:0 10px 0 8px;border:none;border-radius:var(--ccup-card-r);background:transparent;color:${grey};font-family:var(--vscode-font-family);font-size:${SCARD_TEXT[settingsLook]};line-height:var(--ccup-card-h);text-align:left;cursor:pointer;outline:none}` +
     ".ccup-card-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
     ".ccup-card-dot{flex:none;box-sizing:border-box;width:8px;height:8px;border:1.5px solid currentColor;border-radius:50%;background:transparent}" +
     ".ccup-card[data-ongoing] .ccup-card-dot,.ccup-card[data-draft] .ccup-card-dot{background:currentColor}" +
@@ -16689,7 +16703,7 @@ function scardCss(chat: string, look: ScardLook): string {
     `.ccup-card[data-active]::after{left:100%;-webkit-mask:${shoulder("100% 100%")};mask:${shoulder("100% 100%")}}` +
     ".ccup-card[data-active][data-away]::before,.ccup-card[data-active][data-away]::after{display:none}" +
     ".ccup-card:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}" +
-    `[data-ccup-cards] .inputContainer_${chat}{bottom:${SCARD_GAP[settingsLook]}px}` +
+    `[data-ccup-cards] .inputContainer_${chat}{${settingsLook === "new" ? `--below-box:${SCARD_GAP.new}px;` : ""}bottom:${SCARD_GAP[settingsLook]}px}` +
     hoverTipCss()
   );
 }

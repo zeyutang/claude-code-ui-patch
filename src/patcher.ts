@@ -3647,14 +3647,16 @@ export function hiddenCursorWebview(
 // conversation to the OS trash, except the row of the session its view shows.
 //
 // The webview half (sessionDelete) is one fragment in the row component: a
-// sibling element right after the unarchive button in the actions span, built
-// from that button's own jsx factory and class-map members, with Heroicons'
-// trash beside the set's archive and unarchive icons. It renders where the
-// list hands the row an archive or an unarchive handler (a local row; the Web
-// tab passes neither) and the session has an id. A first click arms it: the
-// row's other buttons hide, and the icon gives way to a bold red "sure?" (as
-// on last turn delete's button) flush with the right edge of the row's button
-// group, and leaving the button or its focus disarms it. A second click sends
+// sibling element in the actions span, built from the unarchive button's own
+// jsx factory and class-map members. In the old look it follows the unarchive
+// button, with Heroicons' trash beside the set's archive and unarchive icons.
+// In the new look it leads the span, left of rename, and draws the bundle's
+// own trash icon, the one the look's queued messages show. It renders where
+// the list lets the row archive or unarchive (a local row; the Web tab lets it
+// do neither) and the session has an id. A first click arms it: the row's
+// other buttons hide, and the icon gives way to a bold red "sure?" (as on last
+// turn delete's button) flush with the edge of the row's button group on the
+// button's side, and leaving the button or its focus disarms it. A second click sends
 // {type:"delete_session",sessionId,title,confirmed:true} through the
 // session's connectionProvider, the shared transport, without the per-session
 // listener wiring getConnection would add to a row that is about to go, and
@@ -3718,14 +3720,28 @@ const sdelEdit = (marker: string, e: Edit): Edit => ({
 });
 const sdelStrip = (c: string): string => c.replace(SDEL_FRAG_RE, "");
 
-// The props the session row destructures, and how far ahead of one its
-// function keyword may sit.
-const SDEL_ROW_KEYS = ["session", "isActive", "onArchive", "onUnarchive"];
+// The session row's props, in either of its shapes: the props gating its
+// archive and unarchive buttons and, since Claude Code 2.1.341, the ref whose
+// current object holds the handlers. Through 2.1.340 the gates are the
+// handlers themselves, `onArchive` and `onUnarchive`, and a button's click
+// calls `<gate>(session)`; since 2.1.341 they are flags, `canArchive` and
+// `canUnarchive`, and the click calls `<actions>.current?.onArchive(session)`
+// or `...onUnarchive(session)`. A shape's last gate is its token, and the
+// row's function keyword sits at most SDEL_PARAMS_REACH ahead of it.
+interface SdelRowShape {
+  archive: string;
+  unarchive: string;
+  actions?: string;
+}
+const SDEL_ROW_SHAPES: SdelRowShape[] = [
+  { archive: "onArchive", unarchive: "onUnarchive" },
+  { archive: "canArchive", unarchive: "canUnarchive", actions: "actions" },
+];
 const SDEL_PARAMS_REACH = 2000;
 // How far ahead of a member token its class may start (the comms base class
 // alone spans about 145KB).
 const SDEL_CLASS_REACH = 400000;
-// Heroicons' outline trash, the set the row's archive and unarchive icons
+// Heroicons' outline trash, the set the old look's archive and unarchive icons
 // come from (the bundle ships the same path for its own trash icon).
 const SDEL_TRASH_D =
   "m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0";
@@ -3739,9 +3755,18 @@ const SDEL_RESTART_NOTE = "Reload the window to start using session delete.";
 // macOS, as for PROMPT_HIST_DEL_INSET), and the list has no padding of its
 // own, so past the row's 8px of padding the group keeps a margin for the rest
 // plus a few pixels of air. The time label sharing the group's slot stays
-// where it is.
+// where it is. The new look's list keeps a gutter of its own for its bar, so
+// there the group stays where the look puts it.
 const SDEL_GROUP_INSET = 20;
 const SDEL_ROW_PAD = 8;
+// The bundle's trash icon component, which the new look's queued messages
+// draw too (2.1.333 on): declared once as
+// `function <f>(<p>){return <set>&&<look>()?<jsx>(<set>.Icon,{...<p>,name:"Trash"}):<jsx>(<other>,{...<p>})}`,
+// the switch the row's archive and unarchive icons go through, which draws the
+// look's own icon in the new look. The token is its own, and its function
+// keyword sits at most SDEL_ICON_REACH ahead of it.
+const SDEL_LOOK_TRASH = 'name:"Trash"}';
+const SDEL_ICON_REACH = 400;
 
 // The class `<map>.<key>` names: the "<key>_<hash>" value of the one CSS
 // module class map, an object literal of plain strings assigned to <map>,
@@ -3765,23 +3790,14 @@ function sheetClassOf(c: string, map: string, key: string): string | null {
   return found.size === 1 ? [...found][0] : null;
 }
 
-// The sheet the helper adds: the inset, when the group's class is known, and
-// the button's states. While a button is armed, its group hides the other
-// buttons, keeping their room so the row does not reflow, and the button
-// trades its icon for a bold red "sure?" chip (the look of last turn delete's
-// chip), as tall as the group and flush with its right edge. A row whose
-// delete is out dims and takes no pointer.
-// The new look draws a row's icons at its own size and line, --app-icon (16px
-// at the default chat size, up to 20px) on a 1.25px line (--icon-line), so
-// the trash, drawn on a 24-unit grid, takes both. The look's own tip moves a
-// hovered element's title into data-tip while it shows, so these rules find
-// the button by a mark of its own, which only the new look's build writes:
-// found by its title, the icon fell back to its class's 20px under the
-// pointer and pushed the other buttons aside.
-const SDEL_LOOK_MARK = "data-ccup-sdel";
-const SDEL_LOOK_ICON =
-  `[data-look=new] [${SDEL_LOOK_MARK}]>svg{width:var(--app-icon,16px);height:var(--app-icon,16px)}` +
-  `[data-look=new] [${SDEL_LOOK_MARK}]>svg>*{stroke-width:calc(var(--icon-line,1.25)*24/16)}`;
+// The sheet the helper adds: the old look's inset, when the group's class is
+// known, and the button's states. While a button is armed, its group hides
+// the other buttons, keeping their room so the row does not reflow, and the
+// button trades its icon for a bold red "sure?" chip (the look of last turn
+// delete's chip), as tall as the group and flush with its edge on the
+// button's side, the right in the old look and the left in the new, so the
+// chip opens under the pointer. A row whose delete is out dims and takes no
+// pointer.
 // The new look takes a row's highlight away while one of its buttons is under
 // the pointer, that button showing its own fill, and gives it back over the
 // 2px gaps between them. Here the row keeps its highlight while the pointer is
@@ -3789,7 +3805,8 @@ const SDEL_LOOK_ICON =
 // shows on top of it, as it does on the active row, and a sweep across the
 // group never flashes the row. The active and the selected row keep their
 // own, as they do natively. The row's classes come from the map the group's
-// does.
+// does. The rule is important, since the look's own outranks any plain one
+// of these classes from 2.1.337 on, which scoped it to the history dropdown.
 interface SdelRowClasses {
   item: string;
   active: string;
@@ -3806,22 +3823,22 @@ function sdelLookHoverCss(
   row: SdelRowClasses | null,
 ): string {
   if (settingsLook !== "new" || !group || !row) return "";
-  return `[data-look=new] .${row.item}:not(.${row.active},.${row.selected}):has(.${group}${HOVER}){background:var(--app-list-hover-background)}`;
+  return `[data-look=new] .${row.item}:not(.${row.active},.${row.selected}):has(.${group}${HOVER}){background:var(--app-list-hover-background)!important}`;
 }
 function sdelCss(
   group: string | null,
   row: SdelRowClasses | null = null,
 ): string {
+  const look = settingsLook === "new";
   return (
-    (group
+    (group && !look
       ? `.${group}{margin-right:${SDEL_GROUP_INSET - SDEL_ROW_PAD}px}`
       : "") +
-    (settingsLook === "new" ? SDEL_LOOK_ICON : "") +
     sdelLookHoverCss(group, row) +
     "[data-ccup-sdel-bar]{position:relative}" +
     "[data-ccup-sdel-bar]>:not([data-ccup-sdel-arm]){visibility:hidden}" +
     "[data-ccup-sdel-arm]>svg{visibility:hidden}" +
-    '[data-ccup-sdel-arm]::after{content:"sure?";position:absolute;top:0;right:0;bottom:0;display:flex;align-items:center;padding:0 6px;border-radius:4px;background:var(--app-menu-background);box-shadow:0 0 0 1px var(--app-input-border);color:var(--vscode-errorForeground,#f14c4c);font-weight:700;white-space:nowrap}' +
+    `[data-ccup-sdel-arm]::after{content:"sure?";position:absolute;top:0;${look ? "left" : "right"}:0;bottom:0;display:flex;align-items:center;padding:0 6px;border-radius:4px;background:var(--app-menu-background);box-shadow:0 0 0 1px var(--app-input-border);color:var(--vscode-errorForeground,#f14c4c);font-weight:700;white-space:nowrap}` +
     "[data-ccup-sdel-going]{opacity:.5;pointer-events:none}"
   );
 }
@@ -3909,14 +3926,14 @@ function ccupSessionDeleteWeb(
   return { click, off };
 }
 
-// Whether `fn`'s own body calls `name(arg)`.
-function sdelCallsWith(fn: N, name: string, arg: string): boolean {
+// Whether `fn`'s own body calls `arg` alone through a callee `callee` takes.
+function sdelCallsWith(fn: N, callee: (n: N) => boolean, arg: string): boolean {
   let hit = false;
   walkOwn(fn, (n) => {
     if (hit) return false;
     if (
       n.type === "CallExpression" &&
-      idName(n.callee) === name &&
+      callee(n.callee) &&
       n.arguments.length === 1 &&
       idName(n.arguments[0]) === arg
     )
@@ -3925,26 +3942,97 @@ function sdelCallsWith(fn: N, name: string, arg: string): boolean {
   return hit;
 }
 
+// The icon an icon component draws in the new look, where it is the switch
+// SDEL_LOOK_TRASH spells out, or null.
+function sdelIconSwitch(fn: N): string | null {
+  const p = fn.params.length === 1 ? idName(fn.params[0]) : null;
+  const body: N[] = fn.body.type === "BlockStatement" ? fn.body.body : [];
+  const stmt = body.length === 1 ? body[0] : null;
+  const ret = stmt?.type === "ReturnStatement" ? stmt.argument : null;
+  if (!p || ret?.type !== "ConditionalExpression") return null;
+  const { test, consequent: lookIcon, alternate: other } = ret;
+  const set =
+    test.type === "LogicalExpression" && test.operator === "&&"
+      ? idName(test.left)
+      : null;
+  const call = (n: N, args: number) =>
+    n.type === "CallExpression" && n.arguments.length === args;
+  const spreads = (o: N) =>
+    o.type === "ObjectExpression" &&
+    o.properties.some(
+      (q: N) => q.type === "SpreadElement" && idName(q.argument) === p,
+    );
+  if (
+    !set ||
+    !call(test.right, 0) ||
+    !idName(test.right.callee) ||
+    !call(lookIcon, 2) ||
+    !call(other, 2) ||
+    !idName(lookIcon.callee) ||
+    idName(lookIcon.callee) !== idName(other.callee) ||
+    !isMember(lookIcon.arguments[0], set, "Icon") ||
+    !spreads(lookIcon.arguments[1]) ||
+    !spreads(other.arguments[1])
+  )
+    return null;
+  const name = propOf(lookIcon.arguments[1], "name")?.value;
+  return name?.type === "Literal" && typeof name.value === "string"
+    ? name.value
+    : null;
+}
+
+// The name of the bundle's trash icon component (see SDEL_LOOK_TRASH), or
+// null.
+function sdelLookTrash(c: string): string | null {
+  const names = new Set<string>();
+  const fns = unitsWith(c, SDEL_LOOK_TRASH, "function", isFn, SDEL_ICON_REACH);
+  for (const fn of fns) {
+    const name = idName(fn.id);
+    const decl = `function ${name}(`;
+    if (
+      name &&
+      sdelIconSwitch(fn) === "Trash" &&
+      c.indexOf(decl) === fn.start &&
+      c.indexOf(decl, fn.start + 1) < 0
+    )
+      names.add(name);
+  }
+  return names.size === 1 ? [...names][0] : null;
+}
+
 // The row component and the insertion that adds its delete button, or null.
 function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
-  const rows = unitsWith(
-    c,
-    "onUnarchive:",
-    "function",
-    isFn,
-    SDEL_PARAMS_REACH,
-  ).filter((f) => hasKeys(f.params[0], SDEL_ROW_KEYS));
+  const rows: { fn: N; shape: SdelRowShape }[] = [];
+  for (const shape of SDEL_ROW_SHAPES) {
+    const keys = ["session", "isActive", shape.archive, shape.unarchive];
+    if (shape.actions) keys.push(shape.actions);
+    const token = `${shape.unarchive}:`;
+    for (const fn of unitsWith(c, token, "function", isFn, SDEL_PARAMS_REACH))
+      if (hasKeys(fn.params[0], keys)) rows.push({ fn, shape });
+  }
   if (rows.length !== 1) return null;
-  const row = rows[0];
+  const { fn: row, shape } = rows[0];
   const ps = row.params[0];
   const sess = boundName(ps, "session");
   const active = boundName(ps, "isActive");
-  const archive = boundName(ps, "onArchive");
-  const unarchive = boundName(ps, "onUnarchive");
+  const archive = boundName(ps, shape.archive);
+  const unarchive = boundName(ps, shape.unarchive);
+  const actions = shape.actions ? boundName(ps, shape.actions) : null;
   if (!sess || !active || !archive || !unarchive) return null;
+  if (shape.actions && !actions) return null;
+  // What a button's click calls the session with: its gate, or the gate's
+  // handler on the actions ref.
+  const handlerOf =
+    (gate: string) =>
+    (n: N): boolean =>
+      actions
+        ? memberProp(n) === (gate === archive ? "onArchive" : "onUnarchive") &&
+          isMember(n.object, actions, "current")
+        : idName(n) === gate;
 
   // The archive and unarchive buttons, `cb&&jsx("span",{...})` with a click
-  // that calls cb(session), siblings in the actions span's children array.
+  // that calls the session's handler, siblings in the actions span's children
+  // array.
   const buttons: { el: N; call: N; props: N; cb: string }[] = [];
   let readsId = false;
   walk(row, (n) => {
@@ -3963,7 +4051,7 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     )
       return;
     const click = propOf(props, "onClick")!.value;
-    if (isFn(click) && sdelCallsWith(click, cb, sess))
+    if (isFn(click) && sdelCallsWith(click, handlerOf(cb), sess))
       buttons.push({ el: n, call, props, cb });
   });
   const un = buttons.filter((b) => b.cb === unarchive);
@@ -4003,24 +4091,26 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
   const group = groupMap
     ? sheetClassOf(c, groupMap, memberProp(groupCls)!)
     : null;
-  const rowCls =
-    group && groupMap && settingsLook === "new"
-      ? sdelRowClasses(c, groupMap)
-      : null;
+  const look = settingsLook === "new";
+  const rowCls = group && groupMap && look ? sdelRowClasses(c, groupMap) : null;
+  // The new look draws the bundle's own trash, as the look's queued messages
+  // do, through the switch its siblings' icons go through.
+  const trash = look ? sdelLookTrash(c) : null;
+  if (look && (!trash || bindingSite(el, trash, row) !== null)) return null;
 
   const del = "ccupDel";
   const ev = "ccupEv";
   const fire = `${del}.click(${sess},${ev}.currentTarget)`;
   const disarm = `(${ev})=>${del}.off(${ev}.currentTarget)`;
-  const svg =
-    `${jsx}("svg",{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",` +
-    `strokeWidth:1.5,stroke:"currentColor","aria-hidden":"true",` +
-    `className:${c.slice(iconCls!.start, iconCls!.end)},` +
-    `children:${jsx}("path",{strokeLinecap:"round",strokeLinejoin:"round",` +
-    `d:${JSON.stringify(SDEL_TRASH_D)}})})`;
+  const iconClass = c.slice(iconCls!.start, iconCls!.end);
+  const svg = trash
+    ? `${jsx}(${trash},{className:${iconClass}})`
+    : `${jsx}("svg",{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",` +
+      `strokeWidth:1.5,stroke:"currentColor","aria-hidden":"true",` +
+      `className:${iconClass},` +
+      `children:${jsx}("path",{strokeLinecap:"round",strokeLinejoin:"round",` +
+      `d:${JSON.stringify(SDEL_TRASH_D)}})})`;
   // A held Enter repeats, and must not confirm what its first press armed.
-  // The new look's rules find the button by its mark (see SDEL_LOOK_ICON).
-  const mark = settingsLook === "new" ? `"${SDEL_LOOK_MARK}":"",` : "";
   const button =
     `${jsx}("span",{role:"button",tabIndex:0,` +
     `className:${c.slice(btnCls.start, btnCls.end)},` +
@@ -4028,15 +4118,20 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `onKeyDown:(${ev})=>{if(${ev}.key==="Enter"||${ev}.key===" "){${ev}.preventDefault(),${ev}.stopPropagation();` +
     `if(!${ev}.repeat)${fire}}},` +
     `onMouseLeave:${disarm},onBlur:${disarm},` +
-    `title:"Delete session",${mark}children:${svg}})`;
+    `title:"Delete session",children:${svg}})`;
   const helper =
     `(${ccupSessionDeleteWeb.toString()})` +
     `(${JSON.stringify(sdelCss(group, rowCls))},${JSON.stringify(SDEL_RESTART_NOTE)})`;
-  const text =
-    `,(${archive}||${unarchive})&&!${active}&&${sess}.sessionId.value&&` +
+  const expr =
+    `(${archive}||${unarchive})&&!${active}&&${sess}.sessionId.value&&` +
     `((${del})=>${button})(window.${SDEL_HELPER_PROP}||` +
     `(window.${SDEL_HELPER_PROP}=${helper}))`;
-  return { unit: row, edit: sdelEdit(SDEL_ROW, { pos: el.end, text }) };
+  // The old look's button follows the unarchive button, and the new look's
+  // leads the group.
+  const edit = look
+    ? { pos: el.parent.start + 1, text: `${expr},` }
+    : { pos: el.end, text: `,${expr}` };
+  return { unit: row, edit: sdelEdit(SDEL_ROW, edit) };
 }
 
 // The delete_session handler. It is compiled into Claude Code's extension
@@ -4499,13 +4594,19 @@ function sessionDeleteHostPatch(
   return sdelHostBuild(native);
 }
 
-// The webview bundle, patched or not, as an apply writes it given this host
-// bundle, or null when either half's sites are gone. scripts/repro's
+// The webview bundle, patched or not, as an apply writes it for a look given
+// this host bundle, or null when either half's sites are gone. scripts/repro's
 // session-delete.mjs serves this, so it runs exactly what the patcher writes
 // and doubles as the drift canary for both halves.
-export function sessionDeleteWebview(web: string, host: string): string | null {
-  return sessionDeleteRowPatch(sdelStrip(web), (rel) =>
-    rel === SDEL_HOST_FILE ? host : undefined,
+export function sessionDeleteWebview(
+  web: string,
+  host: string,
+  look: Look = "old",
+): string | null {
+  return withLook(look, () =>
+    sessionDeleteRowPatch(sdelStrip(web), (rel) =>
+      rel === SDEL_HOST_FILE ? host : undefined,
+    ),
   );
 }
 // The host bundle as an apply writes it given this webview bundle, and the

@@ -355,6 +355,11 @@
             "default": false,
             "markdownDescription": "Show a button above the chat input box's top-right corner that lists your messages in this conversation. Clicking one jumps to it, and hiding one leaves a fold that brings it back."
           },
+          "claudeCodeUiPatch.newLook.chatPromptCacheTimeLeft": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show the minutes left on a warm prompt cache in the chat input box, beside the mode, whenever the model selector's tooltip shows them. Off = native (the tooltip only)."
+          },
           "claudeCodeUiPatch.newLook.chatSessionCards": {
             "type": "boolean",
             "default": false,

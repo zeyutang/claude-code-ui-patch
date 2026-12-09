@@ -56,6 +56,7 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    │                                   #   (macOS: Cmd+Ctrl+A/E move to the input's start/end)
    ├── chatInputMaxLines               # input box: grow to N lines, 0 -> native
    ├── chatJumpToMessageButtons        # prev/next above the input box: jump turns, if On
+   ├── chatPromptCacheTimeLeft         # input box: minutes left on a warm prompt cache, if On
    ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
    ├── chatRawMarkdownButton           # response hover button: show its Markdown source, if On
    │                                   #   (Claude Code 2.1.339+: in a text reply's button row)
@@ -241,6 +242,7 @@ This extension works with that setup and can itself stay in the default host.
 - `chatFindBar` searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, and finds math by its TeX source.
   Matches count from the latest message, so `Enter` steps back toward the start of the conversation and `Shift`+`Enter` forward.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
+- `newLook.chatPromptCacheTimeLeft` shows the minutes only when the model selector's tooltip has them, so not before a reply has used the cache, nor after a model, effort or fast mode change until the next reply.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
 - Last turn delete in the old look's prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.

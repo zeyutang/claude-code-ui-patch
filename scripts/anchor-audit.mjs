@@ -261,6 +261,12 @@ const MAC_MARKERS = ["/*ccup:histKeysCaret*/", "/*ccup:histKeysCaretEnd*/"];
 // a point gains a nativeOn.
 const NATIVE_MARKERS = {
   diffThemeSync: ["/*ccup-theme*/"],
+  // The new look on 2.1.333 and 2.1.334 shows the cache's minutes itself.
+  cacheTime: [
+    "/*ccup:cacheTime*/",
+    "/*ccup:cacheTimeEnd*/",
+    "/*ccup:cacheTimeCss*/",
+  ],
   chatMath: [
     "/*ccup:math:wrapA*/",
     "/*ccup:math:wrapB*/",
@@ -422,8 +428,8 @@ const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
 // to the look's script and that script's to its Monaco pair, the wheel
 // latch's sites for the look's own scrollers, the settings written for that
 // look alone (the response's type and its code's size, the sent messages'
-// Markdown), and the look's copy button pin in a reply holding math and at
-// rest.
+// Markdown, the prompt cache's time left), and the look's copy button pin in
+// a reply holding math and at rest.
 // Markers only a new look that draws a reply of text alone without a dot owes
 // (Claude Code 2.1.339 on): the raw Markdown button in that reply's action
 // row.
@@ -440,6 +446,9 @@ const NEW_LOOK_MARKERS = [
   "/*ccup:userMd*/",
   "/*ccup:userMdEnd*/",
   "/*ccup:userMdCss*/",
+  "/*ccup:cacheTime*/",
+  "/*ccup:cacheTimeEnd*/",
+  "/*ccup:cacheTimeCss*/",
   "/*ccup:copyFit*/",
   "/*ccup:copyFitCss*/",
   "/*ccup:copyRestCss*/",

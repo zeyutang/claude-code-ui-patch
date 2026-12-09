@@ -153,6 +153,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "ctrlEnterEverywhere",
   "effortSyncFix",
   "commentCtrlEnter",
+  "cacheTime",
   // Always applied.
   "lookScript",
   "lookChunks",
@@ -200,8 +201,8 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
 // What only the new look takes: the host's switch to its script, its
 // script's switch to its Monaco pair, the settings written for that look
 // alone (the response's type and its code's size, in em of chat.fontSize,
-// and the sent messages' Markdown), and the look's copy button pin carried
-// into a reply holding math and kept at rest.
+// the sent messages' Markdown, and the prompt cache's time left), and the
+// look's copy button pin carried into a reply holding math and kept at rest.
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
@@ -209,6 +210,7 @@ const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "replyFamily",
   "replyCode",
   "userMd",
+  "cacheTime",
   "copyFitCss",
   "copyFit",
   "copyRestCss",
@@ -294,6 +296,7 @@ const KNOB_ORDER: string[] = [
   "findBar", // in-chat find bar (Cmd/Ctrl+F)
   "histKeys", // input history recall on Cmd/Ctrl+Up/Down
   "jumpMsg", // jump to previous/next message
+  "cacheTime", // prompt cache time left in the input box (new look)
   "promptHist", // prompt history list
   "rawMd", // raw markdown of a response
   "scrollDot", // scroll-to-bottom dot
@@ -21871,6 +21874,268 @@ export function userMdWebview(
     : null;
 }
 
+// ---------------------------------------------------------------------------
+// The prompt cache's time left in the input box
+// (newLook.chatPromptCacheTimeLeft, ON): Claude Code keeps a reading of a
+// session's prompt cache (the last reply's usage, its 5m or 1h TTL, and a
+// compaction mark), and its cache indicator draws it in the input box's
+// footer: a clock and the minutes left while the cache is warm (`53m`, with
+// the tip "Prompt cache warm, about 53 min left."), the clock alone once it
+// is cold. Since 2.1.336 the new look draws the indicator only cold and hands
+// the minutes to the model pill's tip instead ("Prompt cache expires in about
+// 53 min."), leaving them out while the reading is in doubt: no model served
+// yet, or a model, effort, thinking or fast mode change since the last
+// answered turn, after which the next message caches anew. When ON, the
+// footer shows the whole indicator whenever the pill's tip carries the
+// minutes, in the slot the look keeps for it (before the mode control since
+// 2.1.339), so the two always agree. In doubt, cold, or with no reading at
+// all (a model whose replies report no cache use), the footer stays native.
+//
+// The site, found by structure (src/derive.ts): the indicator is the one
+// function rendering an element with `role:"status"` and `data-cache-window`,
+// the gate is the one function returning `<jsx>(<indicator>,{window:...})`
+// last, and the owner is the component whose one parameter destructures
+// `session` and `onTimeLeft` (only the new look's footer passes onTimeLeft)
+// and which returns `<jsx>(<gate>,{window:<w>})` last, after handing
+// onTimeLeft the tip's minutes, `<onTimeLeft>(<time>)` with `<time>` its own.
+// One fragment, /*ccup:cacheTime*/.../*ccup:cacheTimeEnd*/, puts
+// `<onTimeLeft>&&<time>!==void 0?<indicator>:` before the gate's name there,
+// so the owner renders the indicator itself while the tip has minutes.
+//
+// Claude Code 2.1.333 and 2.1.334 show the minutes in the new look themselves
+// (their gate drops only a reading it does not know), and 2.1.335 hands them
+// to no tip, so it has no site.
+// ---------------------------------------------------------------------------
+const CACHE_TIME_MARKER = "/*ccup:cacheTime*/";
+const CACHE_TIME_END = "/*ccup:cacheTimeEnd*/";
+const CACHE_TIME_FRAG_RE =
+  /\/\*ccup:cacheTime\*\/[\s\S]*?\/\*ccup:cacheTimeEnd\*\//g;
+const CACHE_TIME_CSS_MARKER = "/*ccup:cacheTimeCss*/";
+const CACHE_TIME_PROP = '"data-cache-window":';
+const CACHE_TIME_REACH = 4000;
+// The indicator's module, by the rule giving the minutes their room past the
+// clock while the cache is not cold, which every sheet with the indicator
+// holds.
+const CACHE_TIME_SHEET_RE = /\.indicator_([-\w]+)\[data-cache-window\]/;
+
+// Whether the bundle declares a function `name` exactly once.
+function cacheTimeOnce(c: string, name: string): boolean {
+  const decl = `function ${name}(`;
+  const at = c.indexOf(decl);
+  return at >= 0 && c.indexOf(decl, at + 1) < 0;
+}
+
+// A function's last statement's returned value, the last of a sequence.
+function cacheTimeReturned(fn: N): N | null {
+  const stmts: N[] = fn.body.type === "BlockStatement" ? fn.body.body : [];
+  const last = stmts[stmts.length - 1];
+  const arg = last?.type === "ReturnStatement" ? last.argument : null;
+  return arg?.type === "SequenceExpression"
+    ? arg.expressions[arg.expressions.length - 1]
+    : arg;
+}
+
+// The element `<jsx>(<name>,{window:...})`, its component's name node, when
+// `e` is one and the name is no local of `fn`.
+function cacheTimeElement(e: N | null, fn: N): N | null {
+  const comp = e?.type === "CallExpression" ? e.arguments[0] : null;
+  const name = idName(comp);
+  const props = e?.arguments[1];
+  if (
+    !name ||
+    props?.type !== "ObjectExpression" ||
+    !propOf(props, "window") ||
+    !idName(e!.callee) ||
+    bindingSite(comp!, name, fn) !== null
+  )
+    return null;
+  return comp;
+}
+
+// The indicator's name: the one function of the bundle rendering an element
+// with role "status" and data-cache-window.
+function cacheTimeIndicator(c: string): string | null {
+  const names = new Set<string>();
+  for (const fn of unitsWith(
+    c,
+    CACHE_TIME_PROP,
+    "function",
+    isFn,
+    CACHE_TIME_REACH,
+  )) {
+    let hit = false;
+    walk(fn, (n) => {
+      if (hit) return false;
+      if (
+        n.type === "ObjectExpression" &&
+        propOf(n, "data-cache-window") &&
+        isStr(propOf(n, "role")?.value, "status")
+      )
+        hit = true;
+    });
+    const name = idName(fn.id);
+    if (hit && name) names.add(name);
+  }
+  return names.size === 1 ? [...names][0] : null;
+}
+
+// The functions of the bundle returning `<jsx>(<name>,{window:...})` last,
+// each with the name node it renders there.
+function cacheTimeRendering(c: string, name: string): { fn: N; comp: N }[] {
+  const found: { fn: N; comp: N }[] = [];
+  const token = `(${name},{window:`;
+  for (const fn of unitsWith(c, token, "function", isFn, CACHE_TIME_REACH)) {
+    const comp = cacheTimeElement(cacheTimeReturned(fn), fn);
+    if (comp && idName(comp) === name) found.push({ fn, comp });
+  }
+  return found;
+}
+
+// The indicator and the gate it renders through, each declared once, or null.
+function cacheTimeGate(
+  c: string,
+): { indicator: string; gate: N; name: string } | null {
+  const indicator = cacheTimeIndicator(c);
+  const gates = indicator ? cacheTimeRendering(c, indicator) : [];
+  const name = gates.length === 1 ? idName(gates[0].fn.id) : null;
+  if (!name || !cacheTimeOnce(c, name) || !cacheTimeOnce(c, indicator!))
+    return null;
+  return { indicator: indicator!, gate: gates[0].fn, name };
+}
+
+// The owner's site, and what the fragment reads there, or null.
+function cacheTimeFind(c: string): {
+  unit: N;
+  at: number;
+  onTime: string;
+  time: string;
+  indicator: string;
+} | null {
+  const chain = cacheTimeGate(c);
+  if (!chain) return null;
+  const owners = cacheTimeRendering(c, chain.name).filter(({ fn }) => {
+    const p = fn.params.length === 1 ? fn.params[0] : null;
+    return p?.type === "ObjectPattern" && hasKeys(p, ["session", "onTimeLeft"]);
+  });
+  if (owners.length !== 1) return null;
+  const { fn, comp } = owners[0];
+  const onTime = boundName(fn.params[0], "onTimeLeft");
+  if (!onTime || bindingSite(comp, chain.indicator, fn) !== null) return null;
+  // `<onTimeLeft>(<time>)`, once, with `<time>` declared in the owner.
+  const times: string[] = [];
+  walk(fn, (n) => {
+    if (
+      n.type !== "CallExpression" ||
+      idName(n.callee) !== onTime ||
+      bindingSite(n.callee, onTime, fn) !== fn
+    )
+      return;
+    const arg = n.arguments.length === 1 ? n.arguments[0] : null;
+    const time = idName(arg);
+    const site = time ? bindingSite(arg!, time, fn) : null;
+    if (time && (site === fn || site === fn.body)) times.push(time);
+  });
+  if (times.length !== 1) return null;
+  return {
+    unit: fn,
+    at: comp.start,
+    onTime,
+    time: times[0],
+    indicator: chain.indicator,
+  };
+}
+
+// The native webview bundle with the fragment in, or null when the site is
+// missing or the edit would not parse.
+const cacheTimeBuild = memoLast((native: string): string | null => {
+  const site = cacheTimeFind(native);
+  if (!site) return null;
+  const edits = [
+    {
+      pos: site.at,
+      text:
+        `${CACHE_TIME_MARKER}${site.onTime}&&${site.time}!==void 0?` +
+        `${site.indicator}:${CACHE_TIME_END}`,
+    },
+  ];
+  const out = applyEdits(native, edits);
+  return unitsReparse(out, edits, [[site.unit, isFn]]) ? out : null;
+});
+function cacheTimeStrip(c: string): string {
+  return c.includes(CACHE_TIME_MARKER) ? c.replace(CACHE_TIME_FRAG_RE, "") : c;
+}
+function cacheTimePresent(c: string): boolean {
+  return c.includes(CACHE_TIME_MARKER) || cacheTimeBuild(c) !== null;
+}
+// true = on in exactly this build's form (also when marked but no longer
+// buildable, so an orphaned patch still reads as on and stays removable),
+// false = off, or on in an older form, undefined = no marks and no site.
+function cacheTimeCurrentOn(c: string): boolean | undefined {
+  const native = cacheTimeStrip(c);
+  const on = cacheTimeBuild(native);
+  if (on === null) return c !== native ? true : undefined;
+  return c === on;
+}
+function cacheTimeSet(c: string, on: boolean): string {
+  const native = cacheTimeStrip(c);
+  if (!on) return native;
+  return cacheTimeBuild(native) ?? c; // site drifted: leave the file as it is
+}
+// Whether the build shows the minutes in the new look itself: its gate drops
+// only a reading it does not know, testing for neither "warm" nor "cold"
+// before it renders the indicator (2.1.333 and 2.1.334).
+export const cacheTimeNative = memoLast((c: string): boolean => {
+  const chain = cacheTimeGate(cacheTimeStrip(c));
+  if (!chain || chain.gate.body.type !== "BlockStatement") return false;
+  const stmts: N[] = chain.gate.body.body;
+  let drops = false;
+  for (const st of stmts.slice(0, -1))
+    walk(st, (n) => {
+      if (drops) return false;
+      if (isStr(n, "warm") || isStr(n, "cold")) drops = true;
+    });
+  return !drops;
+});
+
+// The indicator as the look draws it cold, its clock in the look's quiet ink,
+// with the minutes after the clock at the look's own gap for them (2.1.333
+// and 2.1.334 drew them past the clock's 5px end margin, less 9px and plus
+// half an icon), and the box no longer the clock's 20px square. Its host
+// stays out of the look's hiding and narrowing of the icon-only stub that
+// 2.1.336 and 2.1.337 render while the cache is warm, which carries no role,
+// so the stub itself stays hidden.
+function cacheTimeCssBuild(css: string): string | undefined {
+  const h = cssRulesNaming(css, "[data-cache-window]").match(
+    CACHE_TIME_SHEET_RE,
+  )?.[1];
+  if (!h || !css.includes(`.host_${h}`)) return undefined;
+  const warm = `.indicator_${h}[data-cache-window=warm][role=status]`;
+  return (
+    `${CACHE_TIME_CSS_MARKER}[data-look=new] .host_${h}:has(>${warm})` +
+    "{flex:none;max-width:none;margin-inline:0;visibility:visible;" +
+    "overflow:visible;height:auto}" +
+    `[data-look=new] ${warm}{flex:none;width:auto;padding:0;` +
+    "color:var(--app-quiet-foreground)}" +
+    `[data-look=new] ${warm}>span{margin-inline-start:` +
+    "calc(var(--app-icon,16px)/2 - 4px)}"
+  );
+}
+
+// The new look's webview script and stylesheet with the time left on, as an
+// apply writes them, or null when either site is gone. scripts/repro's
+// cache-time-left.mjs serves these, so it runs exactly what the patcher
+// writes and doubles as the drift canary.
+export function cacheTimeWebview(
+  js: string,
+  css: string,
+): { js: string; css: string } | null {
+  const out = cacheTimeBuild(cacheTimeStrip(js));
+  const rule = cacheTimeCssBuild(css);
+  return out && rule
+    ? { js: out, css: cssApplyLine(css, CACHE_TIME_CSS_MARKER, rule) }
+    : null;
+}
+
 interface TogglePoint {
   id: string;
   section: Section;
@@ -22156,6 +22421,24 @@ const TOGGLE_POINTS: TogglePoint[] = [
     cssFile: "webview/index.css",
     cssMarker: USERMD_CSS_MARKER,
     cssBuild: userMdCssBuild,
+  },
+  {
+    // The new look's own (see cacheTimeFind).
+    id: "cacheTime",
+    section: "Behavior",
+    label:
+      "The minutes left on a warm prompt cache, shown in the input box beside the mode",
+    key: "chatPromptCacheTimeLeft",
+    defaultOn: false,
+    file: "webview/index.js",
+    fnPresent: cacheTimePresent,
+    fnCurrentOn: cacheTimeCurrentOn,
+    fnSet: cacheTimeSet,
+    // 2.1.333 and 2.1.334 show the minutes in the new look themselves.
+    nativeOn: cacheTimeNative,
+    cssFile: "webview/index.css",
+    cssMarker: CACHE_TIME_CSS_MARKER,
+    cssBuild: cacheTimeCssBuild,
   },
 ];
 
@@ -25373,6 +25656,13 @@ function applyFileSet(
   const lread = lookReader(read, own);
   const readHere: BundleReader = (rel) =>
     rel === src || rel === file ? out : lread(rel);
+  // For whether a toggle's build ships its feature (nativeOn): the look's
+  // script, or the script it copies while this pass has yet to derive it,
+  // since the new look's stylesheet goes first.
+  const nativeRead: BundleReader = (rel) => {
+    const c = lread(rel);
+    return c !== undefined || own === "old" ? c : read(rel);
+  };
   withLook(own, () => {
     for (const p of PATCH_POINTS) {
       if (p.file !== src) continue;
@@ -25440,7 +25730,8 @@ function applyFileSet(
     }
     for (const t of TOGGLE_POINTS) {
       if (t.cssFile !== src || !t.cssMarker || !t.cssBuild) continue;
-      const wantOn = owed(t.id) && set.toggles[t.id] && !toggleNative(lread, t);
+      const wantOn =
+        owed(t.id) && set.toggles[t.id] && !toggleNative(nativeRead, t);
       const rule = wantOn ? t.cssBuild(out, bytesReader(dir)) : undefined;
       const next = rule
         ? cssApplyLine(out, t.cssMarker, rule)
@@ -25456,7 +25747,7 @@ function applyFileSet(
       if (!t.chunk || t.chunk.file !== src || !t.chunk.present(out)) continue;
       // Written where this look takes the chunk, stripped anywhere else.
       const takes = toggleChunkFile(t, own) === file && owed(t.id);
-      const wantOn = takes && set.toggles[t.id] && !toggleNative(lread, t);
+      const wantOn = takes && set.toggles[t.id] && !toggleNative(nativeRead, t);
       const next = t.chunk.set(out, wantOn);
       if (next !== out) {
         out = next;

@@ -20689,7 +20689,25 @@ function rawMdLookPinBuild(c: string): string | undefined {
 // renders from changes. Found where the row renders that row of buttons,
 // `<f>("div",{className:<map>.assistantActions,"data-message-actions":"",
 // children:[...]})`, once in the bundle, holding the copy button's class.
+//
+// A press holds the row where it stands in the chat's view, as the look holds
+// its own controls that swap what sits beside them (a diagram's Show source,
+// a fold's row): the reply changes height above the row, so its source opens
+// upward from the buttons, as it does at the chat's end. Left alone, the
+// chat kept the reply's top in place instead, and the row landed wherever the
+// new height put it, often out of view. The button's top is read against the
+// chat's scroller (its nearest ancestor that scrolls on the y axis) before the
+// press, and a ResizeObserver on the row, which reports after layout and
+// before paint, scrolls the chat by what the button moved, so no frame shows
+// the row elsewhere. It keeps watching for RAWMD_HOLD_MS, so a reply rendered
+// again keeps the row while its layout settles, and input that scrolls (a
+// wheel, a touch, a key, a pointer press) ends it early, as does the button
+// leaving the page or its layout.
 const RAWMD_ACT_CLASS = "ccup-rawmd-act";
+// How long a hold lasts: the second for which the look counts a pressed
+// fold's own hold as fresh, keeping its stick to the chat's end off.
+const RAWMD_HOLD_MS = 1000;
+const RAWMD_HOLD_ENDS = ["wheel", "touchstart", "keydown", "pointerdown"];
 function rawMdActEdit(c: string): Edit | null {
   const tok = '"data-message-actions":""';
   const at = c.indexOf(tok);
@@ -20715,13 +20733,30 @@ function rawMdActEdit(c: string): Edit | null {
   const icon = RAWMD_ICON.replace("<svg ", "<svg data-icon='regular' ");
   const q = (x: string) => JSON.stringify(x);
   const btns = `:scope>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}>.${RAWMD_BTN_CLASS}`;
+  const raw = q(RAWMD_RAW_ATTR);
   const press =
     `function(e){var b=e.currentTarget,r=b.closest(${q(RAWMD_ROW_SEL)}),` +
-    `q=r?r.querySelectorAll(${q(btns)}):[],on=!1,i;` +
-    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${q(RAWMD_RAW_ATTR)}))on=!0;` +
-    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${q(RAWMD_RAW_ATTR)})===on)q[i].click();` +
+    `q=r?r.querySelectorAll(${q(btns)}):[],on=!1,i,s=b.parentElement,y=0,` +
+    `at=function(){return b.getBoundingClientRect().top-s.getBoundingClientRect().top};` +
+    // The chat's scroller, and the button's top in its view before the press.
+    `while(s&&!/auto|scroll/.test(getComputedStyle(s).overflowY))s=s.parentElement;` +
+    `if(s)y=at();` +
+    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${raw}))on=!0;` +
+    `for(i=0;i<q.length;i++)if(q[i].hasAttribute(${raw})===on)q[i].click();` +
     `b.title=on?${q(RAWMD_LABEL)}:${q(RAWMD_LABEL_ON)};b.setAttribute("aria-label",b.title);` +
-    `if(on)b.removeAttribute(${q(RAWMD_RAW_ATTR)});else b.setAttribute(${q(RAWMD_RAW_ATTR)},"")}`;
+    `if(on)b.removeAttribute(${raw});else b.setAttribute(${raw},"");` +
+    `if(!s||!q.length)return;` +
+    // The hold: at each change of the row's size the chat scrolls by what
+    // the button moved, until it ends. Scroll offsets snap to whole pixels,
+    // so a move under one is left alone, which keeps a chat at its end from
+    // being pushed off it by what rounding leaves over.
+    `var d=b.ownerDocument,k=${JSON.stringify(RAWMD_HOLD_ENDS)},t,` +
+    `o=new ResizeObserver(function(){if(!b.isConnected||!b.getClientRects().length)return end();` +
+    `var m=at()-y;if(m>=1||m<=-1)s.scrollBy({top:Math.round(m),behavior:"instant"})}),` +
+    `end=function(){o.disconnect();clearTimeout(t);` +
+    `k.forEach(function(n){d.removeEventListener(n,end,!0)})};` +
+    `o.observe(r);k.forEach(function(n){d.addEventListener(n,end,{capture:!0,passive:!0})});` +
+    `t=setTimeout(end,${RAWMD_HOLD_MS})}`;
   return {
     pos: kids.end - 1,
     text: rawMdFrag(

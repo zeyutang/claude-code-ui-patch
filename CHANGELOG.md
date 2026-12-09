@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, pressing a text-only response's Show raw Markdown button (`newLook.chatRawMarkdownButton`) leaves the button and the response's copy and bookmark buttons where they are, and the response's raw Markdown, or the response rendered again, extends upward from them.
+
 ## 1.8.7
 
 - With `newLook.chatRawMarkdownButton` on:

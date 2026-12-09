@@ -28,6 +28,12 @@
 //            last reply, on hover elsewhere), with the look's tip naming it;
 //            a click shows the source in place and keeps the row's buttons
 //            shown, a second renders the reply again, and keys reach it
+//   hold     (2.1.339 on) a click through the action row, by pointer or by
+//            key, leaves that row where it stood in the chat's view, the
+//            source opening upward from it, in each direction and at the
+//            chat's end; for a second a change in the reply above the row
+//            leaves it there too, and after that second, or once a wheel
+//            has moved the chat, the change moves it
 //   pinned   under a folded prompt and under a short one, it pins the look's
 //            reach plus 6px below the top, as the look's copy button does, and
 //            below the whole prompt while that prompt is open
@@ -319,9 +325,35 @@ icon:__icon(a),
 prev:pr&&{right:r(pr.right),top:r(pr.top),bottom:r(pr.bottom),label:prev.getAttribute("aria-label")||prev.title||"",native:!prev.classList.contains("ccup-rawmd-act")&&/copyResponseButton_/.test(prev.className)},
 first:{w:r(fr.width),h:r(fr.height),opacity:fs.opacity,cls:first.className,icon:__icon(first),has:[...a.classList].filter(function(c){return c!=="ccup-rawmd-act"}).every(function(c){return first.classList.contains(c)})},
 display:cs.display,opacity:cs.opacity,cls:a.className,onTop:!!hit&&a.contains(hit),
-title:a.title,label:a.getAttribute("aria-label"),raw:a.hasAttribute("data-ccup-raw"),
+title:a.title||a.dataset.tip||"",label:a.getAttribute("aria-label"),raw:a.hasAttribute("data-ccup-raw"),
 rails:[...row.querySelectorAll(":scope>.ccup-rawmd-host>.ccup-rawmd-rail")].map(function(x){return getComputedStyle(x).display}),
-source:(host&&host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent}};
+source:(host&&host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent,
+src:(function(p){var pr=p&&p.getBoundingClientRect();return pr&&{top:r(pr.top),bottom:r(pr.bottom)}})(host&&host.querySelector("pre.ccup-rawmd")),
+view:(function(s){return{top:r(s.getBoundingClientRect().top),end:r(s.scrollHeight-s.scrollTop-s.clientHeight)}})(__sc()),
+height:r(row.getBoundingClientRect().height)}};
+// The action row's button of reply i, pressed by script, and its top against
+// the chat's after two frames, so after the frame that shows the change. With
+// px, the source's end grows by px after wait ms and that frame is read too
+// (an end below the anchor scroll anchoring keeps, so only the hold can keep
+// the row in place), then shrinks back. Resolves with the tops before the
+// press (y0), after it (y1), after the growth (y2) and after the shrink (y3),
+// and how long after the press the growth came.
+window.__holdProbe=function(i,px,wait){var a=__act(i),s=__sc(),
+at=function(){return Math.round((a.getBoundingClientRect().top-s.getBoundingClientRect().top)*10)/10},
+two=function(f){requestAnimationFrame(function(){requestAnimationFrame(f)})};
+return new Promise(function(done){var y0=at(),t0=window.__pressAt=performance.now();a.click();two(function(){var y1=at();
+if(!px)return done({y0:y0,y1:y1});setTimeout(function(){
+var p=__row(i).querySelector(":scope>.ccup-rawmd-host pre.ccup-rawmd"),dt=Math.round(performance.now()-t0);
+if(p)p.style.paddingBottom=px+"px";two(function(){var y2=at();if(p)p.style.paddingBottom="";
+two(function(){done({y0:y0,y1:y1,y2:y2,y3:at(),dt:dt,pre:!!p})})})},wait)})})};
+// Reply i's source grown at its end by px (0 takes it back): the top of its
+// action row's button against the chat's before (y0) and two frames after
+// (y), and how long after the last press by __holdProbe the growth came.
+window.__grow=function(i,px){var a=__act(i),s=__sc(),p=__row(i).querySelector(":scope>.ccup-rawmd-host pre.ccup-rawmd"),
+at=function(){return Math.round((a.getBoundingClientRect().top-s.getBoundingClientRect().top)*10)/10},y0=at(),
+dt=Math.round(performance.now()-(window.__pressAt||0));
+if(p)p.style.paddingBottom=px?px+"px":"";return new Promise(function(done){requestAnimationFrame(function(){requestAnimationFrame(function(){
+done({pre:!!p,y0:y0,y:at(),dt:dt})})})})};
 window.__code=function(i,j){var f=function(el){var cs=el&&getComputedStyle(el);return cs&&{size:cs.fontSize,family:cs.fontFamily}};
 return{raw:f(__row(i).querySelector(":scope>.ccup-rawmd-host pre.ccup-rawmd>code")),
 block:f(__row(j).querySelector(":scope>.ccup-rawmd-host pre:not(.ccup-rawmd)>code"))}};
@@ -428,6 +460,31 @@ export async function run(ctx) {
   };
   const json = async (expr) =>
     JSON.parse(await ctx.evaluate(`JSON.stringify(${expr})`));
+  // A page promise, awaited, read back as JSON.
+  const settled = async (expr) => {
+    const r = await ctx.cdp("Runtime.evaluate", {
+      expression: `Promise.resolve(${expr}).then(JSON.stringify)`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    return JSON.parse(r.result.value);
+  };
+  // Enter, pressed and released on whatever holds focus.
+  const enter = async () => {
+    const ev = {
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    };
+    await ctx.cdp("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      ...ev,
+      text: "\r",
+    });
+    await ctx.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
+    await ctx.sleep(400);
+  };
   const mouse = (type, p, extra = {}) =>
     ctx.cdp("Input.dispatchMouseEvent", {
       type,
@@ -822,6 +879,7 @@ export async function run(ctx) {
         await ctx.evaluate(`[...document.querySelectorAll('[class*="tip_"]')]
           .some(function(e){return e.textContent.trim()===${JSON.stringify(LABEL)}&&e.getBoundingClientRect().width>0})`),
       );
+      const before = a;
       await click({ x: a.act.cx, y: a.act.cy });
       a = await json(`__actGeom(${IX.alpha})`);
       check(
@@ -833,7 +891,22 @@ export async function run(ctx) {
           a.label === LABEL_ON,
         `${a.title} / ${(a.source ?? "").slice(0, 40)}`,
       );
-      // The source is a different height, so the row moves under the button.
+      // The source is taller than the rendered reply, and its end stands
+      // just above the row, its start out of view above.
+      check(
+        "hold: the click leaves the row where it stood, the source opening upward from it",
+        near(a.act.top, before.act.top, 1) &&
+          !!a.src &&
+          a.src.bottom <= a.act.top &&
+          a.act.top - a.src.bottom < 40 &&
+          a.src.top < a.view.top,
+        JSON.stringify({
+          before: before.act.top,
+          after: a.act.top,
+          src: a.src,
+          view: a.view.top,
+        }),
+      );
       await park();
       await scrollTo(`__act(${IX.alpha})`, 300);
       a = await json(`__actGeom(${IX.alpha})`);
@@ -844,7 +917,14 @@ export async function run(ctx) {
       );
       // A click leaves the button focused, which keeps the row's buttons
       // shown as it keeps the copy button's, so focus moves off it first.
+      const shown = a;
       await click({ x: a.act.cx, y: a.act.cy });
+      a = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "hold: a second click leaves the row where it stood too",
+        !a.raw && near(a.act.top, shown.act.top, 1),
+        JSON.stringify({ before: shown.act.top, after: a.act.top }),
+      );
       await ctx.evaluate(
         `document.activeElement&&document.activeElement.blur()`,
       );
@@ -875,7 +955,99 @@ export async function run(ctx) {
           a.first.opacity === "1",
         `${a.opacity} ${a.first.opacity}`,
       );
+      // Enter presses it as a click does, there and back.
+      const keyed = a;
+      await enter();
+      const k1 = await json(`__actGeom(${IX.alpha})`);
+      await enter();
+      const k2 = await json(`__actGeom(${IX.alpha})`);
+      check(
+        "hold: Enter on it shows the source and renders the reply again, the row where it stood",
+        k1.raw &&
+          !k2.raw &&
+          near(k1.act.top, keyed.act.top, 1) &&
+          near(k2.act.top, keyed.act.top, 1),
+        JSON.stringify([keyed.act.top, k1.act.top, k2.act.top]),
+      );
       await ctx.evaluate(`__act(${IX.alpha}).blur()`);
+
+      // How long the hold lasts. The source's end grows by 120px, which
+      // scroll anchoring leaves to the hold, as it keeps a box above its
+      // anchor and not the end of the box it anchors in.
+      await park();
+      await scrollTo(`__act(${IX.alpha})`, 300);
+      await ctx.sleep(1100); // any earlier hold has ended
+      let h = await settled(`__holdProbe(${IX.alpha},120,100)`);
+      check(
+        "hold: within a second, a change in the reply above the row leaves the row where it stood",
+        h.pre &&
+          h.dt < 800 &&
+          near(h.y1, h.y0, 1) &&
+          near(h.y2, h.y0, 1) &&
+          near(h.y3, h.y0, 1),
+        JSON.stringify(h),
+      );
+      await settled(`__holdProbe(${IX.alpha},0,0)`); // rendered again
+      await ctx.sleep(1100);
+      h = await settled(`__holdProbe(${IX.alpha},120,1300)`);
+      check(
+        "hold: after that second the change moves the row",
+        h.pre &&
+          near(h.y1, h.y0, 1) &&
+          near(h.y2, h.y0 + 120, 1) &&
+          near(h.y3, h.y0, 1),
+        JSON.stringify(h),
+      );
+      await settled(`__holdProbe(${IX.alpha},0,0)`);
+      await ctx.sleep(1100);
+      // A wheel over the reply right after a press moves the chat and ends
+      // the hold.
+      const w0 = await settled(`__holdProbe(${IX.alpha},0,0)`);
+      await mouse("mouseWheel", await onText(IX.alpha), {
+        deltaX: 0,
+        deltaY: -100,
+      });
+      await ctx.sleep(300);
+      const w1 = await settled(`__grow(${IX.alpha},120)`);
+      await settled(`__grow(${IX.alpha},0)`);
+      check(
+        "hold: a wheel ends it, so the change then moves the row",
+        w1.pre &&
+          w1.dt < 800 &&
+          w1.y0 > w0.y1 + 50 &&
+          near(w1.y, w1.y0 + 120, 1),
+        JSON.stringify({ press: w0, wheel: w1 }),
+      );
+      await settled(`__holdProbe(${IX.alpha},0,0)`);
+      await ctx.sleep(1100);
+
+      // At the chat's end the last reply's row holds as well, with the chat
+      // kept at its end, where the look's own stick to the end agrees.
+      await park();
+      await ctx.evaluate(`void (__sc().scrollTop=__sc().scrollHeight)`);
+      await ctx.sleep(500);
+      const e0 = await json(`__actGeom(${LAST})`);
+      await click({ x: e0.act.cx, y: e0.act.cy });
+      const e1 = await json(`__actGeom(${LAST})`);
+      await click({ x: e1.act.cx, y: e1.act.cy });
+      const e2 = await json(`__actGeom(${LAST})`);
+      check(
+        "hold: at the chat's end the last reply's row stays where it stood, there and back, the chat at its end",
+        e1.raw &&
+          !e2.raw &&
+          Math.abs(e1.height - e0.height) > 5 &&
+          near(e1.act.top, e0.act.top, 1) &&
+          near(e2.act.top, e0.act.top, 1) &&
+          e0.view.end < 1 &&
+          e1.view.end < 1 &&
+          e2.view.end < 1,
+        JSON.stringify(
+          [e0, e1, e2].map((x) => [x.act.top, x.view.end, x.height]),
+        ),
+      );
+      await ctx.evaluate(
+        `document.activeElement&&document.activeElement.blur()`,
+      );
     }
     await errors("patched");
 

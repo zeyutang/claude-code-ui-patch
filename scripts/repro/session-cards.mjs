@@ -144,12 +144,12 @@
 //   look      in the new look (newLook.css, Claude Code 2.1.333 and later),
 //             the strip spans the view end to end with no button, its cards
 //             as tall as a row of the look's own Session history dropdown,
-//             their titles in the look's secondary text size, as their tips,
-//             one more whole card in view for every 300px as ever, the input
-//             box 8px above the strip, and the cards' corners, the card on
-//             screen's shoulders included, take the radius VS Code gives the
-//             secondary side bar's card, else its large radius, else 8px,
-//             rather than the input box's
+//             their titles at the chat's font size as those rows', their tips
+//             at the look's own, one more whole card in view for every 300px
+//             as ever, the input box 8px above the strip, and the cards'
+//             corners, the card on screen's shoulders included, take the
+//             radius VS Code gives the secondary side bar's card, else its
+//             large radius, else 8px, rather than the input box's
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -3344,12 +3344,13 @@ export async function run(ctx) {
           geo.buttons === 0,
         JSON.stringify(geo),
       );
-      // A step up for reading: each card as tall as a row of the look's own
-      // Session history dropdown (the chat's font size and 15px more, 28px
-      // at the least), its title in the look's secondary text size (as its
-      // tip, the look's own, takes it), at the stub's 13px chat font and the
-      // user's 15.25px; the band that and its groove here (the compact
-      // form); and still one more whole card in view for every 300px.
+      // A step up for reading: each card as a row of the look's own Session
+      // history dropdown, the chat's font size and 15px more tall (28px at
+      // the least), its title at the chat's font size, while its tip keeps
+      // the look's own tip size (its secondary text size), at the stub's
+      // 13px chat font and the user's 15.25px; the band that and its groove
+      // here (the compact form); and still one more whole card in view for
+      // every 300px.
       const lookSize = async (px) => {
         await ctx.evaluate(
           px
@@ -3383,16 +3384,15 @@ export async function run(ctx) {
       });
       await lookSize(0);
       check(
-        "look: cards as tall as the look's own session rows, titles in its secondary text size, as their tips",
+        "look: cards as the look's own session rows, as tall and titled at the chat's font size, their tips at the look's tip size",
         z13.h === 28 &&
           z13.band === 29 &&
-          z13.text === "12px" &&
-          z13.text === z13.sec &&
+          z13.text === "13px" &&
           Math.abs(z15.h - 30.25) < 0.01 &&
           Math.abs(z15.band - 31.25) < 0.01 &&
-          z15.text === z15.sec &&
-          Math.abs(parseFloat(z15.text) - (15.25 * 12) / 13) < 0.01 &&
-          tipSize === z15.text,
+          z15.text === "15.25px" &&
+          tipSize === z15.sec &&
+          Math.abs(parseFloat(z15.sec) - (15.25 * 12) / 13) < 0.01,
         JSON.stringify({ z13, z15, tipSize }),
       );
       const shL = sharesOk(await layout());

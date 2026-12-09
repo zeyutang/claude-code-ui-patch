@@ -15577,9 +15577,9 @@ const SCARD_FILE = "webview/index.js";
 const SCARD_STORE = "ccup-session-cards";
 const SCARD_STORE_CAP = 200;
 // The most cards the strip holds (it scrolls), and the widest a card gets:
-// the space between the strip's buttons shows one more whole card for every
-// SCARD_CARD_MAX pixels of its width, so a card is 150 to 300px wide, about
-// 18 to 42 title characters at 13px past its 32px of padding and circle.
+// the strip shows one more whole card for every SCARD_CARD_MAX pixels of its
+// width, so a card is 150 to 300px wide, about 18 to 42 title characters at
+// 13px past its 32px of padding and circle.
 const SCARD_MAX = 100;
 const SCARD_CARD_MAX = 300;
 // A card's height and its text's size. In the old look the height is Claude
@@ -15587,16 +15587,16 @@ const SCARD_CARD_MAX = 300;
 // above the text): the chat's font size and 11px more, so the cards follow
 // chat.fontSize as those do (24px at the default 13px), over the editor
 // tab's text size (fontSize.body1). The new look takes a step up on both,
-// for reading: the height of a row in its own Session history dropdown (the
-// chat's font size and 15px more, 28px at the least), and its secondary
-// text size (12/13 of the chat's), which the cards' tips take too.
+// for reading, as a row of its own Session history dropdown: the chat's
+// font size and 15px more (28px at the least) tall, its title at the chat's
+// font size.
 const SCARD_CARD_H: Record<Look, string> = {
   old: "calc(var(--vscode-chat-font-size,13px) + 11px)",
   new: "max(28px,var(--vscode-chat-font-size,13px) + 15px)",
 };
 const SCARD_TEXT: Record<Look, string> = {
   old: "var(--vscode-fontSize-body1,var(--vscode-font-size,13px))",
-  new: "var(--app-font-size-secondary,calc(var(--vscode-chat-font-size,13px) * 12 / 13))",
+  new: "var(--vscode-chat-font-size,13px)",
 };
 // The strip spans the sidebar's whole width and sits on its bottom edge,
 // SCARD_GAP below the input box: 8px in the old look, whose focused box

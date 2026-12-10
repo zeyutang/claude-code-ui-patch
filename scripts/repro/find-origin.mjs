@@ -34,8 +34,9 @@
 //           way, and a match that appears while none is active stays
 //           unmarked
 //   card    with a permission card standing in for the input box, which it
-//           hides, the reading position ends at the card's top, and no
-//           landing in view hides behind the card
+//           hides or, from Claude Code 2.1.341, keeps under it, the reading
+//           position ends at the card's top, and no landing in view hides
+//           behind the card
 //
 //   node scripts/cdp-driver.mjs scripts/repro/find-origin.mjs 760 900
 //
@@ -1348,9 +1349,9 @@ export async function run(ctx) {
     );
     await ctx.shot("find-origin");
 
-    // card: a permission card stands in for the input box and hides it, and
-    // the reading position ends at the card's top, so no landing in view
-    // hides behind it.
+    // card: a permission card stands in for the input box, hiding it or,
+    // from 2.1.341, keeping it under the card, and the reading position ends
+    // at the card's top, so no landing in view hides behind it.
     const CARD = '[class*="permissionRequestContainer_"]';
     const chans = await ev("JSON.stringify(window.__chans || {})");
     await ev(`deliver({ type: "request", channelId: window.__chans[${J(A)}], requestId: "card1",
@@ -1369,11 +1370,15 @@ export async function run(ctx) {
         `document.querySelector('[class*="messageInput_"]')?.getBoundingClientRect().height ?? null`,
       ),
       end: await ev("__fg.end()"),
+      // Since 2.1.341 the input box stays under the card, marked so.
+      fold: await ev(
+        `document.querySelector('[class*="messageInput_"]')?.getAttribute("data-under-fold") ?? null`,
+      ),
     };
     if (
       !check(
-        "precondition: a permission card is up, the input box hidden under it",
-        raised && up.input === 0,
+        "precondition: a permission card is up, the input box hidden or kept under it",
+        raised && (up.input === 0 || up.fold !== null),
         J({ ...up, chans }),
       )
     )

@@ -71,15 +71,19 @@
 //             as a native load asks for none; where the chat makes the
 //             compaction rows itself, the same frames in the order the turns
 //             were lived, the kept reply ahead of its summary, would ask
-//   popup     a permission request hiding the composer closes an open list,
-//             and the button riding the popup's wrapper opens one aligned
-//             to that wrapper
+//   popup     a permission card coming up closes a list open on the
+//             composer, whether it hides the composer or, from Claude Code
+//             2.1.341, keeps the input box under it, whose row of buttons
+//             then stands down, so the card's row is the one that shows; the
+//             button riding the card's wrapper opens one aligned to that
+//             wrapper, and once the card is answered the composer's row is
+//             back
 //   look      in the new look, where the bundle ships it, the list spans the
 //             input box edge to edge, a list of short prompts included, takes
 //             the box's corner while its rows take the corner of the look's
 //             menu rows, sits 6px over the look's button row, and over a card
-//             a list of short prompts spans the card and takes its corner, 6px
-//             over the row there
+//             one row shows, the card's, and a list of short prompts spans the
+//             card and takes its corner, 6px over the row there
 //   settle    an open list over an idle transcript mutates nothing
 //   empty     with no user message the button dims and opens nothing
 //
@@ -554,6 +558,18 @@ export async function run(ctx) {
       `(function(){var c=${q(`${PANE} [data-cur]`)};return c?+c.getAttribute("data-i"):-1})()`,
     );
   const isOpen = () => ctx.evaluate(`!!${q(PANE)}&&${q(PANE)}.isConnected`);
+  // The buttons above the input box that show, by kind, how many show in all,
+  // and how many of those a card's wrapper hosts.
+  const floatRows = () =>
+    json(
+      `(function(){var o={kinds:{},n:0,inCard:0};[".ccup-hist-btn",".ccup-nav-prev",".ccup-nav-next",".ccup-scroll-btn"].forEach(function(s){` +
+        `var v=[].filter.call(document.querySelectorAll(s),function(b){return b.getClientRects().length>0});o.kinds[s]=v.length;` +
+        `v.forEach(function(b){o.n++;if(b.closest(".ccup-btn-host"))o.inCard++})});return o})()`,
+    );
+  // One of each kind that shows at all, and the history button among them.
+  const oneRow = (r) =>
+    r.kinds[".ccup-hist-btn"] === 1 &&
+    Object.values(r.kinds).every((v) => v <= 1);
   const entryBox = (i) => rect(`${PANE} .ccup-hist-item[data-i="${i}"]`);
   // Scroll entry i to the middle of the list, then click it.
   const clickEntry = async (i) => {
@@ -1516,10 +1532,7 @@ export async function run(ctx) {
         JSON.stringify(quietLived),
       );
 
-    // Popup: a permission request replaces the composer under an open list.    await key("Escape", "Escape", 27);
-    await ctx.sleep(100);
-
-    // Popup: a permission request replaces the composer under an open list.
+    // Popup: a permission card comes up under an open list.
     check("popup: the full session mounts again", !!(await boot()));
     await ctx.sleep(300);
     await clickSel(BTN);
@@ -1534,7 +1547,20 @@ export async function run(ctx) {
       `!!document.querySelector(".ccup-btn-host ${BTN}[data-show]")`,
     );
     check("popup: the button rides the popup's wrapper", !!hostBtn);
-    check("popup: the composer's list closed with its host", !(await isOpen()));
+    const under = await floatRows();
+    // Whether the input box stays under the card (2.1.341 on).
+    const folded = await ctx.evaluate(
+      `!!document.querySelector('[aria-label="Message input"][data-under-fold]')`,
+    );
+    check(
+      "popup: one row shows, the card's, the input box's under it standing down",
+      oneRow(under) && under.inCard === under.n,
+      JSON.stringify(under),
+    );
+    check(
+      "popup: the composer's list closed under the card",
+      !(await isOpen()),
+    );
     await clickSel(`.ccup-btn-host ${BTN}`);
     await ctx.sleep(250);
     const pp = await json(
@@ -1559,6 +1585,24 @@ export async function run(ctx) {
     await key("Escape", "Escape", 27);
     await ctx.sleep(100);
     check("popup: Escape closes it", !(await isOpen()));
+    // Where the input box stays under the card, answering the card brings
+    // the composer's row back (earlier builds bring the whole composer back,
+    // natively).
+    if (folded) {
+      const yes = await json(
+        `(function(){var b=[].find.call(document.querySelectorAll('${CARD} button'),function(b){return /Yes/.test(b.textContent)});` +
+          `if(!b)return null;var r=b.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`,
+      );
+      if (yes) await click(yes);
+      const answered = await until(`!document.querySelector('${CARD}')`);
+      await ctx.sleep(150);
+      const restored = await floatRows();
+      check(
+        "popup: answered, the card goes and the composer's row shows again",
+        !!yes && !!answered && oneRow(restored) && restored.inCard === 0,
+        JSON.stringify(restored),
+      );
+    }
 
     // Short prompts: the width floor, right-aligned.
     check("short: the short session mounts", !!(await boot("?s=short")));
@@ -1678,6 +1722,12 @@ export async function run(ctx) {
         !!(await until(
           `!!document.querySelector(".ccup-btn-host ${BTN}[data-show]")`,
         )),
+      );
+      const lookUnder = await floatRows();
+      check(
+        "look: one row shows over the card, the card's, the input box's standing down",
+        oneRow(lookUnder) && lookUnder.inCard === lookUnder.n,
+        JSON.stringify(lookUnder),
       );
       await clickSel(`.ccup-btn-host ${BTN}`);
       await ctx.sleep(250);

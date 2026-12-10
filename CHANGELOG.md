@@ -7,6 +7,7 @@
   - a reload during a long turn reopening its session
 - Working again on Claude Code 2.1.340 and later:
   - closed usage, settings-file, credential and wrap-up banners staying closed in every view of the window
+- With a permission or question card up on Claude Code 2.1.341 and later, the buttons above the input box (`chatScrollToBottomDot`, `chatJumpToMessageButtons`, `chatPromptHistoryButton`, and their `newLook.` forms) show once, above the card, and a prompt history list open on the input box closes.
 
 ## 1.8.9
 

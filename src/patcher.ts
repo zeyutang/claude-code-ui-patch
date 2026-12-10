@@ -12712,6 +12712,30 @@ function btnHideCss(
     `${cls}[data-show]{opacity:0;pointer-events:none}`
   );
 }
+// Until Claude Code 2.1.341 a card hid the composer while it stood in for it,
+// so the composer's row went with it and the card's wrapper hosted the only
+// one. From 2.1.341 the input box stays mounted under the card, so both rows
+// showed: the composer's over the card's foot in the old look, and in the new
+// look over its head, beside or onto the card's own, which steps aside for
+// the mascot. While the composer's stack (the chat module's inputContainer)
+// holds a card in its wrapper, the composer's row stands down, as it did
+// when the card hid it, and the history list open on it closes (see
+// promptHistBuild). Nothing without both card classes, where no wrapper
+// hosts a row.
+function floatUnderCardCss(
+  chat: string,
+  input: string,
+  wrap: string | undefined,
+  perm: string | undefined,
+  preq: string | undefined,
+  cls: string,
+): string {
+  if (!perm || !preq) return "";
+  return (
+    `.inputContainer_${chat}:has(>.ccup-btn-host .permissionRequestContainer_${preq}) ` +
+    `${btnHostSel(input, wrap)}>${cls}{display:none}`
+  );
+}
 // The input box's own tips stack inside boxes the app makes stacking contexts
 // of their own below the buttons: the footer at z-index:6 (a flex item's),
 // with its hover popups (the prompt cache indicator's note, such as
@@ -13237,6 +13261,7 @@ function scrollDotBuild(c: string): string | undefined {
     // through nor blocks what opened there (see btnHideCss), and the box's
     // own tips cover it (see boxTipsCss).
     btnHideCss(input, wrap, ".ccup-scroll-btn") +
+    floatUnderCardCss(chat, input, wrap, perm, preq, ".ccup-scroll-btn") +
     boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
@@ -13468,6 +13493,7 @@ function jumpMsgBuild(c: string): string | undefined {
     // whatever opened above the box, and block it (see btnHideCss). The box's
     // own tips cover them (see boxTipsCss).
     btnHideCss(input, wrap, ".ccup-nav-btn") +
+    floatUnderCardCss(chat, input, wrap, perm, preq, ".ccup-nav-btn") +
     boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
     floatStepCss(c) +
@@ -13922,6 +13948,7 @@ function promptHistBuild(c: string): string | undefined {
     ".ccup-hist-fold[data-cur]{background:var(--app-list-active-background);color:var(--app-list-active-foreground)}" +
     ".ccup-hist-fold[data-cur] .ccup-hist-fold-r{color:inherit}" +
     btnHideCss(input, wrap, ".ccup-hist-btn") +
+    floatUnderCardCss(chat, input, wrap, perm, preq, ".ccup-hist-btn") +
     // The box's own tips cover the button and the list (see boxTipsCss).
     boxTipsCss(c, input) +
     btnHostCss(wrap, perm, preq) +
@@ -14166,7 +14193,7 @@ function promptHistBuild(c: string): string | undefined {
     `function upd(){raf=0;var t=sc(),hs=hh(t),cs=cc(t),n=hs.length,boxes=hosts(),i,b;` +
     `for(i=0;i<boxes.length;i++){b=boxes[i].querySelector(".ccup-hist-btn");if(!b){b=mk();boxes[i].appendChild(b)}ss(b,!0,!n)}` +
     `if(!on)return;` +
-    `if(!n||!P.isConnected||!pBox.isConnected||!pBox.getClientRects().length||!pBtn.isConnected){close(0);return}` +
+    `if(!n||!P.isConnected||!pBox.isConnected||!pBox.getClientRects().length||!pBtn.isConnected||!pBtn.getClientRects().length){close(0);return}` +
     `if(!same(hs,pHs)||!same(cs,pCs)||sig(cs)!==pSig){pin=-1;build(t)}else dsync();fit();mark(cur(t,hs))}` +
     `function que(){if(!raf)raf=requestAnimationFrame(upd)}` +
     `document.addEventListener("scroll",que,!0);window.addEventListener("resize",que);` +

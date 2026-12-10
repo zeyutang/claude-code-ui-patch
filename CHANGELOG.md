@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Working again on Claude Code 2.1.341 and later:
+  - a click on a permission or question card's text keeping the keyboard on the card, so a number you type answers it
+
 ## 1.8.9
 
 - `newLook.chatPromptCacheTimeLeft` shows the minutes left on a warm prompt cache in the input box, beside the mode, whenever the model selector's tooltip shows them.

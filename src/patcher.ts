@@ -2925,8 +2925,12 @@ function editorBarsPatch(native: string): string | null {
 // decides where a click leaves focus. A caret in the permission feedback box or
 // the question's "Other" box comes back where it was, and putting it back
 // focuses that box, so typing goes on there rather than into the card, whose
-// digit keys answer it. After a drag that selected text, focus stays on the
-// card, whose key handler still takes its shortcuts.
+// digit keys answer it. A caret outside the card takes focus out of it when it
+// comes back, as the input box's does from Claude Code 2.1.341, which keeps
+// the box under the card with its caret, so then the card takes focus back
+// and hands it on, as a press on the card does natively. After a drag that
+// selected text, focus stays on the card, whose key handler still takes its
+// shortcuts.
 //
 // An option is a clickable row (role radio or checkbox, onClick picks it), and
 // a drag inside one ends in a click on that row, which would pick the option
@@ -3022,9 +3026,10 @@ function cardTextJsBuild(js: string): string | undefined {
     `d.addEventListener("focusin",function(e){if(h&&e.target===h){held=h;h=null;e.stopPropagation()}},!0);` +
     `d.addEventListener("click",function(e){` +
     `var t=el(e.target),s=getSelection(),sel=!!s&&!s.isCollapsed,c=held,p=pre,r=pr;held=h=pre=pr=null;` +
-    // A plain click: the selection as it was, and the handoff the card held.
+    // A plain click: the selection as it was, and the handoff the card held,
+    // or the card's focus again where putting a caret back took it away.
     `if(c&&!sel){try{if(p&&p[0].isConnected&&p[2].isConnected)s.setBaseAndExtent(p[0],p[1],p[2],p[3]);else s.removeAllRanges()}catch(x){}` +
-    `if(document.activeElement===c){c.blur();c.focus()}}` +
+    `var a=document.activeElement;if(a===c){c.blur();c.focus()}else if(!c.contains(a))c.focus()}` +
     // A single click that ends selecting in an option's text: the row never
     // hears of it.
     `if(e.detail===1&&sel&&r&&t&&r.contains(t)&&(r.contains(s.anchorNode)||r.contains(s.focusNode)))e.stopPropagation()` +

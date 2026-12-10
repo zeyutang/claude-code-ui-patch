@@ -19,6 +19,11 @@
 //              box (as natively) or the question's "Other" box with the caret
 //              where it was, so typing goes on there
 //   keys       after a drag, the card still takes Escape
+//   look       in the new look (newLook.css, Claude Code 2.1.333 and later),
+//              a plain click on the question or the Bash header leaves focus
+//              on the first option or Yes too, natively and patched, while
+//              the input box Claude Code keeps under the card from 2.1.341
+//              holds the caret it had
 //
 //   node scripts/cdp-driver.mjs scripts/repro/card-text.mjs 520 700
 //
@@ -27,8 +32,9 @@
 // exactly what an apply writes and doubles as the drift canary. The native
 // bundle is the live one with this point's lines stripped. The live bundle is
 // found under ~/.vscode/extensions (newest Claude Code install) or via
-// $CCUP_BUNDLE (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+// $CCUP_BUNDLE (the webview directory). The new look's pass takes the copy
+// of the script an apply derives for that look where there is one.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -124,8 +130,8 @@ const URL_TEXT = "https://example.com/docs/keychain";
 // plugins. Responses go out synchronously, or the first render races ahead of
 // get_claude_state. Cards arrive as tool_permission_request pushes on the
 // session's channel.
-const page = (mode) => `<!doctype html><html><head><meta charset="utf-8">
-<link rel="stylesheet" href="/wv/index.css?mode=${mode}">
+const page = (mode, look) => `<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="/wv/${look === "new" ? "newLook.css" : "index.css"}?mode=${mode}">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
@@ -135,7 +141,7 @@ const page = (mode) => `<!doctype html><html><head><meta charset="utf-8">
 --vscode-input-foreground:#cccccc;--vscode-focusBorder:#0078d4;--vscode-widget-border:#313131;
 --vscode-button-background:#0078d4;--vscode-button-foreground:#ffffff;color-scheme:dark}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="vscode-dark">
+</style></head><body class="vscode-dark"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script>
@@ -168,6 +174,10 @@ window.acquireVsCodeApi = () => ({
     const r = msg.request;
     let resp = {};
     switch (r.type) {
+      // The new look's theme follower.
+      case "get_code_colors":
+        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false };
+        break;
       case "init":
         resp = { type: "init_response", state: { sweptStaleChannels: false,
           authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [], sources: [] },
@@ -198,7 +208,7 @@ window.acquireVsCodeApi = () => ({
   },
 });
 </script>
-<script type="module" src="/wv/index.js?mode=${mode}"></script>
+<script type="module" src="/wv/index.js?mode=${mode}&look=${look}"></script>
 </body></html>`;
 
 const TYPES = {
@@ -216,6 +226,27 @@ export async function run(ctx) {
     css: readFileSync(join(dir, "index.css"), "utf8").replace(LINE_RE, ""),
   };
   const patched = P.cardTextWebview(native.js, native.css);
+  // The new look's script and stylesheet, where the install ships the look.
+  const lookNative = existsSync(join(dir, "newLook.css"))
+    ? {
+        js: readFileSync(
+          join(
+            dir,
+            existsSync(join(dir, "ccup-new-look.js"))
+              ? "ccup-new-look.js"
+              : "index.js",
+          ),
+          "utf8",
+        ).replace(LINE_RE, ""),
+        css: readFileSync(join(dir, "newLook.css"), "utf8").replace(
+          LINE_RE,
+          "",
+        ),
+      }
+    : null;
+  const lookPatched = lookNative
+    ? P.cardTextWebview(lookNative.js, lookNative.css)
+    : null;
   const cls = (key) =>
     native.js.match(new RegExp(`[,{]${key}:"(${key}_[-\\w]+)"`))?.[1];
   console.log(`live bundle: ${dir}`);
@@ -232,17 +263,23 @@ export async function run(ctx) {
 
   const server = createServer((req, res) => {
     const [rel, qs] = req.url.split("?");
+    const q = new URLSearchParams(qs ?? "");
+    const look = q.get("look") === "new";
     const B =
-      new URLSearchParams(qs ?? "").get("mode") === "patched"
-        ? patched
-        : native;
+      q.get("mode") === "patched"
+        ? look
+          ? lookPatched
+          : patched
+        : look
+          ? lookNative
+          : native;
     const head = (type) => ({
       "content-type": type,
       "cache-control": "no-store",
     });
     if (rel === "/wv/index.js")
       res.writeHead(200, head(TYPES[".js"])).end(B.js);
-    else if (rel === "/wv/index.css")
+    else if (rel === "/wv/index.css" || rel === "/wv/newLook.css")
       res.writeHead(200, head(TYPES[".css"])).end(B.css);
     else if (rel.startsWith("/wv/")) {
       let body;
@@ -260,7 +297,7 @@ export async function run(ctx) {
     } else
       res
         .writeHead(200, head("text/html"))
-        .end(page(new URLSearchParams(qs ?? "").get("mode") ?? "native"));
+        .end(page(q.get("mode") ?? "native", look ? "new" : "old"));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -382,8 +419,8 @@ export async function run(ctx) {
     return r.result.value;
   };
 
-  const boot = async (mode) => {
-    await ctx.navigate(`${base}?mode=${mode}`);
+  const boot = async (mode, look = "old") => {
+    await ctx.navigate(`${base}?mode=${mode}&look=${look}`);
     if (
       !(await until(`!!document.querySelector('[aria-label="Message input"]')`))
     )
@@ -403,16 +440,17 @@ export async function run(ctx) {
     return !!up;
   };
   // A fresh view with one card up.
-  const fresh = async (mode, toolName, inputs, sel) =>
-    (await boot(mode)) && (await raise(toolName, inputs, sel));
-  const ask = (mode, questions = TWO) =>
-    fresh(mode, "AskUserQuestion", { questions }, QT);
-  const bash = (mode) =>
+  const fresh = async (mode, toolName, inputs, sel, look) =>
+    (await boot(mode, look)) && (await raise(toolName, inputs, sel));
+  const ask = (mode, questions = TWO, look) =>
+    fresh(mode, "AskUserQuestion", { questions }, QT, look);
+  const bash = (mode, look) =>
     fresh(
       mode,
       "Bash",
       { command: "ls -la /tmp", description: "List the temp directory" },
       HEADER,
+      look,
     );
 
   await ctx.cdp("Browser.grantPermissions", {
@@ -625,6 +663,38 @@ export async function run(ctx) {
     const u = await copied();
     check("select: and Copy takes it", u === URL_TEXT, u);
     await ctx.shot("card-text");
+
+    // The new look: the plain clicks again, the Bash header's natively too
+    // (where natively the question's leaves focus depends on the build: on
+    // <body> where an option held it, on the first option where the input
+    // box under the card did, from 2.1.341).
+    if (lookPatched) {
+      for (const mode of ["native", "patched"]) {
+        if (mode === "patched") {
+          if (!(await ask(mode, TWO, "new"))) {
+            check("look: the question card comes up", false);
+            break;
+          }
+          await click((await span(QT, "keychain")).a);
+          st = await state();
+          check(
+            "look: a plain click on the question hands focus to the first option",
+            st.focus === "option0" && st.sel === "",
+            JSON.stringify(st),
+          );
+        }
+        await bash(mode, "new");
+        await click((await span(HEADER, "Allow this")).a);
+        st = await state();
+        check(
+          `look (${mode}): a plain click on the Bash header leaves focus on Yes`,
+          st.focus === "button:1 Yes",
+          st.focus,
+        );
+      }
+      await ctx.shot("card-text-look");
+    } else if (existsSync(join(dir, "newLook.css")))
+      check("look: the patcher builds both halves for the new look", false);
 
     const err = await ctx.evaluate(
       `document.getElementById("claude-error").textContent`,

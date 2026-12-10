@@ -9668,10 +9668,14 @@ function bannerDismissHostFind(c: string): BannerSites | null {
 
   // The comms subclass's send, which posts {type:"from-extension",message:<m>}
   // through this.webview once, <m> being the message it was handed or what it
-  // made of it.
+  // made of it. Since 2.1.340 a message past 128KB goes in parts, the post
+  // spreading {message:<m>} or {parts:<split>(<m>)} by its size, and the view
+  // joins the parts past the window listener the store reads stamps in, so
+  // only the whole message is stamped, the store taking the record from the
+  // next one where a message goes in parts.
   const subs = unitsWith(
     c,
-    'type:"from-extension",message:',
+    'type:"from-extension",',
     "class ",
     isClass,
     BANNER_SUB_REACH,
@@ -9682,18 +9686,41 @@ function bannerDismissHostFind(c: string): BannerSites | null {
   const send = sdelMethod(subs[0], "send")!.value;
   if (send.params.length !== 1 || send.body.type !== "BlockStatement")
     return null;
-  const posts: N[] = [];
+  // The message the post carries, and whether its object writes it by the
+  // shorthand {message}.
+  const posts: { at: N; short: boolean }[] = [];
   walk(send, (n) => {
     if (n !== send && n.type === "FunctionExpression") return false;
     const o = n.type === "CallExpression" ? n.arguments[0] : null;
-    const m = o?.type === "ObjectExpression" ? propOf(o, "message") : null;
     if (
-      m &&
-      memberProp(n.callee) === "postMessage" &&
-      bannerThisProp(n.callee.object) === "webview" &&
-      isStr(propOf(o, "type")?.value, "from-extension")
+      o?.type !== "ObjectExpression" ||
+      memberProp(n.callee) !== "postMessage" ||
+      bannerThisProp(n.callee.object) !== "webview" ||
+      !isStr(propOf(o, "type")?.value, "from-extension")
     )
-      posts.push(m);
+      return;
+    const m = propOf(o, "message");
+    if (m) {
+      posts.push({ at: m.value, short: !!m.shorthand });
+      return;
+    }
+    const spreads = o.properties.filter((p: N) => p.type === "SpreadElement");
+    const cond = spreads.length === 1 ? spreads[0].argument : null;
+    const whole =
+      cond?.type === "ConditionalExpression"
+        ? propOf(cond.consequent, "message")
+        : null;
+    const parts =
+      cond?.type === "ConditionalExpression"
+        ? propOf(cond.alternate, "parts")?.value
+        : null;
+    const piece =
+      parts?.type === "CallExpression" && parts.arguments.length === 1
+        ? parts.arguments[0]
+        : null;
+    const name = idName(whole?.value);
+    if (whole && !whole.shorthand && name && idName(piece) === name)
+      posts.push({ at: whole.value, short: false });
   });
   if (posts.length !== 1) return null;
   const post = posts[0];
@@ -9734,15 +9761,15 @@ function bannerDismissHostFind(c: string): BannerSites | null {
           `return{type:"${BANNER_REQ}_response"}}`,
       }),
       bannerEdit(BDIS_STAMP, BDIS_END, {
-        pos: post.value.start,
+        pos: post.at.start,
         text:
-          (post.shorthand ? "message:" : "") +
+          (post.short ? "message:" : "") +
           `((ccupM)=>{let ccupBR=${record};` +
           `return ccupBR&&(ccupBR.u||ccupBR.k.length)&&ccupM&&(ccupM.type!=="io_message"||` +
           `ccupM.message?.type==="rate_limit_event")?{...ccupM,${BANNER_STAMP}:ccupBR}:ccupM})(`,
       }),
       bannerEdit(BDIS_STAMP_TAIL, BDIS_END, {
-        pos: post.value.end,
+        pos: post.at.end,
         text: ")",
       }),
     ],

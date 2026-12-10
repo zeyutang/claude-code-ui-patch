@@ -121,7 +121,9 @@ const TEXT = {
 // are literals) or falls out to the native error. Send also reads the
 // module's own helpers since Claude Code 2.1.331 (a byte count for its
 // backpressure), so its scope answers any other name with a stand-in that
-// takes every call, read, and write and reads as 0.
+// takes every call, read, and write and reads as 0, but as no bound where it
+// is compared or taken as a number, so a message stays under the module's
+// size limits (since 2.1.340 a message past one goes in parts).
 async function hostChecks(P, host, check) {
   const D = require(join(ROOT, "out", "derive.js"));
   const patched = P.bannerDismissHost(host);
@@ -137,7 +139,11 @@ async function hostChecks(P, host, check) {
   );
   const ANY = new Proxy(function () {}, {
     get: (_, k) =>
-      k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : ANY,
+      k === Symbol.toPrimitive
+        ? (hint) => (hint === "number" ? Infinity : 0)
+        : k === "then"
+          ? undefined
+          : ANY,
     set: () => true,
     apply: () => 0,
     construct: () => ({}),

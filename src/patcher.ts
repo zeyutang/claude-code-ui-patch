@@ -15486,10 +15486,16 @@ export const stitchFrames = ccupStitchHost;
 //            new session you move off with a message left unsent in its input
 //            box, which Claude Code keeps for you: it gets a card ("Untitled",
 //            placed among the drafts) while that draft lasts, and keeps it
-//            while you are back on it. A session a surface reports that the
-//            list has not read yet asks for a re-read, at most every 5s,
-//            under the "state_sync" entry point the session list view uses
-//            for the same reason
+//            while you are back on it. A session the host reports that the
+//            list has not read yet (one an editor tab here holds, as the
+//            Start session button of a suggested task opens one, or one a
+//            terminal or another window of this project holds) asks for a
+//            read, after any read in flight, as it shows up and as its state
+//            there changes, and again SCARD_RELIST_MS after each read that
+//            leaves it out, as Claude Code's own session list asks again:
+//            the host reports a session once the CLI names it, which is when
+//            the CLI creates its transcript, a moment before the prompt that
+//            lets the list take it reaches the file
 //   drafts   first, the sessions you left with a message unsent in the input
 //            box (text other than whitespace, or an attachment), each behind
 //            the ones left before it, keeping its place while the draft
@@ -15580,7 +15586,9 @@ export const stitchFrames = ccupStitchHost;
 // input container class map entries. If any
 // is gone the point reports missing and the bundle stays native. Without the
 // input box's entry (messageInput) the card on screen shows no draft, while
-// the others still do.
+// the others still do; without the manager's listSessionsAfterInFlight (in
+// every build from 2.1.286) a read for a session just reported can join one
+// in flight that began before it, and the next read takes the session.
 // ---------------------------------------------------------------------------
 const SCARD_MARKER = "/*ccup:scard*/";
 const SCARD_END = "/*ccup:scardEnd*/";
@@ -15651,6 +15659,13 @@ const SCARD_WHEEL_REST_MS = 80;
 // How long the strip, scrolled by you away from where it rests, waits once
 // left alone before it springs back there.
 const SCARD_SPRING_MS = 2000;
+// How long after a read that leaves out a session the host reports the strip
+// asks for the next, the wait Claude Code's own session list gives such a
+// session before it reads again ("state_sync_retry"); and the most reads one
+// such session asks for, the most that list gives a session a terminal holds,
+// so one the list never takes stops asking.
+const SCARD_RELIST_MS = 2000;
+const SCARD_RELIST_MAX = 8;
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -15687,6 +15702,8 @@ interface ScardCfg {
   slideEase: string;
   restMs: number; // the wheel's pause that ends a turn
   springMs: number; // the wait, once left alone, before a scroll springs back
+  relistMs: number; // the wait before reading again for a session left out
+  relistMax: number; // the most reads one such session asks for
   hover: string; // a hover a cursor hidden by typing does not count for
 }
 
@@ -15911,10 +15928,71 @@ function ccupSessionCardsWeb(
   const worked = new WeakMap<object, boolean>();
   const done = new WeakSet<object>();
   const seen = new Map<string, string>();
-  // Ids the list was already asked to read, so a session it never lists (a
-  // Web session a tab shows) asks once.
-  const asked = new Set<string>();
-  let relistAt = 0;
+  // Sessions the host reports that the list has not read, by id: where the
+  // session is held and its state there as last reported, the reads still
+  // owed for that state (one at once and one more cfg.relistMs after it, the
+  // first often coming before the session can be listed), and the reads it
+  // has had. Only a local session (its id a UUID) can be listed, so a Web
+  // session an editor tab shows asks for none.
+  const LOCAL_ID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const unlisted = new Map<
+    string,
+    { at: string; owed: number; reads: number }
+  >();
+  const want = (id: string, at: string, known: Set<string>): void => {
+    if (known.has(id) || !LOCAL_ID.test(id)) return;
+    const u = unlisted.get(id);
+    if (!u) unlisted.set(id, { at, owed: 2, reads: 0 });
+    else if (u.at !== at) {
+      u.at = at;
+      u.owed = 2;
+    }
+  };
+  const owed = (): boolean => {
+    for (const u of unlisted.values())
+      if (u.owed > 0 && u.reads < cfg.relistMax) return true;
+    return false;
+  };
+  // One read for every session owed one, after any read in flight (which
+  // began before they could be listed), and another cfg.relistMs after it
+  // while one is still owed.
+  let reading = false;
+  let relistT = 0;
+  const relist = (entry: string): void => {
+    relistT = 0;
+    if (reading || !owed()) return;
+    for (const u of unlisted.values())
+      if (u.owed > 0 && u.reads < cfg.relistMax) {
+        u.owed -= 1;
+        u.reads += 1;
+      }
+    reading = true;
+    let read: unknown;
+    try {
+      read =
+        typeof mgr.listSessionsAfterInFlight === "function"
+          ? mgr.listSessionsAfterInFlight(entry)
+          : mgr.listSessions(entry);
+    } catch {
+      // the next read asks again
+    }
+    void Promise.resolve(read)
+      .catch(() => {})
+      .then(() => {
+        reading = false;
+        if (owed())
+          relistT = g.setTimeout(
+            () => relist("state_sync_retry"),
+            cfg.relistMs,
+          );
+      });
+  };
+  // A read for a session just reported, out of the effect that found it.
+  const ask = (): void => {
+    if (!reading && !relistT && owed())
+      relistT = g.setTimeout(() => relist("state_sync"), 0);
+  };
   // Whether the list had been read when the rows were last computed: until
   // then cards arrive as the view boots, and none slides.
   let listed = false;
@@ -16058,22 +16136,16 @@ function ccupSessionCardsWeb(
         mod: s.lastModifiedTime.value || 0,
       });
     }
-    const fresh = [...states.keys()].filter(
-      (id) => !known.has(id) && !asked.has(id),
-    );
+    // The sessions the host reports that the list has not read, as an
+    // editor tab here holds each, or a terminal or another window of this
+    // project; any other project's are never listed here.
+    for (const [id, x] of states) want(id, `tab:${x.state}`, known);
+    for (const [id, x] of away)
+      if (x.sameProject === true) want(id, `away:${x.activity}`, known);
+    for (const id of unlisted.keys()) if (known.has(id)) unlisted.delete(id);
     const loaded = mgr.localSessionsLoaded?.value !== false;
     listed = loaded;
-    if (loaded && fresh.length && Date.now() - relistAt > 5000) {
-      for (const id of fresh) asked.add(id);
-      relistAt = Date.now();
-      g.setTimeout(() => {
-        try {
-          void Promise.resolve(mgr.listSessions("state_sync")).catch(() => {});
-        } catch {
-          // the next report asks again
-        }
-      }, 0);
-    }
+    if (loaded) ask();
     // The drafts first, in the order they took their places, then the rest
     // from your latest message.
     const late = (r: any): number => (r.since === undefined ? 1 : 0);
@@ -16945,6 +17017,8 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       slideEase: SCARD_SLIDE_EASE,
       restMs: SCARD_WHEEL_REST_MS,
       springMs: SCARD_SPRING_MS,
+      relistMs: SCARD_RELIST_MS,
+      relistMax: SCARD_RELIST_MAX,
       hover: HOVER,
     };
     const edit: Edit = {

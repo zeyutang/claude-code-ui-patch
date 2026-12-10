@@ -4,6 +4,7 @@
 
 - `newLook.chatPromptCacheTimeLeft` shows the minutes left on a warm prompt cache in the input box, beside the mode, whenever the model selector's tooltip shows them.
 - In the new look, the session cards (`newLook.chatSessionCards`) are taller, sit further below the input box, and size their titles with `chat.fontSize` as the look's other small text does.
+- The session cards (`chatSessionCards`, `newLook.chatSessionCards`) show a session started in an editor tab, such as by a suggested task's Start session button, or in a terminal in the same folder, without a visit to Session history.
 - The session list's delete button works again on Claude Code 2.1.341 and later (always applied).
 - In the new look, the session list's delete button sits left of the rename button, draws the trash icon of the look's queued messages, turns red under the pointer as theirs does, and leaves the row's buttons where the look puts them (always applied).
 - In the new look on Claude Code 2.1.337 and later, a session list row stays highlighted again while the pointer crosses its buttons (always applied).

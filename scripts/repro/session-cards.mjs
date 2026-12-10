@@ -61,7 +61,15 @@
 //             a card
 //   press     a press within the view keeps focus where it was
 //   relist    a session the feed reports that the list has not read asks
-//             for one re-read, and its card then shows
+//             for a read, and its card then shows, while a Web session the
+//             feed reports asks for none
+//   unlisted  a session an editor tab starts, reported before the list can
+//             take it (its transcript holding no prompt yet), gets its card
+//             from the read 2s on, first; so does one a terminal of this
+//             project holds, while another project's asks for nothing; one
+//             the list never takes asks for a read and one more 2s on for
+//             each state it shows, then no more; and one reported while a
+//             read is in flight gets a read of its own after that one
 //   reload    the time of a sent prompt survives a reload
 //   shared    with two windows' sidebars on the one store, a prompt sent in
 //             the first keeps its time through a later write by the second,
@@ -196,7 +204,11 @@ const id = (d) =>
 // A boots the view; its last prompt is two and a half hours old though the
 // list reports activity ten minutes ago. B and E have titles past the
 // 40-character cap. G is a session no list read has seen yet, Z an archived
-// one, W a Web session.
+// one, W a Web session (whose id, as a Web session's, is no UUID). H, T, K, O
+// and I are reported before any read has them (see unlisted): H started in
+// an editor tab, T held by a terminal of this project and O by one of
+// another, K a session the list never takes, and I one reported while a read
+// is in flight.
 const S = {
   A: id("1"),
   B: id("2"),
@@ -206,7 +218,12 @@ const S = {
   F: id("6"),
   G: id("7"),
   Z: id("8"),
-  W: id("9"),
+  W: "session_01" + "9".repeat(22),
+  H: id("a"),
+  T: id("b"),
+  K: id("c"),
+  O: id("d"),
+  I: id("e"),
 };
 const TITLES = {
   A: "Cards below the composer",
@@ -218,10 +235,39 @@ const TITLES = {
   G: "Started in a tab",
   Z: "An archived session",
   W: "A Web session",
+  H: "Started from a suggested task",
+  T: "Started in a terminal",
+  K: "Never listed",
+  O: "Another project's",
+  I: "Reported mid-read",
 };
 // Minutes ago: the list's activity time, and each transcript's last prompt.
-const ACTIVITY = { A: 10, B: 30, C: 120, D: 180, E: 240, F: 360, G: 1, Z: 5 };
-const PROMPT = { A: 150, B: 70, C: 130, D: 190, E: 250, F: 370, G: 2, Z: 6 };
+const ACTIVITY = {
+  A: 10,
+  B: 30,
+  C: 120,
+  D: 180,
+  E: 240,
+  F: 360,
+  G: 1,
+  Z: 5,
+  H: 0.5,
+  T: 0.4,
+  I: 0.3,
+};
+const PROMPT = {
+  A: 150,
+  B: 70,
+  C: 130,
+  D: 190,
+  E: 250,
+  F: 370,
+  G: 2,
+  Z: 6,
+  H: 0.5,
+  T: 0.4,
+  I: 0.3,
+};
 
 const page = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/look.css">
@@ -289,6 +335,10 @@ Element.prototype.animate = function (frames, opts) {
 // the CLI sends before any prompt (as it does for some accounts, an org's
 // command list landing after its startup), and listed from its first prompt.
 window.__minted = []; window.__extra = []; window.__early = null;
+// A list read answered __slowList ms late, as of when it was asked, and
+// __then run once 150ms after the next read is answered (as the CLI writes
+// a new session's prompt to its transcript a moment after creating it).
+window.__slowList = 0; window.__then = null;
 const deliver = (message) => window.dispatchEvent(
   new MessageEvent("message", { data: { type: "from-extension", message }, origin: location.origin }));
 window.__push = (request) =>
@@ -392,7 +442,13 @@ window.acquireVsCodeApi = () => ({
         resp = { type: "get_session_response", messages: msgs(r.sessionId), sessionDiffs: [] };
         break;
     }
-    deliver({ type: "response", requestId: msg.requestId, response: resp });
+    const answer = () => deliver({ type: "response", requestId: msg.requestId, response: resp });
+    if (r.type !== "list_sessions_request") return answer();
+    if (window.__slowList) setTimeout(answer, window.__slowList);
+    else answer();
+    const then = window.__then;
+    window.__then = null;
+    if (then) setTimeout(then, 150);
   },
 });
 </script>
@@ -648,6 +704,12 @@ export async function run(ctx) {
     );
   const shownTitle = () => ctx.evaluate(`${q(TITLE)}?.textContent ?? null`);
   const sent = () => json("window.__sent");
+  // The list reads asked for from a point on, by entry point.
+  const reads = async (from) =>
+    (await sent())
+      .slice(from)
+      .filter((m) => m.type === "request:list_sessions_request")
+      .map((m) => m.entryPoint);
   const send = async (text) => {
     await ctx.evaluate(`${q(INPUT)}.focus()`);
     await ctx.insertText(text);
@@ -1944,7 +2006,9 @@ export async function run(ctx) {
       JSON.stringify({ slot: slotK, slBefore, slAfter }),
     );
 
-    // Relist: G shows up in the feed before any list read has it.
+    // Relist: G shows up in the feed before any list read has it, and the
+    // first read takes it; then a Web session a tab shows, idle and then
+    // running, asks for no read at all, its id being no local session's.
     mark = (await sent()).length;
     await ctx.evaluate(
       `window.__listed.push("G");window.__push({type:"session_states_update",sessions:[{sessionId:"${S.G}",state:"running",title:"${TITLES.G}"}],` +
@@ -1955,24 +2019,22 @@ export async function run(ctx) {
       `window.__push({type:"session_states_update",sessions:[{sessionId:"${S.G}",state:"idle",title:"${TITLES.G}"},{sessionId:"${S.W}",state:"idle",title:"w"}],` +
         `activeSessionId:"${S.G}",openSessionIds:["${S.G}"],unreadSessionKeys:[]})`,
     );
-    await ctx.sleep(6000);
+    await ctx.sleep(2500);
     await ctx.evaluate(
       `window.__push({type:"session_states_update",sessions:[{sessionId:"${S.W}",state:"running",title:"w"}],` +
         `activeSessionId:"${S.W}",openSessionIds:["${S.G}"],unreadSessionKeys:[]})`,
     );
-    await ctx.sleep(6000);
-    const relists = (await sent())
-      .slice(mark)
-      .filter((m) => m.type === "request:list_sessions_request")
-      .map((m) => m.entryPoint);
+    await ctx.sleep(2500);
+    const relists = await reads(mark);
     check(
-      "relist: one re-read for each id the list has not seen, then G's card",
-      !!g1 && relists.join() === "state_sync,state_sync",
+      "relist: a session the feed reports that the list has not read asks for a read, and its card shows",
+      !!g1 && relists[0] === "state_sync",
       JSON.stringify(relists),
     );
     check(
-      "relist: a Web session the feed reports gets no card",
-      !(await ctx.evaluate(`!!${cardEl("W")}`)),
+      "relist: a Web session the feed reports asks for no read and gets no card",
+      relists.length === 1 && !(await ctx.evaluate(`!!${cardEl("W")}`)),
+      JSON.stringify(relists),
     );
 
     // Settle: nothing changes, so nothing is written.
@@ -3149,6 +3211,116 @@ export async function run(ctx) {
         bg2.strip.includes("A+") &&
         bg2.fill.includes("A+"),
       JSON.stringify({ bgRan: !!bgRan, bg1, bg2 }),
+    );
+
+    // Unlisted: sessions the host reports before the list can take them. A
+    // session an editor tab starts (as the Start session button of a
+    // suggested task does) is reported once the CLI names it, when its
+    // transcript holds no prompt yet, so the first read leaves it out and
+    // the prompt reaches the file a moment later (150ms here); the read 2s
+    // on takes it. The same goes for a session a terminal of this project
+    // holds, while one of another project asks for nothing. One the list
+    // never takes asks for a read and one more 2s on for each state it
+    // shows, and no more. And a read in flight as a session is reported,
+    // which began before the session could be listed, is followed at once
+    // by one of its own rather than joined.
+    await ctx.navigate(base + "__fresh");
+    const ulUp = !!(await boot());
+    await ctx.sleep(400);
+    const report = (sessions, away = []) =>
+      ctx.evaluate(
+        `window.__push(${JSON.stringify({
+          type: "session_states_update",
+          sessions,
+          activeSessionId: sessions[0]?.sessionId ?? "",
+          openSessionIds: sessions.map((x) => x.sessionId),
+          unreadSessionKeys: [],
+          liveElsewhereSessions: away,
+        })});true`,
+      );
+    let ul = (await sent()).length;
+    await ctx.evaluate(
+      `window.__then=function(){window.__listed.push("H")};true`,
+    );
+    await report([{ sessionId: S.H, state: "running", title: TITLES.H }]);
+    const hEarly = await until(`!!${cardEl("H")}`, 1000);
+    const hCard = await until(`!!${cardEl("H")}`, 4000);
+    const hUl = { reads: await reads(ul), strip: await strip() };
+    check(
+      "unlisted: a session an editor tab starts, reported before the list can take it, gets its card from the read 2s on, first",
+      ulUp &&
+        !hEarly &&
+        !!hCard &&
+        hUl.reads.join() === "state_sync,state_sync_retry" &&
+        hUl.strip.startsWith("H "),
+      JSON.stringify({ hEarly: !!hEarly, hCard: !!hCard, ...hUl }),
+    );
+    ul = (await sent()).length;
+    await ctx.evaluate(
+      `window.__then=function(){window.__listed.push("T")};true`,
+    );
+    await report(
+      [],
+      [
+        {
+          sessionId: S.T,
+          holder: "terminal",
+          activity: "running",
+          sameProject: true,
+        },
+        {
+          sessionId: S.O,
+          holder: "terminal",
+          activity: "running",
+          sameProject: false,
+        },
+      ],
+    );
+    const tCard = await until(`!!${cardEl("T")}`, 4000);
+    await ctx.sleep(2500);
+    const tUl = {
+      reads: await reads(ul),
+      other: await ctx.evaluate(`!!${cardEl("O")}`),
+    };
+    check(
+      "unlisted: a session a terminal of this project holds gets its card the same way, while another project's asks for nothing",
+      !!tCard &&
+        tUl.reads.join() === "state_sync,state_sync_retry" &&
+        !tUl.other,
+      JSON.stringify({ tCard: !!tCard, ...tUl }),
+    );
+    ul = (await sent()).length;
+    await report([{ sessionId: S.K, state: "idle", title: TITLES.K }]);
+    await ctx.sleep(4500);
+    const kIdle = await reads(ul);
+    await report([{ sessionId: S.K, state: "running", title: TITLES.K }]);
+    await ctx.sleep(3000);
+    const kRun = (await reads(ul)).slice(kIdle.length);
+    check(
+      "unlisted: a session the list never takes asks for a read and one more 2s on for each state it shows, then no more",
+      kIdle.join() === "state_sync,state_sync_retry" &&
+        kRun.join() === "state_sync,state_sync_retry" &&
+        !(await ctx.evaluate(`!!${cardEl("K")}`)),
+      JSON.stringify({ kIdle, kRun }),
+    );
+    // Claude Code's own read as the store changes, answered late here, holds
+    // the list as it stood before I could be listed.
+    ul = (await sent()).length;
+    await ctx.evaluate(
+      `window.__slowList=600;window.__push({type:"session_store_changed"});true`,
+    );
+    const inFlight = await until(
+      `window.__sent.slice(${ul}).some(function(m){return m.type==="request:list_sessions_request"})`,
+      2000,
+    );
+    await ctx.evaluate(`window.__slowList=0;window.__listed.push("I");true`);
+    await report([{ sessionId: S.I, state: "running", title: TITLES.I }]);
+    const iCard = await until(`!!${cardEl("I")}`, 1500);
+    const iReads = await reads(ul);
+    check(
+      "unlisted: a session reported while a read is in flight gets a read of its own after that one, its card coming at once",
+      !!inFlight && !!iCard && iReads.join() === "store_sync,state_sync",
+      JSON.stringify({ inFlight: !!inFlight, iCard: !!iCard, iReads }),
     );
 
     // Selection: the editor's selection goes along to the session a card

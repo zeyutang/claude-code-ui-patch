@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.9
 
 - `newLook.chatPromptCacheTimeLeft` shows the minutes left on a warm prompt cache in the input box, beside the mode, whenever the model selector's tooltip shows them.
 - In the new look, the session cards (`newLook.chatSessionCards`) are taller, sit further below the input box, and size their titles with `chat.fontSize` as the look's other small text does.

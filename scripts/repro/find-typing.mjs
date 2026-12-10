@@ -316,12 +316,13 @@ const TYPES = {
 // registered range starts at (painted or active): the misses.
 const PROBES = `(() => {
   const sc = () => document.querySelector('[class*="messagesContainer_"]');
-  // The chat's own interface text, which the engine leaves out (see
-  // find-interface.mjs, whose selectors these are).
+  // The chat's own interface text and copies that show nowhere, which the
+  // engine leaves out (see find-interface.mjs, whose selectors these are).
   const UI = ["thinkingSummary_", "thinkingTokenCount_", "toolNameText_", "toolBodyRowLabel_",
     "focusFoldRow_", "divider_", "dayLine_", "stamp_", "interruptedMessage_", "compactSummary_",
     "statusLine_", "spinnerRow_", "replyAdvice_"].map((c) => '[class*="' + c + '"]')
-    .concat(["button", "time", ".margin-view-overlays"]).join(",");
+    .concat(["button", "time", ".margin-view-overlays", "[inert]", "[data-inert]",
+      ".monaco-diff-editor:not(.side-by-side) .editor.original"]).join(",");
   const ui = (p) => {
     if (p.closest(UI)) return true;
     const line = p.closest('[class*="secondaryLine_"]');

@@ -706,7 +706,7 @@ export async function run(ctx) {
     const stored = await ev(`localStorage.getItem("ccup-find-options")`);
     check(
       "persist: the options are stored",
-      J(JSON.parse(stored || "null")) === J({ c: 1, w: 0, r: 1 }),
+      J(JSON.parse(stored || "null")) === J({ c: 1, w: 0, r: 1, u: 0 }),
       stored,
     );
     check("persist: remounts", await boot(base));

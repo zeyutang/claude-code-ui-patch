@@ -299,16 +299,18 @@ const TYPES = {
 
 // Page-side probes: the counter, and the oracle. The oracle counts a query
 // over the transcript's visible text nodes, case folded, leaving out text for
-// screen readers alone and the chat's interface text by selectors of its own:
-// the label classes by their names, buttons, timestamps, a diff card's line
-// numbers, and the bold lead of a summary line (the rest of such a line when
-// it has no lead).
+// screen readers alone, copies that show nowhere, and the chat's interface
+// text by selectors of its own: the label classes by their names, buttons,
+// timestamps, a diff card's line numbers, inert text, the original side of a
+// diff card drawn inline, and the bold lead of a summary line (the rest of
+// such a line when it has no lead).
 const PROBES = `(() => {
   const sc = () => document.querySelector('[class*="messagesContainer_"]');
   const OUT = ["visuallyHidden_", "srOnly_", "thinkingSummary_", "thinkingTokenCount_",
     "toolNameText_", "toolBodyRowLabel_", "focusFoldRow_", "divider_", "dayLine_", "stamp_",
     "interruptedMessage_", "compactSummary_", "statusLine_", "spinnerRow_", "replyAdvice_"]
-    .map((c) => '[class*="' + c + '"]').concat(["button", "time", ".margin-view-overlays"]).join(",");
+    .map((c) => '[class*="' + c + '"]').concat(["button", "time", ".margin-view-overlays",
+      "[inert]", "[data-inert]", ".monaco-diff-editor:not(.side-by-side) .editor.original"]).join(",");
   const NOTE = '[class*="secondaryLine_"]';
   const out = (p) => {
     if (p.closest(OUT)) return true;

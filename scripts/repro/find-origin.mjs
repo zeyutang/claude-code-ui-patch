@@ -313,14 +313,16 @@ const PROBES = `(() => {
   const STICKY = '[class*="stickyHeader_"]';
   // Text set out for screen readers alone, clipped to a pixel.
   const SR = '[class*="visuallyHidden_"],[class*="srOnly_"]';
-  // The chat's own interface text, which the engine leaves out as well (see
-  // find-interface.mjs, whose selectors these are): its label classes,
-  // buttons, timestamps, a diff card's line numbers, and a summary line's
-  // bold lead, or the whole line when it has none.
+  // The chat's own interface text and copies that show nowhere, which the
+  // engine leaves out as well (see find-interface.mjs, whose selectors these
+  // are): its label classes, buttons, timestamps, a diff card's line
+  // numbers, inert text, the original side of a diff card drawn inline, and
+  // a summary line's bold lead, or the whole line when it has none.
   const UI = ["thinkingSummary_", "thinkingTokenCount_", "toolNameText_", "toolBodyRowLabel_",
     "focusFoldRow_", "divider_", "dayLine_", "stamp_", "interruptedMessage_", "compactSummary_",
     "statusLine_", "spinnerRow_", "replyAdvice_"].map((c) => '[class*="' + c + '"]')
-    .concat(["button", "time", ".margin-view-overlays"]).join(",");
+    .concat(["button", "time", ".margin-view-overlays", "[inert]", "[data-inert]",
+      ".monaco-diff-editor:not(.side-by-side) .editor.original"]).join(",");
   const ui = (p) => {
     if (p.closest(UI)) return true;
     const line = p.closest('[class*="secondaryLine_"]');

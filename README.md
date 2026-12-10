@@ -241,6 +241,7 @@ This extension works with that setup and can itself stay in the default host.
   A webview reload shows every response rendered again.
 - `chatFindBar` searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, and finds math by its TeX source.
   Matches count from the latest message, so `Enter` steps back toward the start of the conversation and `Shift`+`Enter` forward.
+- The find bar's Search Folded Content toggle counts a collapsed Focus view group's matches by what its steps hold, so the count can shift a little once the group opens.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
 - `newLook.chatPromptCacheTimeLeft` shows the minutes only when the model selector's tooltip has them, so not before a reply has used the cache, nor after a model, effort or fast mode change until the next reply.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.

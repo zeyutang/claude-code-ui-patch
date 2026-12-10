@@ -7,6 +7,10 @@
 - The session list's delete button works again on Claude Code 2.1.341 and later (always applied).
 - In the new look, the session list's delete button sits left of the rename button, draws the trash icon of the look's queued messages, turns red under the pointer as theirs does, and leaves the row's buttons where the look puts them (always applied).
 - In the new look on Claude Code 2.1.337 and later, a session list row stays highlighted again while the pointer crosses its buttons (always applied).
+- With `chatFindBar` or `newLook.chatFindBar` on:
+  - a Search Folded Content toggle in the find bar also finds text in collapsed Focus view groups, closed thinking blocks, and folded tool output, and opens what holds a match when you step to it or pause typing on it
+  - with the toggle off, the new look's folded tool output no longer counts as matches
+  - the find bar no longer counts the copy of a prompt in the new look's pinned line or the hidden copy of a diff card's removed lines in the old look, which show nowhere
 
 ## 1.8.8
 

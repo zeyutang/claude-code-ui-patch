@@ -195,7 +195,7 @@
           "claudeCodeUiPatch.chatFindBar": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, and Use Regular Expression toggles sit in its input, as in the editor's find widget. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block (nothing auto-expands). Off = native."
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, Use Regular Expression, and Search Folded Content toggles sit in its input. Search Folded Content also finds text in collapsed Focus view groups and closed thinking blocks, and opens what holds a match when you reach it. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block. Off = native."
           },
           "claudeCodeUiPatch.chatFindBarNextMatchKeys": {
             "type": "string",
@@ -383,7 +383,7 @@
           "claudeCodeUiPatch.newLook.chatFindBar": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, with the editor's Match Case, Match Whole Word, and Use Regular Expression toggles and buttons that skip between the blocks holding matches. Off = native."
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, with the editor's Match Case, Match Whole Word, and Use Regular Expression toggles and buttons that skip between the blocks holding matches. A Search Folded Content toggle also finds text in collapsed Focus view groups, closed thinking blocks, and folded tool output, and opens what holds a match when you reach it. Off = native."
           },
           "claudeCodeUiPatch.newLook.chatFindBarNextMatchKeys": {
             "type": "string",

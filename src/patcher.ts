@@ -17029,7 +17029,8 @@ export function sessionCardsLookWebview(
 //   options Match Case, Match Whole Word, and Use Regular Expression, toggles
 //           inside the input as in the editor's find widget: its codicon
 //           glyphs (read out of the font the bundle ships, see
-//           codiconGlyphSvgs), a hover tip each, and no chords. A flip
+//           codiconGlyphSvgs), a hover tip each, and no chords, then Search
+//           Folded Content (see unfold) with the expand-all codicon. A flip
 //           searches again from the search origin, and the state persists in
 //           the webview's localStorage, as the editor keeps its own per
 //           workspace. Whole word is the editor's rule: each end of a match
@@ -17047,8 +17048,12 @@ export function sessionCardsLookWebview(
 //           concatenate seamlessly, so a match may span inline markup
 //           (bold/code/links), while block boundaries insert "\n", which a
 //           single-line query can never match across; hidden text is skipped
-//           via checkVisibility (collapsed "Show more" content stays
-//           unsearchable, matching native find's visible-only semantics).
+//           via checkVisibility, and so is text a fold holds back (a hidden
+//           attribute, a closed details element), whose element can pass that
+//           check while the fold skips only its contents (see unfold for the
+//           option that counts it in). Text the chat makes inert, as a
+//           prompt's copy in the new look's pinned line, is skipped too, as
+//           the browser's own find skips it.
 //           Text set out for screen readers alone is skipped by its class,
 //           since it passes that check while clipped to a pixel: each turn
 //           carries its prompt a second time that way, as a heading. So is
@@ -17100,10 +17105,28 @@ export function sessionCardsLookWebview(
 //           (whose height varies with the pinned message) and the composer
 //           box, with a bounded re-measure pass because sticky pinning and
 //           Monaco's virtualization re-layout mid-scroll
+//   unfold  Search Folded Content searches as if every fold were open: text
+//           a fold holds back while mounted (until found, as the browser's
+//           own find reaches it, or in a closed details element), and each
+//           collapsed Focus view group, whose steps mount only once it opens,
+//           by the text read for them off the record its row is drawn from
+//           (the row stands in for them). A step to such a match opens what
+//           holds it back, the way the browser's own find opens text hidden
+//           until found: a group through its row, a details element, a hidden
+//           attribute after the beforematch event by which the chat unfolds
+//           the rows around the text, a long prompt at its Show more, a
+//           tool's output at its button for more lines, and the scrollers
+//           around the match then bring it into their view. A typed landing
+//           does the same once the typing pauses, so the queries on the way
+//           open nothing. Over the next frames the bar searches again and
+//           keeps the match by its place in the count, and in a group that
+//           has just opened by its place among the group's own matches. What
+//           opens stays open
 //   blocks  a second button pair skips between the BLOCKS that hold matches,
 //           because a match can be legible only after manual action the bar
-//           deliberately never takes (no auto-expand, no focus steal): inside
-//           a folded IN/OUT row or an unexpanded diff card the orange
+//           never takes on its own (no auto-expand unless Search Folded
+//           Content is on, no focus steal): inside a folded IN/OUT row or an
+//           unexpanded diff card the orange
 //           highlight is clipped or tiny. A match's block is its nearest
 //           ancestor among the baked block classes (diff card containers,
 //           IN/OUT row, tool card body, the tool card wrapper, one markdown
@@ -17187,11 +17210,13 @@ const FINDBAR_UI_RE =
 // file", "Modified"), interface text too, except a note that leads with a
 // bold label: a declined request's "Reason:" and the reason the user typed.
 const FINDBAR_NOTE_RE = /\b(secondaryLine):"(\1_[-\w]+)"/g;
-// The option toggles' codicons, by toggle: case-sensitive, whole-word, regex.
+// The option toggles' codicons, by toggle: case-sensitive, whole-word, regex,
+// and expand-all for Search Folded Content.
 const FINDBAR_GLYPHS: [string, number][] = [
   ["c", 0xeab1],
   ["w", 0xeb7e],
   ["r", 0xeb38],
+  ["u", 0xeb95],
 ];
 
 // Reads one file of an install as bytes (a font), or undefined.
@@ -17636,6 +17661,18 @@ function ccupFindBarWebview(): void {
     // most WINMAX of them (see hlSync).
     const WINM = 1.5;
     const WINMAX = 1000;
+    // Folded content, which the Search Folded Content option counts in: a
+    // Focus view group behind its collapsed row, whose steps mount only once
+    // it opens, and text the chat keeps mounted while a fold holds it back,
+    // under a hidden attribute (until found, for the browser's own find) or
+    // in a closed details element.
+    const FOLD_ROW = '[data-testid="focus-fold-row"]';
+    const FOLD_END = '[data-testid="focus-fold-end-row"]';
+    // Frames an unfolding may take, each opening what still holds the
+    // active match back, and the pause in typing after which a typed
+    // landing's fold opens (see show).
+    const UNFOLD_PASSES = 8;
+    const UNFOLD_IDLE = 500;
     const INLINE: Record<string, number> = {
       A: 1,
       ABBR: 1,
@@ -17688,7 +17725,9 @@ function ccupFindBarWebview(): void {
     // every DOM mutation updates each live Range until it is collected, and
     // building thousands per keystroke weighed on the scan. Ranges exist
     // only for the active match, the painted window, and rect reads.
-    let snap: any = null; // cached haystack: nodes, offsets, text, folded text
+    // The cached haystack: nodes, offsets, text, the folds holding nodes
+    // back, and the text lowercased.
+    let snap: any = null;
     let dirty = true; // the transcript changed since snap was collected
     let err = ""; // the query's error as a regular expression, if invalid
     let mm: number[] = [];
@@ -17725,10 +17764,13 @@ function ccupFindBarWebview(): void {
     let anchorR: any = null;
     let curRoot: any = null; // the transcript the open bar last saw
     let fresh = false; // another one replaced it, and no scan has run since
-    // The search options, match case (c), whole word (w) and regular
-    // expression (r), kept in the webview's localStorage across reloads.
+    let job: any = null; // an unfolding under way (see show)
+    let idleT: any = 0; // a typed landing's unfolding, waiting on a pause
+    // The search options, match case (c), whole word (w), regular
+    // expression (r) and search folded content (u), kept in the webview's
+    // localStorage across reloads.
     const OPT_KEY = "ccup-find-options";
-    const opts: Record<string, number> = { c: 0, w: 0, r: 0 };
+    const opts: Record<string, number> = { c: 0, w: 0, r: 0, u: 0 };
     try {
       const o = JSON.parse(g.localStorage.getItem(OPT_KEY) || "{}");
       for (const k in opts) if (o && o[k]) opts[k] = 1;
@@ -17736,6 +17778,9 @@ function ccupFindBarWebview(): void {
       // no storage: every option starts off
     }
     const BLOCKS: string[] = cfg.blocks || [];
+    // The hash the classes of a long prompt's Show more module share, for
+    // unfolding a prompt cut short; "" leaves prompts as they are.
+    const EXP: string = cfg.exp || "";
     // Ruler column reference: the user-message (or turn-header) left edge.
     let refEl: any = null;
     let umClass = "";
@@ -17808,20 +17853,217 @@ function ccupFindBarWebview(): void {
       .concat(["button", "time", ".margin-view-overlays"])
       .join(",");
     const NOTE = (cfg.note || []).map((c: string) => "." + c).join(",");
-    const LEFT_OUT = [SR, UI, NOTE].filter(Boolean).join(",");
+    // Copies that show nowhere: inert text, which the browser's own find
+    // skips as well (the copy of a prompt the new look draws in its pinned
+    // line), and the original side of a diff card drawn inline, which Monaco
+    // keeps a few px wide while the inline view shows its lines.
+    const COPIES =
+      "[inert],[data-inert],.monaco-diff-editor:not(.side-by-side) .editor.original";
+    const LEFT_OUT = [SR, UI, NOTE, COPIES].filter(Boolean).join(",");
+
+    // A collapsed Focus view group's text, for Search Folded Content: the
+    // group's steps mount only once it opens, so their text is read from
+    // the record its row is drawn from (the fold its React element is
+    // given), as the steps show it once the group and every fold inside it
+    // open: a thinking block's text, a reply's text, a tool call's input as
+    // its card shows it, and its output where the card shows that (Bash,
+    // web search, background shell output, tools the chat draws no card of
+    // its own for, and any error). A subagent's steps and steps the chat
+    // hides stay out. A file's path shows as its name, which the new look
+    // follows with its folder, and the old look leaves out a Glob call's
+    // folder. Read off the record, the text can differ a little from the
+    // rendered steps (Markdown marks, a folder the new look draws relative
+    // to the workspace), which the step into the group settles once it
+    // opens (see show).
+    const PATHS: Record<string, number> = { file_path: 1, notebook_path: 1 };
+    const INPUT_SHOWN_OLD: Record<string, string[]> = { Glob: ["pattern"] };
+    // An MCP tool's card shows one value of its input, in its header: the
+    // first of these keys it holds, shortened as the card shortens it.
+    const MCP_KEYS = [
+      "query",
+      "message",
+      "channel",
+      "repo",
+      "url",
+      "path",
+      "title",
+      "search",
+      "text",
+    ];
+    const ELLIPSIS = String.fromCharCode(0x2026);
+    const cutTo = (v: string, n: number): string =>
+      v.length > n ? v.slice(0, n) + ELLIPSIS : v;
+    const INPUT_SHOWN: Record<string, string[]> = {
+      Bash: ["command", "description"],
+      BashOutput: ["bash_id"],
+      Read: ["file_path"],
+      Write: ["file_path", "content"],
+      Edit: ["file_path", "old_string", "new_string"],
+      NotebookEdit: ["notebook_path", "new_source"],
+      Grep: ["pattern", "path", "glob"],
+      Glob: ["pattern", "path"],
+      WebFetch: ["url"],
+      WebSearch: ["query"],
+      Task: ["description", "prompt"],
+      Agent: ["description", "prompt"],
+      Skill: ["skill"],
+      TodoWrite: [],
+      ExitPlanMode: [],
+    };
+    const OUTPUT_SHOWN: Record<string, number> = {
+      Bash: 1,
+      BashOutput: 1,
+      WebSearch: 1,
+    };
+    const str = (v: any): string =>
+      typeof v === "string"
+        ? v
+        : v === null || v === undefined
+          ? ""
+          : typeof v === "object"
+            ? JSON.stringify(v)
+            : String(v);
+    const outputOf = (r: any): string => {
+      const c = r && r.content;
+      if (typeof c === "string") return c;
+      if (!Array.isArray(c)) return "";
+      const out: string[] = [];
+      for (let i = 0; i < c.length; i++) {
+        if (c[i] && c[i].type === "text") out.push(str(c[i].text));
+      }
+      return out.join("\n");
+    };
+    // One step's text, kept until its call's output arrives or changes.
+    const steps = new WeakMap();
+    const stepText = (s: any): string => {
+      const c = s && s.content;
+      if (!c) return "";
+      if (c.type === "text") return str(c.text);
+      if (c.type === "thinking") return str(c.thinking);
+      if (c.type !== "tool_use") return "";
+      let res: any;
+      try {
+        const sig = s.toolResult;
+        res = !sig ? undefined : sig.peek ? sig.peek() : sig.value;
+      } catch {
+        res = undefined;
+      }
+      const hit = steps.get(s);
+      if (hit && hit.res === res && hit.input === c.input) return hit.text;
+      const name = str(c.name);
+      const inp = c.input && typeof c.input === "object" ? c.input : {};
+      const lookNew = doc.body.getAttribute("data-look") === "new";
+      const keys = (!lookNew && INPUT_SHOWN_OLD[name]) || INPUT_SHOWN[name];
+      const parts: string[] = [];
+      if (keys) {
+        for (let i = 0; i < keys.length; i++) {
+          const v = str(inp[keys[i]]);
+          const cut = PATHS[keys[i]]
+            ? Math.max(v.lastIndexOf("/"), v.lastIndexOf("\\"))
+            : -1;
+          parts.push(
+            cut < 0
+              ? v
+              : lookNew
+                ? v.slice(cut + 1) + " " + v.slice(0, cut)
+                : v.slice(cut + 1),
+          );
+        }
+      } else if (name.indexOf("mcp__") === 0) {
+        for (let i = 0; i < MCP_KEYS.length; i++) {
+          const k = MCP_KEYS[i];
+          const v = inp[k];
+          if (typeof v !== "string" || !v) continue;
+          let t = cutTo(v, 40);
+          if (k === "channel") t = "#" + v;
+          else if (k === "url") {
+            try {
+              t = new g.URL(v).hostname;
+            } catch {
+              t = cutTo(v, 30);
+            }
+          }
+          parts.push(t);
+          break;
+        }
+      } else {
+        // The chat's card for a tool it has no card of its own for shows
+        // the whole input.
+        for (const k in inp) parts.push(str(inp[k]));
+      }
+      if (name === "TodoWrite" && Array.isArray(inp.todos)) {
+        for (let i = 0; i < inp.todos.length; i++) {
+          parts.push(str(inp.todos[i] && inp.todos[i].content));
+        }
+      }
+      if (res && (res.is_error || !keys || OUTPUT_SHOWN[name])) {
+        parts.push(outputOf(res));
+      }
+      // The old look's WebFetch card says where it fetched from.
+      if (name === "WebFetch" && !lookNew && res && !res.is_error) {
+        parts.push(str(inp.url));
+      }
+      const text = parts.filter(Boolean).join("\n");
+      steps.set(s, { res, input: c.input, text });
+      return text;
+    };
+    const groupText = (row: any): string => {
+      let grp: any = null;
+      try {
+        const ks = Object.keys(row);
+        let key = "";
+        for (let i = 0; i < ks.length && !key; i++) {
+          if (ks[i].indexOf("__reactFiber$") === 0) key = ks[i];
+        }
+        for (let f = key ? row[key] : null, i = 0; f && i < 4; i++) {
+          const p = f.memoizedProps;
+          if (p && p.fold && Array.isArray(p.fold.messages)) {
+            grp = p.fold;
+            break;
+          }
+          f = f.return;
+        }
+      } catch {
+        grp = null;
+      }
+      if (!grp) return "";
+      const parts: string[] = [];
+      for (let i = 0; i < grp.messages.length; i++) {
+        const m = grp.messages[i] && grp.messages[i].msg;
+        if (
+          !m ||
+          m.type !== "assistant" ||
+          m.hiddenFromChat ||
+          m.parentToolUseId ||
+          m.sdkParentToolUseId ||
+          !Array.isArray(m.content)
+        ) {
+          continue;
+        }
+        for (let j = 0; j < m.content.length; j++) {
+          parts.push(stepText(m.content[j]));
+        }
+      }
+      return parts.filter(Boolean).join("\n");
+    };
 
     // Visible text nodes of the transcript, concatenated with per-node
     // offsets; "\n" separates blocks (a single-line query can't cross it).
     // A formula enters as its unit element and TeX, fenced by "\n" on both
     // sides, and the walk skips what renders inside it. Text for screen
     // readers alone shows nowhere and stays out, and so does the chat's own
-    // interface text.
+    // interface text. With Search Folded Content on, so does text a fold
+    // holds back, and each collapsed Focus view group enters as its row
+    // and the text read for it, fenced the same way.
     const collect = (): any => {
       const nodes: any[] = [];
       const offs: number[] = [];
+      // Per node, the outermost fold holding it back, or null.
+      const held: any[] = [];
       let hay = "";
       const root = container();
-      if (!root) return { nodes, offs, hay };
+      if (!root) return { nodes, offs, hay, held };
+      const unf = !!opts.u;
       // Every element of the subtrees left out, which are small, so a text
       // node's parent is one lookup away.
       const hid = new Set();
@@ -17834,6 +18076,60 @@ function ccupFindBarWebview(): void {
         const ds = h.getElementsByTagName("*");
         for (let j = 0; j < ds.length; j++) hid.add(ds[j]);
       }
+      // The folds that hide element e: the outermost one it lies in, an
+      // element with a hidden attribute or a closed details element (outside
+      // its summary), as out, and whether any of them hides it for good, a
+      // hidden attribute not set until found, as plain; null when none does.
+      // Each element's answer builds on its parent's, so a scan asks once
+      // per element.
+      const hides = new Map();
+      const hiddenBy = (e: any): any => {
+        if (!e || e === root) return null;
+        let h = hides.get(e);
+        if (h !== undefined) return h;
+        const p = e.parentElement;
+        const up = p && p !== root ? hiddenBy(p) : null;
+        const hid = !!p && p !== root && p.hasAttribute("hidden");
+        const own =
+          hid ||
+          (!!p &&
+            p !== root &&
+            p.tagName === "DETAILS" &&
+            !p.open &&
+            e.tagName !== "SUMMARY");
+        h =
+          up || own
+            ? {
+                out: up ? up.out : p,
+                plain:
+                  (!!up && up.plain) ||
+                  (hid && p.getAttribute("hidden") !== "until-found"),
+              }
+            : null;
+        hides.set(e, h);
+        return h;
+      };
+      // The folds holding back the text right inside element e: those that
+      // hide e, or else e itself, when a fold whose element passes
+      // checkVisibility while it skips its contents.
+      const holder = (e: any): any => {
+        const h = hiddenBy(e);
+        const hid = e.hasAttribute("hidden");
+        const plain = hid && e.getAttribute("hidden") !== "until-found";
+        if (h) return plain && !h.plain ? { out: h.out, plain } : h;
+        const own = hid || (e.tagName === "DETAILS" && !e.open);
+        return own ? { out: e, plain } : null;
+      };
+      const draws = new Map();
+      const drawn = (e: any): boolean => {
+        let d = draws.get(e);
+        if (d === undefined) {
+          const cs = g.getComputedStyle(e);
+          d = cs.display !== "none" && cs.visibility !== "hidden";
+          draws.set(e, d);
+        }
+        return d;
+      };
       const vis = new Map();
       const visible = (el: any): boolean => {
         let v = vis.get(el);
@@ -17841,7 +18137,18 @@ function ccupFindBarWebview(): void {
           const t = el.tagName;
           v =
             t !== "SCRIPT" && t !== "STYLE" && t !== "NOSCRIPT" && !hid.has(el);
-          if (v && el.checkVisibility) {
+          const h = v ? holder(el) : null;
+          if (h) {
+            // Held back by folds: only with Search Folded Content on, and
+            // only folds the find opens, where nothing else hides it once
+            // they do (a fold's own display may hang on its hidden
+            // attribute, so a fold's is not asked).
+            v = unf && !h.plain;
+            for (let x = el; v && x !== h.out; x = x.parentElement) {
+              if (!x.hasAttribute("hidden")) v = drawn(x);
+            }
+            v = v && !!h.out.parentElement && visible(h.out.parentElement);
+          } else if (v && el.checkVisibility) {
             try {
               v = el.checkVisibility();
             } catch {
@@ -17852,10 +18159,17 @@ function ccupFindBarWebview(): void {
         }
         return v;
       };
-      // Elements are walked only when the transcript holds math, so a
-      // math-free scan stays a text-only walk.
+      // Collapsed Focus view groups, with Search Folded Content on.
+      const rows = new Set();
+      if (unf) {
+        const rs = root.querySelectorAll(FOLD_ROW + '[aria-expanded="false"]');
+        for (let i = 0; i < rs.length; i++) rows.add(rs[i]);
+      }
+      // Elements are walked only when the transcript holds math or a
+      // collapsed group to search, so a scan without either stays a
+      // text-only walk.
       const math = !!root.querySelector(MATH_SEL);
-      const walker = doc.createTreeWalker(root, math ? 5 : 4); // ELEMENT|TEXT, TEXT
+      const walker = doc.createTreeWalker(root, math || rows.size ? 5 : 4); // ELEMENT|TEXT, TEXT
       // The node after the current one's subtree, moving the walker there.
       const past = (): any => {
         let n = walker.currentNode;
@@ -17870,16 +18184,27 @@ function ccupFindBarWebview(): void {
       let nd = walker.nextNode();
       while (nd) {
         if (nd.nodeType === 1) {
-          if (!isMath(nd)) {
+          const row = rows.has(nd);
+          if (!row && !isMath(nd)) {
             nd = walker.nextNode();
             continue;
           }
-          const tex = visible(nd) ? texOf(nd) : "";
+          // A group's row is interface text itself, so it stands in for
+          // its steps where it shows.
+          const p = nd.parentElement;
+          const tex = !row
+            ? visible(nd)
+              ? texOf(nd)
+              : ""
+            : p && visible(p) && nd.checkVisibility()
+              ? groupText(nd)
+              : "";
           if (tex) {
             if (nodes.length) hay += "\n";
             prevBlock = nd; // no text node's block, so "\n" follows it too
             offs.push(hay.length);
             nodes.push(nd);
+            held.push(row ? null : holder(nd) && holder(nd).out);
             hay += tex;
           }
           nd = past();
@@ -17893,11 +18218,12 @@ function ccupFindBarWebview(): void {
           prevBlock = b;
           offs.push(hay.length);
           nodes.push(nd);
+          held.push(unf && holder(p) ? holder(p).out : null);
           hay += t;
         }
         nd = walker.nextNode();
       }
-      return { nodes, offs, hay };
+      return { nodes, offs, hay, held };
     };
 
     // Lowercased without a change in length, which the node offsets rely
@@ -17963,7 +18289,13 @@ function ccupFindBarWebview(): void {
       }
       if (dirty || !snap || !obs) {
         const col = collect();
-        snap = { nodes: col.nodes, offs: col.offs, hay: col.hay, low: null };
+        snap = {
+          nodes: col.nodes,
+          offs: col.offs,
+          hay: col.hay,
+          held: col.held,
+          low: null,
+        };
         dirty = false;
       }
       const offs = snap.offs;
@@ -18066,9 +18398,13 @@ function ccupFindBarWebview(): void {
         return null;
       }
     };
-    // Match k's viewport rect, read through the shared probe, or null.
+    // Match k's viewport rect, read through the shared probe, or null. A
+    // match a fold holds back takes the fold's rect, where it lies in the
+    // view's order: its own box is none, or laid out apart from the view.
     const rectOf = (k: number): any => {
       try {
+        const h = snap.held ? snap.held[mm[4 * k]] : null;
+        if (h) return h.getBoundingClientRect();
         if (!probe) probe = doc.createRange();
         return setR(probe, k).getBoundingClientRect();
       } catch {
@@ -18365,7 +18701,9 @@ function ccupFindBarWebview(): void {
     const reveal = (tries?: number, soft?: boolean): void => {
       if (active < 0 || !activeR) return;
       try {
-        let tr = activeR.getBoundingClientRect();
+        // A match a fold still holds back reveals the fold.
+        const h = snap && snap.held ? snap.held[mm[4 * active]] : null;
+        let tr = (h && h.isConnected ? h : activeR).getBoundingClientRect();
         let folded = false; // clipped out of its block, which stands in
         try {
           const bl = blockAt(active);
@@ -18440,11 +18778,15 @@ function ccupFindBarWebview(): void {
         if (!probe) probe = doc.createRange();
         const edge = safeBand()[2];
         const clip = new Map();
+        // A fold holding text back (Search Folded Content) holds it at the
+        // fold's own box, as a clipping box does.
         const clips = (e: any): boolean => {
           let c = clip.get(e);
           if (c === undefined) {
             c =
               (!!shClass && e.classList.contains(shClass)) ||
+              e.hasAttribute("hidden") ||
+              (e.tagName === "DETAILS" && !e.open) ||
               g.getComputedStyle(e).overflowY !== "visible";
             clip.set(e, c);
           }
@@ -18622,15 +18964,220 @@ function ccupFindBarWebview(): void {
       return (dir > 0 ? k + nm : k + 1) % nm;
     };
 
+    // What holds match k back from view, with Search Folded Content on,
+    // opened when act is set; whether anything does. A collapsed group
+    // opens through its row. A closed details element opens, unless the
+    // match lies in its summary, and text hidden until found gets the
+    // beforematch event the browser's own find sends, by which the chat
+    // unfolds the rows around it, and then loses the attribute, innermost
+    // first, as the browser opens them. Text shown but cut short shows
+    // whole: a prompt through its Show more, and a tool's output through
+    // its button for more lines.
+    const unfold = (k: number, act: boolean): boolean => {
+      const n = snap.nodes[mm[4 * k]];
+      if (!n || !n.isConnected) return false;
+      if (n.nodeType === 1 && n.matches(FOLD_ROW)) {
+        // A group already open (a step came before the search after its
+        // opening) only needs its matches read again.
+        if (act && n.getAttribute("aria-expanded") === "false") n.click();
+        return true;
+      }
+      const root = container();
+      const at = n.nodeType === 1 ? n : n.parentElement;
+      let did = false;
+      for (let e = at, c = null; e && e !== root; c = e, e = e.parentElement) {
+        if (
+          e.tagName === "DETAILS" &&
+          !e.open &&
+          !(c && c.tagName === "SUMMARY")
+        ) {
+          did = true;
+          if (act) e.open = true;
+        } else if (e.getAttribute("hidden") === "until-found") {
+          did = true;
+          if (act) {
+            e.dispatchEvent(new g.Event("beforematch", { bubbles: true }));
+            e.removeAttribute("hidden");
+          }
+        }
+      }
+      const r = did || !at ? null : rectOf(k);
+      if (!r) return did;
+      const cut = EXP ? at.closest(".collapsed_" + EXP) : null;
+      if (cut && r.bottom > cut.getBoundingClientRect().bottom + 1) {
+        const box = cut.closest(".expandableContainer_" + EXP);
+        const btn = box && box.querySelector(".expandButton_" + EXP);
+        if (btn) {
+          if (act) btn.click();
+          return true;
+        }
+      }
+      const cell = at.closest('[class*="toolBodyGrid"] > *');
+      const more = cell && cell.querySelector('[data-unfold="more"]');
+      let x = more ? at : null;
+      while (x && x !== cell.parentElement) {
+        if (g.getComputedStyle(x).overflowY !== "visible") {
+          const b = x.getBoundingClientRect();
+          if (r.top < b.top - 1 || r.bottom > b.bottom + 1) {
+            if (act) more.click();
+            return true;
+          }
+        }
+        x = x.parentElement;
+      }
+      return false;
+    };
+
+    // With Search Folded Content on, the scrollers inside the transcript
+    // that hold the active match bring it into their view, innermost first,
+    // as the browser's own find does (a long prompt opened in its capped
+    // box, a file's lines past the ones its card shows): only scrollers the
+    // user could scroll, so a box that cuts its text off stays as it is.
+    const scrollInto = (): void => {
+      try {
+        const root = container();
+        const s = activeR.startContainer;
+        for (
+          let e = s.nodeType === 1 ? s : s.parentElement;
+          e && e !== root;
+          e = e.parentElement
+        ) {
+          const cs = g.getComputedStyle(e);
+          const r = activeR.getBoundingClientRect();
+          const b = e.getBoundingClientRect();
+          if (
+            /auto|scroll/.test(cs.overflowY) &&
+            e.scrollHeight > e.clientHeight + 1 &&
+            (r.top < b.top || r.bottom > b.bottom)
+          ) {
+            const pad = Math.max(0, Math.min(32, (b.height - r.height) / 2));
+            e.scrollTop += r.top - b.top - pad;
+          }
+          if (
+            /auto|scroll/.test(cs.overflowX) &&
+            e.scrollWidth > e.clientWidth + 1 &&
+            (r.left < b.left || r.right > b.right)
+          ) {
+            e.scrollLeft += r.left - b.left - e.clientWidth / 3;
+          }
+        }
+      } catch {
+        // a range gone stale: the reveal shows what it can
+      }
+    };
+    // The last step of bringing the active match into view.
+    const shown = (soft: boolean, seat: boolean): void => {
+      if (seat) seatAt();
+      if (active < 0) return;
+      if (opts.u && activeR) scrollInto();
+      reveal(0, soft);
+    };
+
+    // Brings the active match into view (reveal), with Search Folded
+    // Content on unfolding first what holds it back. A typed landing in a
+    // fold scrolls to the fold, and the fold opens once the typing pauses
+    // for UNFOLD_IDLE ms, so what the queries on the way land in stays
+    // shut. The chat renders what opens over the next moments, so each
+    // frame searches again, keeps the active match by its place in the
+    // count, which an opening leaves as it was (the search counted what the
+    // folds held), and opens what still holds it back, for UNFOLD_PASSES
+    // frames at most. A collapsed group's matches were read off the
+    // record, so once the group has opened, and a frame more has let its
+    // steps render, the step lands on the match in the same place among the
+    // group's own: the matches after its row and before the row that ends
+    // it. seat moves the search origin to the match, as a step does.
+    const show = (soft: boolean, seat: boolean): void => {
+      job = null;
+      if (idleT) {
+        g.clearTimeout(idleT);
+        idleT = 0;
+      }
+      if (!opts.u || active < 0 || !unfold(active, false)) {
+        shown(soft, seat);
+        return;
+      }
+      const n = snap.nodes[mm[4 * active]];
+      if (soft) {
+        reveal(0, true);
+        idleT = g.setTimeout(() => {
+          idleT = 0;
+          if (isOpen() && active >= 0 && snap.nodes[mm[4 * active]] === n) {
+            unfoldAll(soft, seat);
+          }
+        }, UNFOLD_IDLE);
+        return;
+      }
+      unfoldAll(soft, seat);
+    };
+    const unfoldAll = (soft: boolean, seat: boolean): void => {
+      const n = snap.nodes[mm[4 * active]];
+      const row = n.nodeType === 1 && n.matches(FOLD_ROW) ? n : null;
+      let i = 0;
+      while (row && active > i && snap.nodes[mm[4 * (active - i - 1)]] === n) {
+        i++;
+      }
+      const j: any = { k: active, row, i, open: 0, n: 0, soft, seat };
+      job = j;
+      unfold(active, true);
+      const pass = (): void => {
+        if (job !== j || !isOpen()) return;
+        try {
+          dirty = true;
+          search(input ? input.value : "");
+          let k = Math.min(j.k, nm - 1);
+          const rw = j.row;
+          if (
+            rw &&
+            (!rw.isConnected ||
+              (rw.getAttribute("aria-expanded") !== "false" && ++j.open > 1))
+          ) {
+            j.row = null;
+            if (rw.isConnected) {
+              const at = firstWhere(
+                (x) =>
+                  (rw.compareDocumentPosition(snap.nodes[mm[4 * x]]) & 20) ===
+                  4,
+              );
+              let end = rw.nextElementSibling;
+              while (end && !end.matches(FOLD_END) && !end.matches(FOLD_ROW)) {
+                end = end.nextElementSibling;
+              }
+              const stop = end
+                ? firstWhere(
+                    (x) =>
+                      !(end.compareDocumentPosition(snap.nodes[mm[4 * x]]) & 2),
+                    at,
+                  )
+                : nm;
+              k =
+                stop > at ? Math.min(at + j.i, stop - 1) : Math.min(at, nm - 1);
+            }
+          }
+          active = k;
+          j.k = k;
+          paint();
+          status();
+          if (k >= 0 && j.n++ < UNFOLD_PASSES && (j.row || unfold(k, true))) {
+            g.requestAnimationFrame(pass);
+            return;
+          }
+        } catch {
+          // a node gone stale mid-pass: the reveal below shows what holds
+        }
+        job = null;
+        shown(j.soft, j.seat);
+      };
+      g.requestAnimationFrame(pass);
+    };
+
     // A step in the count, from the transcript's end: next (dir 1) goes up
     // the match list, previous (dir -1) down it.
     const nav = (dir: number): void => {
       if (!nm) return;
       active = active < 0 ? first(dir) : (active - dir + nm) % nm;
       paint();
-      seatAt();
       status();
-      reveal();
+      show(false, true);
     };
 
     // The block a match lives in: the nearest ancestor carrying one of the
@@ -18643,8 +19190,23 @@ function ccupFindBarWebview(): void {
         const root = container();
         // Either kind of match starts in its node's parent: a text node's
         // element, or a formula unit's, which for a display formula is the
-        // response's own markdown root, a block itself.
-        let e = snap.nodes[mm[4 * k]].parentElement;
+        // response's own markdown root, a block itself. A collapsed group's
+        // row is the block of the steps it stands in for, a closed details
+        // element that of what it holds, and the block around text hidden
+        // until found that of the text.
+        const n = snap.nodes[mm[4 * k]];
+        const h = snap.held ? snap.held[mm[4 * k]] : null;
+        const stand =
+          n.nodeType === 1 && n.matches(FOLD_ROW)
+            ? n
+            : h && h.tagName === "DETAILS"
+              ? h
+              : null;
+        if (stand) {
+          blkMemo.set(k, stand);
+          return stand;
+        }
+        let e = h ? h.parentElement : n.parentElement;
         let row = null;
         while (e && e !== root) {
           if (e.classList) {
@@ -18697,9 +19259,8 @@ function ccupFindBarWebview(): void {
       }
       active = j;
       paint();
-      seatAt();
       status();
-      reveal();
+      show(false, true);
     };
 
     // The query or an option changed: scan, and land on the first match in
@@ -18720,7 +19281,7 @@ function ccupFindBarWebview(): void {
       }
       paint();
       status();
-      if (active >= 0) reveal(0, true);
+      show(true, false);
     };
 
     // Transcript re-rendered while open: recompute and never scroll
@@ -18734,7 +19295,8 @@ function ccupFindBarWebview(): void {
     // to, a first match streaming in): the count reads "? of n", nothing is
     // marked, and the first step or the next query lands by the origin.
     const rescan = (): void => {
-      if (!isOpen() || !input) return;
+      // An unfolding searches again each frame until it settles.
+      if (!isOpen() || !input || job) return;
       // A session still loading has no transcript to count yet: the count
       // stays blank, and the transcript's mount scans again.
       if (
@@ -18862,7 +19424,8 @@ function ccupFindBarWebview(): void {
     // A search option's toggle, its glyph drawn by the stylesheet. A flip
     // persists and searches again from the origin, as a changed query does,
     // so the place holds: the origin is the match last stepped to, or the
-    // reading position the query was typed at.
+    // reading position the query was typed at. Search Folded Content
+    // changes what the haystack holds, so its flip collects it again.
     const mkOpt = (k: string, label: string): any => {
       const b = mkBtn("", label, () => {
         opts[k] = opts[k] ? 0 : 1;
@@ -18872,6 +19435,7 @@ function ccupFindBarWebview(): void {
         } catch {
           // no storage: the flip lasts as long as the webview
         }
+        if (k === "u") dirty = true;
         update();
       });
       b.className = "ccup-find-opt";
@@ -18938,6 +19502,7 @@ function ccupFindBarWebview(): void {
       field.appendChild(mkOpt("c", "Match Case"));
       field.appendChild(mkOpt("w", "Match Whole Word"));
       field.appendChild(mkOpt("r", "Use Regular Expression"));
+      field.appendChild(mkOpt("u", "Search Folded Content"));
       optSync();
       msg = doc.createElement("div");
       msg.className = "ccup-find-msg";
@@ -19080,6 +19645,9 @@ function ccupFindBarWebview(): void {
       active = -1;
       activeR = null;
       anchorR = null;
+      job = null;
+      if (idleT) g.clearTimeout(idleT);
+      idleT = 0;
       snap = null;
       dirty = true;
       gen++;
@@ -19389,6 +19957,23 @@ function findBarCfgBuild(c: string): string | undefined {
   // module's headerSpacer key carries; "" keeps the bar in its corner.
   const hs = c.match(/headerSpacer:"headerSpacer_([-\w]+)"/)?.[1];
   const head = hs && c.includes(`header:"header_${hs}"`) ? `header_${hs}` : "";
+  // The hash the classes of the module that cuts a long prompt short share
+  // (its container, its collapsed content box, and its Show more button),
+  // for Search Folded Content to open a prompt; "" on a build without one.
+  // Another module names an expandableContainer of its own, so the hash
+  // must name the other two classes as well.
+  let exp = "";
+  for (const m of c.matchAll(
+    /expandableContainer:"expandableContainer_([-\w]+)"/g,
+  )) {
+    if (
+      c.includes(`collapsed:"collapsed_${m[1]}"`) &&
+      c.includes(`expandButton:"expandButton_${m[1]}"`)
+    ) {
+      exp = m[1];
+      break;
+    }
+  }
   const k = readFindKeys();
   mergeChords(k.next, readFindChordSetting("chatFindBarNextMatchKeys"));
   mergeChords(k.prev, readFindChordSetting("chatFindBarPreviousMatchKeys"));
@@ -19401,6 +19986,7 @@ function findBarCfgBuild(c: string): string | undefined {
     sr,
     ui,
     note,
+    exp,
     open: k.open,
     next: k.next,
     prev: k.prev,
@@ -19477,14 +20063,15 @@ function findBarCssBuild(css: string, bytes?: BytesReader): string | undefined {
     : ".ccup-find-opt::before{font:600 11px/1 var(--vscode-font-family,system-ui)}" +
       '.ccup-find-opt[data-opt=c]::before{content:"Aa"}' +
       '.ccup-find-opt[data-opt=w]::before{content:"ab";text-decoration:underline}' +
-      '.ccup-find-opt[data-opt=r]::before{content:".*"}';
+      '.ccup-find-opt[data-opt=r]::before{content:".*"}' +
+      '.ccup-find-opt[data-opt=u]::before{content:"\\229E"}';
   return (
     FINDBAR_CSS_MARKER +
     "body.ccup-find-open ::highlight(ccup-find){background-color:var(--vscode-editor-findMatchHighlightBackground,rgba(234,92,0,.33))}" +
     "body.ccup-find-open ::highlight(ccup-find-active){background-color:var(--vscode-editor-findMatchBackground,rgba(237,148,30,.8));color:var(--vscode-editor-foreground,inherit)}" +
     ".ccup-find-bar{position:fixed;top:8px;right:16px;z-index:1200;display:none;align-items:center;gap:4px;max-width:calc(100vw - 20px);padding:4px 6px;border:1px solid var(--vscode-widget-border,var(--app-input-border,#454545));border-radius:6px;background:var(--vscode-editorWidget-background,var(--app-input-background,#252526));color:var(--vscode-editorWidget-foreground,var(--app-primary-foreground,#cccccc));box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.36));font-size:12px}" +
     ".ccup-find-bar[data-open]{display:flex}" +
-    ".ccup-find-bar .ccup-find-field{flex:1 1 auto;display:flex;align-items:center;min-width:132px;min-height:24px;box-sizing:border-box;padding-right:2px;border:1px solid var(--app-input-border,var(--vscode-input-border,transparent));border-radius:4px;background:var(--app-input-background,var(--vscode-input-background,#3c3c3c))}" +
+    ".ccup-find-bar .ccup-find-field{flex:1 1 auto;display:flex;align-items:center;min-width:158px;min-height:24px;box-sizing:border-box;padding-right:2px;border:1px solid var(--app-input-border,var(--vscode-input-border,transparent));border-radius:4px;background:var(--app-input-background,var(--vscode-input-background,#3c3c3c))}" +
     ".ccup-find-bar .ccup-find-field:focus-within{border-color:var(--app-input-active-border,var(--vscode-focusBorder,#007fd4))}" +
     ".ccup-find-bar[data-err] .ccup-find-field{border-color:var(--vscode-inputValidation-errorBorder,#be1100)}" +
     ".ccup-find-bar input{flex:1 1 auto;width:200px;min-width:0;box-sizing:border-box;margin:0;border:none;background:transparent;color:var(--app-input-foreground,var(--vscode-input-foreground,#cccccc));padding:2px 6px;font-size:calc(var(--vscode-chat-font-size,13px)*.9);font-family:inherit;outline:none}" +

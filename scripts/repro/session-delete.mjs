@@ -19,7 +19,9 @@
 // in place, the latter with the reload notice. In the new look it also sweeps
 // the pointer across the group: the row keeps its highlight throughout, each
 // button shows its own fill under the pointer and keeps its size, while with
-// the patch's sheet off the look takes the highlight away over a button.
+// the patch's sheet off the look takes the highlight away over a button; and
+// the trash takes the look's error label color under the pointer or the
+// keyboard's focus, as the trash of the look's queued messages does.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-delete.mjs 760 620
 //
@@ -404,6 +406,22 @@ export async function run(ctx) {
     }
     return { lit, steps };
   };
+  // The colors of a row's delete and rename buttons, whether the delete
+  // button shows the keyboard's focus, and the color the look's error label
+  // resolves to in the button group, through a probe that takes no room
+  // there, in page code.
+  const colorsOf = (title) => `(() => {
+    const row = ${ROW(title)};
+    const del = row.querySelector(${JSON.stringify(DEL)});
+    const ren = row.querySelector(${JSON.stringify(BTN("Rename session"))});
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;color:var(--app-error-label)";
+    del.parentElement.appendChild(probe);
+    const label = getComputedStyle(probe).color;
+    probe.remove();
+    return { del: getComputedStyle(del).color, ren: getComputedStyle(ren).color,
+      focus: del.matches(":focus-visible"), label };
+  })()`;
   const listed = (title) =>
     ctx.evaluate(
       `!!document.querySelector('[role=dialog]')?.textContent.includes(${JSON.stringify(title)})`,
@@ -559,6 +577,35 @@ export async function run(ctx) {
           off.steps.some((s) => s.btn && s.row !== off.lit),
           JSON.stringify(off.steps.map((s) => [s.x, s.btn, s.row])),
         );
+
+        // The trash under the pointer takes the look's error label color, as
+        // the trash of its queued messages does, while at rest it keeps the
+        // color of the row's other buttons, rename under the pointer keeps
+        // the look's own hover color, and with the patch's sheet off the
+        // hovered trash takes that color too.
+        const g = await rowInfo(T);
+        const y = g.del.y + g.del.h / 2;
+        const tints = async (x) => {
+          await mouse("mouseMoved", x, y);
+          await ctx.sleep(100);
+          return ctx.evaluate(colorsOf(T));
+        };
+        const rest = await tints(g.row.x + 30);
+        const onDel = await tints(g.del.x + g.del.w / 2);
+        await ctx.shot("new-hover-delete");
+        const onRen = await tints(g.ren.x + g.ren.w / 2);
+        await ctx.evaluate(`${SHEET}.disabled = true`);
+        const offDel = await tints(g.del.x + g.del.w / 2);
+        await ctx.evaluate(`${SHEET}.disabled = false`);
+        check(
+          "new look: the trash takes the look's error label color under the pointer, as the queued messages' trash does",
+          onDel.del === onDel.label &&
+            rest.del === rest.ren &&
+            rest.del !== rest.label &&
+            onRen.ren !== onRen.label &&
+            offDel.del === onRen.ren,
+          JSON.stringify({ rest, onDel, onRen, offDel }),
+        );
       }
 
       // A first click arms the button and sends nothing.
@@ -711,6 +758,16 @@ export async function run(ctx) {
       s = await delState(T2);
       check(`${tag}blur disarms`, !s.armed, JSON.stringify({ armed: s.armed }));
       await ctx.evaluate(focusDel);
+      if (NEW) {
+        // Under the keyboard's focus, the pointer elsewhere on the row, the
+        // trash takes the error label color too.
+        const c = await ctx.evaluate(colorsOf(T2));
+        check(
+          "new look: the trash takes the error label color under the keyboard's focus",
+          c.focus && c.del === c.label && c.ren !== c.label,
+          JSON.stringify(c),
+        );
+      }
       await key("Enter");
       await key(" ");
       sent = await sentDeletes();

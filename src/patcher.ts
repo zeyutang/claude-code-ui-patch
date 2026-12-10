@@ -3767,6 +3767,17 @@ const SDEL_ROW_PAD = 8;
 // keyword sits at most SDEL_ICON_REACH ahead of it.
 const SDEL_LOOK_TRASH = 'name:"Trash"}';
 const SDEL_ICON_REACH = 400;
+// The new look's trash takes the look's error label color under the pointer
+// or the keyboard's focus, as the trash of its queued messages does (2.1.337
+// on). The look's tip moves a hovered element's title into data-tip while it
+// shows, so the rule finds the button by a mark of its own, which only the
+// new look's build writes, and the rule is important, since the look's own
+// hover color would outrank a plain one once the look scopes it further.
+const SDEL_LOOK_MARK = "data-ccup-sdel";
+const SDEL_LOOK_HOVER =
+  `[data-look=new] [${SDEL_LOOK_MARK}]${HOVER},` +
+  `[data-look=new] [${SDEL_LOOK_MARK}]:focus-visible` +
+  "{color:var(--app-error-label)!important}";
 
 // The class `<map>.<key>` names: the "<key>_<hash>" value of the one CSS
 // module class map, an object literal of plain strings assigned to <map>,
@@ -3835,6 +3846,7 @@ function sdelCss(
       ? `.${group}{margin-right:${SDEL_GROUP_INSET - SDEL_ROW_PAD}px}`
       : "") +
     sdelLookHoverCss(group, row) +
+    (look ? SDEL_LOOK_HOVER : "") +
     "[data-ccup-sdel-bar]{position:relative}" +
     "[data-ccup-sdel-bar]>:not([data-ccup-sdel-arm]){visibility:hidden}" +
     "[data-ccup-sdel-arm]>svg{visibility:hidden}" +
@@ -4111,6 +4123,8 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
       `children:${jsx}("path",{strokeLinecap:"round",strokeLinejoin:"round",` +
       `d:${JSON.stringify(SDEL_TRASH_D)}})})`;
   // A held Enter repeats, and must not confirm what its first press armed.
+  // The new look's rules find the button by its mark (see SDEL_LOOK_MARK).
+  const mark = look ? `"${SDEL_LOOK_MARK}":"",` : "";
   const button =
     `${jsx}("span",{role:"button",tabIndex:0,` +
     `className:${c.slice(btnCls.start, btnCls.end)},` +
@@ -4118,7 +4132,7 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `onKeyDown:(${ev})=>{if(${ev}.key==="Enter"||${ev}.key===" "){${ev}.preventDefault(),${ev}.stopPropagation();` +
     `if(!${ev}.repeat)${fire}}},` +
     `onMouseLeave:${disarm},onBlur:${disarm},` +
-    `title:"Delete session",children:${svg}})`;
+    `title:"Delete session",${mark}children:${svg}})`;
   const helper =
     `(${ccupSessionDeleteWeb.toString()})` +
     `(${JSON.stringify(sdelCss(group, rowCls))},${JSON.stringify(SDEL_RESTART_NOTE)})`;

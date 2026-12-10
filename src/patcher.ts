@@ -15587,16 +15587,16 @@ const SCARD_CARD_MAX = 300;
 // above the text): the chat's font size and 11px more, so the cards follow
 // chat.fontSize as those do (24px at the default 13px), over the editor
 // tab's text size (fontSize.body1). The new look takes a step up on both,
-// for reading, as a row of its own Session history dropdown: the chat's
-// font size and 15px more (28px at the least) tall, its title at the chat's
-// font size.
+// for reading: the height of a row in its own Session history dropdown (the
+// chat's font size and 15px more, 28px at the least), and its secondary
+// text size (12/13 of the chat's), which the cards' tips take too.
 const SCARD_CARD_H: Record<Look, string> = {
   old: "calc(var(--vscode-chat-font-size,13px) + 11px)",
   new: "max(28px,var(--vscode-chat-font-size,13px) + 15px)",
 };
 const SCARD_TEXT: Record<Look, string> = {
   old: "var(--vscode-fontSize-body1,var(--vscode-font-size,13px))",
-  new: "var(--vscode-chat-font-size,13px)",
+  new: "var(--app-font-size-secondary,calc(var(--vscode-chat-font-size,13px) * 12 / 13))",
 };
 // The strip spans the sidebar's whole width and sits on its bottom edge,
 // SCARD_GAP below the input box: 8px in the old look, whose focused box

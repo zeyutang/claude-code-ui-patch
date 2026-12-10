@@ -4,6 +4,7 @@
 
 - Working again on Claude Code 2.1.341 and later:
   - a click on a permission or question card's text keeping the keyboard on the card, so a number you type answers it
+  - a reload during a long turn reopening its session
 
 ## 1.8.9
 

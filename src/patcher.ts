@@ -5406,7 +5406,9 @@ function busyStampFind(c: string): { unit: N; edit: Edit } | null {
       )
         return;
       // `<E>.update(<the object>)`, the last statement of an arrow's body,
-      // the arrow the one argument of a call to the effect function.
+      // the arrow the one argument of a call to the effect function. Since
+      // 2.1.341 the call is the last expression of a sequence that is that
+      // statement, after the reads the effect subscribes through.
       const call = n.parent;
       if (
         call?.type !== "CallExpression" ||
@@ -5415,7 +5417,12 @@ function busyStampFind(c: string): { unit: N; edit: Edit } | null {
       )
         return;
       const e = idName(call.callee.object);
-      const st = call.parent;
+      const seq =
+        call.parent?.type === "SequenceExpression" &&
+        call.parent.expressions[call.parent.expressions.length - 1] === call
+          ? call.parent
+          : null;
+      const st = (seq ?? call).parent;
       const body = st?.parent;
       const arrow = body?.parent;
       const eff = arrow?.parent;

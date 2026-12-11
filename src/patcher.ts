@@ -6205,10 +6205,10 @@ function commsStore(c: string, base: N): string | null {
 // check first, as in
 // `switch(this.refuseHostRequest(<env>.request),<env>.request.type)`, whose
 // value is the sequence's last expression. Shared by every host point that
-// adds a case to that switch (last turn delete, banner dismissal, sidebar
-// hide). In a confined (managed) host the check throws for a request type
-// outside its allowlist ahead of every case, so an added case is refused there
-// as the policy intends.
+// adds a case to that switch (last turn delete, banner dismissal). In a
+// confined (managed) host the check throws for a request type outside its
+// allowlist ahead of every case, so an added case is refused there as the
+// policy intends.
 function readsRequestType(d: N, env: string): boolean {
   const v =
     d?.type === "SequenceExpression"
@@ -21134,16 +21134,17 @@ export function uceWebview(js: string, on: boolean): string | null {
 // second sticky header that takes the top over once its natural position
 // scrolls past. The pin line therefore watches the chat itself: on every
 // scroll, resize, or DOM change, coalesced to one rAF, it finds the header
-// stuck to the top of each chat scroller and publishes that header's
-// border-box height as --ccup-rawmd-top on the scroller, where every rail
-// inside inherits it, with the CSS adding a 6px gap. Headers pin at top:0 and
-// pile, and their natural positions only grow in document order, so the stuck
-// ones are a document-order prefix and a binary search on rect.top finds the
-// last of them, the one painted on top; with none stuck (scrolled to the very
-// start, the transcript preview, non-sticky layouts) the value is 0 and the
-// button sticks to the scrollport top. The line writes only on a change, and
-// its observer drops the record that write produces, so it never re-queues
-// itself.
+// stuck to the top of each chat scroller and hands that header's border-box
+// height to the buttons inside as --ccup-rawmd-top, through one rule per
+// scroller in a <style> of its own (see rawMdOldPinBuild), with the CSS
+// adding a 6px gap. Headers pin at top:0 and pile, and their natural
+// positions only grow in document order, so the stuck ones are a
+// document-order prefix and a binary search on rect.top finds the last of
+// them, the one painted on top; with none stuck (scrolled to the very start,
+// the transcript preview, non-sticky layouts) the value is 0 and the button
+// sticks to the scrollport top. The line writes only on a change, and what it
+// writes (the scroller's data-ccup-pin mark and the style element in <head>)
+// lies outside what its observer watches, so it never re-queues itself.
 //
 // Reading the `content` prop rather than the initialized local is what keeps
 // this composable with chatMathRendering: that patch routes the local through

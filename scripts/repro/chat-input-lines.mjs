@@ -16,8 +16,10 @@
 //
 // Uses the chat-input-lines.html replica. The anchor regex and the em/rule
 // derivation mirror the point's apply() in src/patcher.ts; keep the two in
-// sync. The live bundle CSS is located under ~/.vscode/extensions (newest
-// Claude Code install) or via $CCUP_CSS.
+// sync.
+// The bundle CSS is $CCUP_CSS (an index.css path), else index.css in
+// $CCUP_BUNDLE (the webview directory the other scenarios take), else the
+// newest Claude Code install's under ~/.vscode/extensions.
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +33,8 @@ const FIXTURE_HASH = "cKsPxg";
 
 function liveBundleCss() {
   if (process.env.CCUP_CSS) return process.env.CCUP_CSS;
+  if (process.env.CCUP_BUNDLE)
+    return join(process.env.CCUP_BUNDLE, "index.css");
   const root = join(homedir(), ".vscode", "extensions");
   const dirs = readdirSync(root)
     .filter((d) => d.startsWith("anthropic.claude-code-"))
@@ -48,7 +52,9 @@ export async function run(ctx) {
   console.log(`live bundle: ${cssPath}`);
   let ok = true;
   const check = (name, cond, detail) => {
-    console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+    console.log(
+      `${cond ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`,
+    );
     if (!cond) ok = false;
     return cond;
   };
@@ -59,33 +65,47 @@ export async function run(ctx) {
   if (!m) return false;
   const [, , padTop, padBottom, lineHeight] = m;
   const em = Math.round(Number(lineHeight) * N * 100) / 100;
-  const patchRule = (
+  const patchRule =
     `.messageInput_${FIXTURE_HASH},.mentionMirror_${FIXTURE_HASH}{max-height:min(${em}em,70vh) !important}` +
     `.messageInput_${FIXTURE_HASH}{scroll-padding:${padTop}px 0 ${padBottom}px !important}` +
-    `.mentionMirror_${FIXTURE_HASH}{padding-bottom:calc(${padBottom}px + 1lh) !important}`
-  );
+    `.mentionMirror_${FIXTURE_HASH}{padding-bottom:calc(${padBottom}px + 1lh) !important}`;
   console.log(`built rule: ${patchRule}`);
   const pad = Number(padBottom);
 
   const shiftEnter = async () => {
     await ctx.cdp("Input.dispatchKeyEvent", {
-      type: "keyDown", key: "Enter", code: "Enter", text: "\r",
-      unmodifiedText: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      text: "\r",
+      unmodifiedText: "\r",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
       modifiers: 8,
     });
     await ctx.cdp("Input.dispatchKeyEvent", {
-      type: "keyUp", key: "Enter", code: "Enter",
-      windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: 8,
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+      modifiers: 8,
     });
   };
   const backspace = async () => {
     await ctx.cdp("Input.dispatchKeyEvent", {
-      type: "keyDown", key: "Backspace", code: "Backspace",
-      windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+      type: "keyDown",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8,
     });
     await ctx.cdp("Input.dispatchKeyEvent", {
-      type: "keyUp", key: "Backspace", code: "Backspace",
-      windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+      type: "keyUp",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8,
     });
   };
 
@@ -163,10 +183,10 @@ export async function run(ctx) {
   const row = (tag, s) =>
     console.log(
       `  ${tag.padEnd(9)} st=${String(s.st).padEnd(7)} max=${String(s.maxSt).padEnd(7)}` +
-      ` sh=${String(s.sh).padEnd(4)} gapBelowGlyph=${String(s.gapBelowGlyph).padEnd(6)}` +
-      ` caret=${s.caretRect ? `${s.caretRect.y}..${s.caretRect.bottom}(h${s.caretRect.h})` : `none(${s.caretRects})`}` +
-      ` lastChar=${s.lastChar ? `${s.lastChar.ch}@${s.lastChar.y}..${s.lastChar.bottom}` : "-"}` +
-      ` mirror(st=${s.mirror.st},sh=${s.mirror.sh})`,
+        ` sh=${String(s.sh).padEnd(4)} gapBelowGlyph=${String(s.gapBelowGlyph).padEnd(6)}` +
+        ` caret=${s.caretRect ? `${s.caretRect.y}..${s.caretRect.bottom}(h${s.caretRect.h})` : `none(${s.caretRects})`}` +
+        ` lastChar=${s.lastChar ? `${s.lastChar.ch}@${s.lastChar.y}..${s.lastChar.bottom}` : "-"}` +
+        ` mirror(st=${s.mirror.st},sh=${s.mirror.sh})`,
     );
 
   for (const pass of ["native", "patched"]) {
@@ -251,7 +271,8 @@ export async function run(ctx) {
     );
     check(
       "patched: mirror paints the typed glyph on the input's line",
-      typed.lastGlyph !== null && typed.mirror.lastGlyph !== null &&
+      typed.lastGlyph !== null &&
+        typed.mirror.lastGlyph !== null &&
         Math.abs(typed.mirror.lastGlyph.y - typed.lastGlyph.y) < 0.5,
       `mirrorY=${typed.mirror.lastGlyph?.y} inputY=${typed.lastGlyph?.y}`,
     );

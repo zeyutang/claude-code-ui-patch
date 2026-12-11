@@ -9,8 +9,10 @@
 //
 // Reuses the question-reveal.html replica. The anchor regexes and the em
 // formula mirror popupInputAnchor / the point's apply() in src/patcher.ts;
-// keep the two in sync. The live bundle CSS is located under
-// ~/.vscode/extensions (newest Claude Code install) or via $CCUP_CSS.
+// keep the two in sync.
+// The bundle CSS is $CCUP_CSS (an index.css path), else index.css in
+// $CCUP_BUNDLE (the webview directory the other scenarios take), else the
+// newest Claude Code install's under ~/.vscode/extensions.
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +47,8 @@ function optionRowPad(css, row) {
 
 function liveBundleCss() {
   if (process.env.CCUP_CSS) return process.env.CCUP_CSS;
+  if (process.env.CCUP_BUNDLE)
+    return join(process.env.CCUP_BUNDLE, "index.css");
   const root = join(homedir(), ".vscode", "extensions");
   const dirs = readdirSync(root)
     .filter((d) => d.startsWith("anthropic.claude-code-"))

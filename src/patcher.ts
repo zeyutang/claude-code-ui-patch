@@ -14263,10 +14263,13 @@ export function promptHistWebview(
 //
 // The host puts the earlier turns back, built by Claude Code's own loader, so
 // they are the frames a reopen would have shown at the time. Each transcript
-// reader (an async function that awaits a parse, takes its `entries`, and
-// returns a builder call over them) keeps, for every frame it returns, those
-// entries and rebuild(e), the same builder call again over the values its
-// arguments had, with e in place of the entries. That record is held by
+// reader (an async function that parses the transcript, takes its `entries`,
+// and returns a builder call over them) keeps, for every frame it returns,
+// those entries and rebuild(e), the same builder call again over the values
+// its arguments had, with e in place of the entries, and reads the whole
+// transcript where Claude Code would parse a large one's end alone (2.1.345
+// on, see CST_WHOLE_SWITCH), since only the whole read holds the turns
+// before its last compaction. That record is held by
 // frame, in a WeakMap, so it outlives whatever copies or maps the list on its
 // way to the response (the file changes Claude Code 2.1.333 attaches come
 // back as a new list) and goes when the frames go. In the session read for
@@ -14349,6 +14352,8 @@ export function promptHistWebview(
 //                   reader returns: its frames are recorded
 //   keepArgs,       extension.js, around that call's arguments: their values
 //   keepArgsTail    are kept for the rebuild
+//   whole,          extension.js, around each read in such a reader of the
+//   wholeTail       switch that keeps its read whole: it reads as set
 //   read, readTail  extension.js, around each list the session read spreads
 //                   into the response's messages, or makes them from: it
 //                   goes through ccupStitch
@@ -14388,6 +14393,8 @@ const CST_KEEP = "/*ccup:cst:keep*/";
 const CST_KEEP_ARGS = "/*ccup:cst:keepArgs*/";
 const CST_KEEP_ARGS_TAIL = "/*ccup:cst:keepArgsTail*/";
 const CST_KEEP_TAIL = "/*ccup:cst:keepTail*/";
+const CST_WHOLE = "/*ccup:cst:whole*/";
+const CST_WHOLE_TAIL = "/*ccup:cst:wholeTail*/";
 const CST_READ = "/*ccup:cst:read*/";
 const CST_READ_TAIL = "/*ccup:cst:readTail*/";
 const CST_ROW = "/*ccup:cst:row*/";
@@ -14591,16 +14598,19 @@ function cstCallee(n: N | null | undefined): boolean {
   );
 }
 
-// A transcript reader's builder calls: in an async function, an awaited call
-// whose result holds the transcript's entries, either destructured with an
+// A transcript reader's builder calls: in an async function, a parse whose
+// result holds the transcript's entries, either destructured with an
 // `entries` key, `{entries:E,...}`, or kept whole, `P`, and a later
 // `return B(...)` (awaited or not) that passes them, `E` or `P.entries`, as
-// one of its arguments. Whatever else the call passes is taken as it comes:
-// the keep fragments evaluate the arguments once, as the call does, and call
-// B again over those same values with other entries. Each call comes with
-// the argument that is the entries.
-function cstReaderCalls(f: N): { call: N; ents: N }[] {
-  const out: { call: N; ents: N }[] = [];
+// one of its arguments. The parse is an awaited call, or a local of the
+// reader the entries are destructured from, which holds whichever read the
+// reader took (Claude Code 2.1.345 parses a large transcript's end first, see
+// CST_WHOLE_SWITCH). Whatever else the call passes is taken as it comes: the
+// keep fragments evaluate the arguments once, as the call does, and call B
+// again over those same values with other entries. Each call comes with the
+// argument that is the entries, and with whether the parse is such a local.
+function cstReaderCalls(f: N): { call: N; ents: N; local: boolean }[] {
+  const out: { call: N; ents: N; local: boolean }[] = [];
   if (!f.async || f.generator || f.body?.type !== "BlockStatement") return out;
   const decls: N[] = [];
   const rets: N[] = [];
@@ -14609,15 +14619,21 @@ function cstReaderCalls(f: N): { call: N; ents: N }[] {
     if (n.type === "ReturnStatement") rets.push(n);
   });
   for (const d of decls) {
-    if (
-      d.init?.type !== "AwaitExpression" ||
-      d.init.argument.type !== "CallExpression"
-    )
-      continue;
-    const parse = idName(d.init.argument.callee);
+    const awaited =
+      d.init?.type === "AwaitExpression" &&
+      d.init.argument.type === "CallExpression";
+    // A local declared in the reader, not one of its parameters.
+    const held = awaited ? null : idName(d.init);
+    const heldAt = held ? bindingSite(d.init, held, f) : null;
+    const local =
+      d.id.type === "ObjectPattern" &&
+      !!heldAt &&
+      !(isFn(heldAt) && heldAt.params.some((p: N) => patternBinds(p, held!)));
+    if (!awaited && !local) continue;
+    const parse = awaited ? idName(d.init.argument.callee) : null;
     const direct =
       d.id.type === "ObjectPattern" ? boundName(d.id, "entries") : null;
-    const whole = idName(d.id);
+    const whole = awaited ? idName(d.id) : null;
     const name = direct ?? whole;
     if (!name) continue;
     const isEnts = (x: N): boolean =>
@@ -14639,16 +14655,70 @@ function cstReaderCalls(f: N): { call: N; ents: N }[] {
         bindingSite(r, name, f) !== bindingSite(d, name, f)
       )
         continue;
-      out.push({ call: a, ents: mine[0] });
+      out.push({ call: a, ents: mine[0], local });
     }
   }
   return out;
 }
 
+// Claude Code's own switch that keeps a transcript read whole. Since 2.1.345
+// a reader handed a transcript past 5 MiB first parses only its end, the
+// records from somewhat before its last compaction on, and reads the whole
+// file only where that end does not hold the conversation since that
+// compaction, unless this variable is set. The earlier epochs the stitch
+// rebuilds are in the whole read alone, so the host half reads the switch as
+// set in every reader it keeps records for, and in those readers only: the
+// whole read's own step that drops what comes before a compaction that kept
+// nothing, which the variable turns off too, stays as it was, and so does
+// every other read of the variable.
+const CST_WHOLE_SWITCH = "CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP";
+// The reads of that switch in a reader, each as the expression to wrap.
+function cstWholeSwitchReads(f: N): N[] {
+  const out: N[] = [];
+  walk(f, (n) => {
+    if (
+      n.type !== "MemberExpression" ||
+      !(n.computed
+        ? isStr(n.property, CST_WHOLE_SWITCH)
+        : idName(n.property) === CST_WHOLE_SWITCH)
+    )
+      return;
+    const t: N =
+      n.parent?.type === "ChainExpression" && n.parent.expression === n
+        ? n.parent
+        : n;
+    const p = t.parent;
+    if (
+      (p?.type === "AssignmentExpression" && p.left === t) ||
+      p?.type === "UpdateExpression" ||
+      (p?.type === "UnaryExpression" && p.operator === "delete")
+    )
+      return;
+    out.push(t);
+  });
+  return out;
+}
+
+// The array methods that hand on a list made from the one they are called
+// on, so the values the messages are made from include that list.
+const CST_LIST_METHODS: ReadonlySet<string> = new Set([
+  "concat",
+  "filter",
+  "flat",
+  "flatMap",
+  "map",
+  "slice",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "with",
+]);
+
 // The values a value is made from, as the calls building it hand them on: a
-// call's arguments (its callee aside), an array's elements, a conditional's
-// branches, either side of a logical operator, down to a name, a member or
-// an await. A value holding no list goes through ccupStitch as it is.
+// call's arguments (its callee aside, but for the list an array method above
+// is called on), an array's elements, a conditional's branches, either side
+// of a logical operator, down to a name, a member or an await. A value
+// holding no list goes through ccupStitch as it is.
 function cstValueLeaves(value: N): N[] {
   const out: N[] = [];
   const visit = (n: N | null | undefined): void => {
@@ -14659,8 +14729,16 @@ function cstValueLeaves(value: N): N[] {
       n.type === "AwaitExpression"
     )
       out.push(n);
-    else if (n.type === "CallExpression") n.arguments.forEach(visit);
-    else if (n.type === "ArrayExpression") n.elements.forEach(visit);
+    else if (n.type === "CallExpression") {
+      n.arguments.forEach(visit);
+      const m: N = n.callee;
+      if (
+        m.type === "MemberExpression" &&
+        !m.computed &&
+        CST_LIST_METHODS.has(idName(m.property) ?? "")
+      )
+        visit(m.object);
+    } else if (n.type === "ArrayExpression") n.elements.forEach(visit);
     else if (n.type === "ConditionalExpression") {
       visit(n.consequent);
       visit(n.alternate);
@@ -14682,8 +14760,9 @@ function cstValueLeaves(value: N): N[] {
 // "diff_refresh", where there is one. So the earlier epochs go through what
 // the read does to the frames it hands the view, as the loaded conversation
 // does: through 2.1.335 the messages spread the frames and the hook notices
-// read after them into the frames' narration stamp, and since 2.1.336 that
-// stamp takes the two merged by a call of their own.
+// read after them into the frames' narration stamp, since 2.1.336 that stamp
+// takes the two merged by a call of their own, and since 2.1.345 the merged
+// list mapped (a Read result's images and documents left out).
 function cstReadSite(
   c: string,
 ): { cls: N; method: N; spots: N[]; purpose: string | null } | null {
@@ -14778,13 +14857,19 @@ const CST_KEEP_OPEN =
   `for(;i<v.length;i++)if(v[i]&&typeof v[i]==="object")m.set(v[i],k)` +
   `}catch(x){}return v})})(async(ccupS)=>`;
 
-// The host's sites and their insertions, or null.
+// The host's sites and their insertions, or null. A reader whose parse is a
+// local of its own chooses among reads, and it must read the switch that
+// keeps its read whole (CST_WHOLE_SWITCH), or the earlier epochs would be
+// rebuilt from the end of a large transcript alone.
 function compactStitchHostFind(
   c: string,
 ): { units: [N, (n: N) => boolean][]; edits: Edit[] } | null {
   const site = cstReadSite(c);
   if (!site) return null;
-  const readers = new Map<number, { f: N; calls: { call: N; ents: N }[] }>();
+  const readers = new Map<
+    number,
+    { f: N; calls: { call: N; ents: N; local: boolean }[] }
+  >();
   for (const token of ["entries:", ".entries,", ".entries)"])
     for (const f of unitsWith(c, token, "function", isFn, CST_READER_REACH)) {
       if (readers.has(f.start)) continue;
@@ -14794,6 +14879,15 @@ function compactStitchHostFind(
   if (!readers.size) return null;
   const text = (n: N): string => c.slice(n.start, n.end);
   const edits: Edit[] = [];
+  for (const { f, calls } of readers.values()) {
+    const whole = cstWholeSwitchReads(f);
+    if (!whole.length && calls.some((x) => x.local)) return null;
+    for (const w of whole)
+      edits.push(
+        cstEdit(CST_WHOLE, { pos: w.start, text: "(" }),
+        cstEdit(CST_WHOLE_TAIL, { pos: w.end, text: "||!0)" }),
+      );
+  }
   for (const { calls } of readers.values())
     for (const { call, ents } of calls) {
       const args: N[] = call.arguments;
@@ -15509,6 +15603,14 @@ export function compactStitchHost(host: string): string | null {
 // test that loads the host bundle and calls that method.
 export function compactStitchHostClass(host: string): string | null {
   return cstReadSite(cstStrip(host))?.cls.id?.name ?? null;
+}
+// How many reads of the switch that keeps a transcript read whole the host
+// half wraps on this build (none before 2.1.345), for the anchor audit.
+export function compactStitchWholeReads(host: string): number {
+  const sites = compactStitchHostFind(cstStrip(host));
+  return sites
+    ? sites.edits.filter((e) => e.text.startsWith(CST_WHOLE)).length
+    : 0;
 }
 // The stitch itself, for tests that run it with the loader's functions.
 export const stitchFrames = ccupStitchHost;

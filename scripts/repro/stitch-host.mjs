@@ -25,6 +25,11 @@
 //   plain     a conversation with no compaction comes back untouched
 //   echo      with nothing preserved, a /compact echo right after its summary
 //             sits ahead of it
+//   large     a transcript past 5 MiB, whose end alone Claude Code 2.1.345
+//             parses where that holds the conversation since its last
+//             compaction, is stitched the same, and on such a build the
+//             host half without its whole read would leave its first epoch
+//             out (so the run reaches that read)
 //
 //   node scripts/repro/stitch-host.mjs
 //
@@ -218,6 +223,8 @@ function liveBundleDir() {
 
 const FRAG_RE =
   /\/\*ccup:(?:cst|phe):[-\w]+\*\/[\s\S]*?\/\*ccup:(?:cst|phe)End\*\//g;
+// The fragments that keep a reader's read whole.
+const WHOLE_RE = /\/\*ccup:cst:whole(?:Tail)?\*\/[\s\S]*?\/\*ccup:cstEnd\*\//g;
 
 // Ids: one hex digit names the kind, three the ordinal.
 const id = (kind, n) =>
@@ -228,7 +235,13 @@ const SID = {
   second: id("5", 3),
   plain: id("5", 4),
   echo: id("5", 5),
+  big: id("5", 6),
+  bigFirst: id("5", 7),
+  bigSecond: id("5", 8),
 };
+// What makes the large conversation's first tool result run past the size
+// from which Claude Code 2.1.345 parses a transcript's end alone (5 MiB).
+const PAD = "x".repeat(6 * 1024 * 1024);
 const LONG = "This reply is long enough to run past a kilobyte. ".repeat(30);
 
 // A transcript writer: records chain by parentUuid unless told otherwise.
@@ -346,8 +359,9 @@ function writer(sid, cwd) {
 
 // The main conversation: an auto compaction that preserved its last reply,
 // then a manual one that preserved its last reply, then one more turn whose
-// edit carries a saved file change.
-function mainTranscript(sid, cwd) {
+// edit carries a saved file change. With `pad`, its first tool result carries
+// that much more output.
+function mainTranscript(sid, cwd, pad = "") {
   const w = writer(sid, cwd);
   const cuts = [];
   w.user(id("a", 1), [{ type: "text", text: "First question." }]);
@@ -358,7 +372,13 @@ function mainTranscript(sid, cwd) {
   ]);
   w.user(
     id("d", 1),
-    [{ type: "tool_result", tool_use_id: "toolu_1", content: `out ${LONG}` }],
+    [
+      {
+        type: "tool_result",
+        tool_use_id: "toolu_1",
+        content: `out ${LONG}${pad}`,
+      },
+    ],
     { sourceToolAssistantUUID: id("b", 2) },
   );
   w.said(id("b", 3), [{ type: "text", text: `Second answer. ${LONG}` }]);
@@ -473,6 +493,7 @@ export async function run() {
     mkdirSync(ws, { recursive: true });
     mkdirSync(path.join(tmp, "home"), { recursive: true });
     const main = mainTranscript(SID.main, ws);
+    const big = mainTranscript(SID.big, ws, PAD);
     const files = {
       [SID.main]: main.lines,
       [SID.first]: renamed(
@@ -487,6 +508,17 @@ export async function run() {
       ),
       [SID.plain]: plainTranscript(SID.plain, ws),
       [SID.echo]: echoTranscript(SID.echo, ws),
+      [SID.big]: big.lines,
+      [SID.bigFirst]: renamed(
+        big.lines.slice(0, big.cuts[0]),
+        SID.big,
+        SID.bigFirst,
+      ),
+      [SID.bigSecond]: renamed(
+        big.lines.slice(0, big.cuts[1]),
+        SID.big,
+        SID.bigSecond,
+      ),
     };
     for (const root of new Set([ws, realpathSync(ws)])) {
       const proj = path.join(
@@ -514,12 +546,15 @@ export async function run() {
       { key: "second", sid: SID.second, purpose: "transcript_open" },
       { key: "plain", sid: SID.plain, purpose: "transcript_open" },
       { key: "echo", sid: SID.echo, purpose: "transcript_open" },
+      { key: "big", sid: SID.big, purpose: "transcript_open" },
+      { key: "bigFirst", sid: SID.bigFirst, purpose: "transcript_open" },
+      { key: "bigSecond", sid: SID.bigSecond, purpose: "transcript_open" },
     ];
-    const readsFile = path.join(tmp, "reads.json");
-    writeFileSync(readsFile, JSON.stringify(reads));
-    const run = (label, src) => {
+    const run = (label, src, asked = reads) => {
       const file = path.join(tmp, `extension-${label}.js`);
       writeFileSync(file, src);
+      const readsFile = path.join(tmp, `reads-${label}.json`);
+      writeFileSync(readsFile, JSON.stringify(asked));
       const stdout = execFileSync(
         process.execPath,
         [SELF, "--read", file, className, ws, readsFile],
@@ -539,7 +574,7 @@ export async function run() {
       const { out, warned } = JSON.parse(stdout.slice(at + 10));
       return {
         warned,
-        ...Object.fromEntries(reads.map((r, i) => [r.key, out[i]])),
+        ...Object.fromEntries(asked.map((r, i) => [r.key, out[i]])),
       };
     };
     const N = run("native", native);
@@ -708,6 +743,43 @@ export async function run() {
         ),
       names(S.echo.frames),
     );
+
+    // Large: past 5 MiB, Claude Code 2.1.345 parses only the transcript's
+    // end where that holds the conversation since its last compaction, and
+    // the host half keeps that read whole.
+    const natB = N.big.frames;
+    const stiB = S.big.frames;
+    const inNatB = new Set(uu(natB));
+    const inSecondB = new Set(uu(N.bigSecond.frames));
+    const wantB = [
+      ...N.bigFirst.frames.filter(
+        (f) => !inNatB.has(f.uuid) && !inSecondB.has(f.uuid),
+      ),
+      ...N.bigSecond.frames.filter((f) => !inNatB.has(f.uuid)),
+      ...natB,
+    ];
+    check(
+      "large: a transcript past 5 MiB is stitched the same, each earlier epoch as the loader builds it from the transcript cut there",
+      same(uu(natB), uu(nat)) &&
+        same(uu(stiB), uu(wantB)) &&
+        same(stiB.slice(stiB.length - natB.length).map(plain), natB),
+      names(stiB),
+    );
+    const partial = patched.replace(WHOLE_RE, "");
+    if (partial === patched)
+      console.log("      large: this build reads a large transcript whole");
+    else {
+      const Q = run("partial", partial, [
+        { key: "big", sid: SID.big, purpose: "transcript_open" },
+      ]);
+      check(
+        "setup: without the whole read, the large transcript's first epoch would be left out",
+        !!Q.big?.frames &&
+          !uu(Q.big.frames).includes(id("a", 1)) &&
+          uu(stiB).includes(id("a", 1)),
+        Q.big?.frames ? names(Q.big.frames) : Q.big?.error?.split("\n")[0],
+      );
+    }
     check(
       "the host reported nothing",
       S.warned.length === 0,

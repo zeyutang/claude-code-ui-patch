@@ -420,6 +420,10 @@ function mathFontsOnDisk(dir) {
 // count fell from 232 to 230 with nothing missed. It is checked against the
 // native stylesheet of its own install instead of against the previous build.
 const HOVER_KEY = "webview/index.css /*ccup:nohover*/";
+// Markers only a build whose transcript reader can parse a large
+// transcript's end alone owes (Claude Code 2.1.345 on): the compacted
+// history's reads of the switch that keeps that read whole.
+const WHOLE_MARKERS = ["/*ccup:cst:whole*/", "/*ccup:cst:wholeTail*/"];
 // The copies of native rules the patch writes into the new look's stylesheet
 // (the raw markdown view's host), whose markers that stylesheet alone owes.
 const LOOK_COPY_RE = /\/\*ccup:rawMdLook\*\/[\s\S]*?\/\*ccup:rawMdLookEnd\*\//g;
@@ -581,6 +585,13 @@ function auditInstall(P, install, expected) {
       )
         ? ["/*ccup:permYankGuard*/"]
         : []),
+      // The compacted history's whole read, owed where a transcript reader
+      // reads the switch that keeps its read whole (2.1.345 on).
+      ...(P.compactStitchWholeReads?.(
+        readFileSync(join(work, "extension.js"), "utf8"),
+      )
+        ? []
+        : WHOLE_MARKERS),
       // The raw Markdown button in a reply's action row, owed where the new
       // look draws a reply of text alone without a dot (2.1.339 on).
       ...(looks.includes("new") &&

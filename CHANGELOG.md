@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Working again on Claude Code 2.1.345 and later:
+  - a reopened conversation's turns from before each compaction
+  - a reopened conversation's compaction rows showing whether the compaction was automatic or manual, and from how many tokens
+
 ## 1.8.10
 
 - Working again on Claude Code 2.1.341 and later:

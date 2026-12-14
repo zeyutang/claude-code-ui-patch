@@ -432,8 +432,9 @@ const LOOK_COPY_MARKERS = ["/*ccup:rawMdLook*/", "/*ccup:rawMdLookEnd*/"];
 // to the look's script and that script's to its Monaco pair, the wheel
 // latch's sites for the look's own scrollers, the settings written for that
 // look alone (the response's type and its code's size, the sent messages'
-// Markdown, the prompt cache's time left), and the look's copy button pin in
-// a reply holding math and at rest.
+// Markdown, the prompt cache's time left, the status chips on a Focus view
+// group's row), and the look's copy button pin in a reply holding math and
+// at rest.
 // Markers only a new look that draws a reply of text alone without a dot owes
 // (Claude Code 2.1.339 on): the raw Markdown button in that reply's action
 // row.
@@ -453,6 +454,10 @@ const NEW_LOOK_MARKERS = [
   "/*ccup:cacheTime*/",
   "/*ccup:cacheTimeEnd*/",
   "/*ccup:cacheTimeCss*/",
+  "/*ccup:foldChipsOf*/",
+  "/*ccup:foldChipsOfEnd*/",
+  "/*ccup:foldChipsStart*/",
+  "/*ccup:foldChipsEnd*/",
   "/*ccup:copyFit*/",
   "/*ccup:copyFitCss*/",
   "/*ccup:copyRestCss*/",

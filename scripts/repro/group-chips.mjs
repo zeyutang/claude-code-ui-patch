@@ -1,0 +1,1097 @@
+// Scenario for scripts/cdp-driver.mjs: the status chips on a Focus view
+// group's row (newLook.chatToolGroupStatusChips), on the REAL webview bundle
+// booted against a stub host in the new look with Focus view on. The session
+// holds four groups of tool calls between replies: one with failed and
+// blocked calls among others (A), one with none (B), one whose failures
+// include a call cancelled by a failed parallel call and whose other calls
+// were declined, auto-blocked or interrupted (C), and one of a single failed
+// call (D). The checks:
+//   native    the native bundle draws no chips (the control)
+//   chips     each row carries a chip for its failed count and one for its
+//             blocked count, and B none: the look's outcome pill, floated
+//             right on the row's first line, inside the row and clear of
+//             its label
+//   failed    a press on A's Failed chip opens A to just its failed calls,
+//             in order, from the first frame it shows open, the chip pressed
+//   both      a press on Blocked adds the blocked calls in their places
+//   fold      a second press on Failed leaves the blocked calls, and one on
+//             Blocked folds the group and leaves nothing hidden
+//   counts    on each group a chip shows as many calls as its count says,
+//             C's call cancelled by a failed parallel call under Failed
+//   row       a press on the row opens every call; a chip then narrows the
+//             open group, the row folds it, and the row opens it whole again
+//   collapse  the group's Collapse row folds a narrowed group and lets go of
+//             its chip
+//   keys      Enter on a focused chip opens the group narrowed without the
+//             row's own keydown folding it, and Space folds it again
+//   hover     a chip's tip says what a press does, and the row's hover ink
+//             stays off while the pointer is on a chip
+//   live      the scenario plays the CLI on the session's channel: a group
+//             growing in a running turn gets its Failed chip, which opens
+//             it to its failed call; a call still running stays out and
+//             shows once it fails; a blocked call brings a Blocked chip,
+//             unpressed, whose press adds it in its place; the turn's end
+//             folds the group as the look folds one opened during a turn,
+//             letting go of the chips, and the chips open it again after
+//   find      with the find bar on the page too, a call a chip folds is
+//             hidden until found with no height; Search Folded Content off
+//             finds nothing in it, on counts it; a typed landing there
+//             leaves it folded while typing goes on, with no ruler over the
+//             chat, and opens it once typing pauses, its match showing and
+//             the chip still pressed; a group opened again folds the call
+//             anew, which a step then opens at once; what a find opened
+//             stays open among a chip's calls while it holds the match;
+//             a landing or step elsewhere, or the option turned off, folds
+//             the call back into the chips' fold
+//   errors    nothing threw
+//
+//   node scripts/cdp-driver.mjs scripts/repro/group-chips.mjs 760 1000
+//
+// The patched bundle is the compiled patcher's own output for the install
+// (foldChipsWebview, out/, so compile first), so the scenario runs exactly
+// what an apply writes. The bundle is the newest Claude Code install under
+// ~/.vscode/extensions or $CCUP_BUNDLE (the webview directory); the new
+// look's script is CCUP's copy (ccup-new-look.js) where an apply has derived
+// one, else index.js.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// The compiled patcher. The find bar's config build reads its key chord
+// settings, so the vscode stand-in answers every setting with its default.
+function loadPatcher() {
+  const require = createRequire(import.meta.url);
+  const Module = require("node:module");
+  const load = Module._load;
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: (_k, d) => d }) },
+  };
+  Module._load = (request, ...rest) =>
+    request === "vscode" ? vscode : load(request, ...rest);
+  try {
+    const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+    return require(join(root, "out", "patcher.js"));
+  } finally {
+    Module._load = load;
+  }
+}
+
+function liveBundleDir() {
+  if (process.env.CCUP_BUNDLE) return process.env.CCUP_BUNDLE;
+  const root = join(homedir(), ".vscode", "extensions");
+  const dirs = readdirSync(root)
+    .filter((d) => d.startsWith("anthropic.claude-code-"))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!dirs.length) throw new Error(`no Claude Code install under ${root}`);
+  return join(root, dirs[dirs.length - 1], "webview");
+}
+
+// The point's pieces in an installed copy, for the native pass, and the find
+// bar's, which the find pass builds afresh.
+const FRAG_RE = /\/\*ccup:foldChipsOf\*\/[\s\S]*?\/\*ccup:foldChipsOfEnd\*\//g;
+const BLOCK_RE =
+  /\n?\/\*ccup:foldChipsStart\*\/[\s\S]*?\/\*ccup:foldChipsEnd\*\//g;
+const FIND_CFG_RE = /\n?\/\*ccup:findBarCfg\*\/[^\n]*/g;
+const FIND_BLOCK_RE =
+  /\n?\/\*ccup:findBarStart\*\/[\s\S]*?\/\*ccup:findBarEnd\*\//g;
+const FIND_CSS_RE = /\n?\/\*ccup:findBarCss\*\/[^\n]*/g;
+
+const R = "71717171-7171-4171-8171-717171717171";
+
+// The session, and each group's calls by their status as the chips should
+// read them.
+function transcript() {
+  const msgs = [];
+  let n = 0;
+  const now = Date.now();
+  const base = (type) => ({
+    type,
+    uuid: `71717171-0000-4000-8000-${(n++).toString(16).padStart(12, "0")}`,
+    session_id: R,
+    parent_tool_use_id: null,
+    timestamp: new Date(now - (300 - n) * 1000).toISOString(),
+  });
+  const user = (content, extra = {}) =>
+    msgs.push({
+      ...base("user"),
+      message: { role: "user", content },
+      ...extra,
+    });
+  const asst = (content) =>
+    msgs.push({
+      ...base("assistant"),
+      message: {
+        id: `msg_${n}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-fable-5",
+        content,
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    });
+  const groups = {};
+  let group = null;
+  let id = 0;
+  const call = (kind, name, input, result, meta) => {
+    const t = `toolu_${group}${id++}`;
+    asst([{ type: "tool_use", id: t, name, input }]);
+    user(
+      [{ type: "tool_result", tool_use_id: t, ...result }],
+      meta ? { tool_result_meta: [{ id: t, ...meta }] } : {},
+    );
+    groups[group].push({ id: t, kind });
+  };
+  const say = (text) => asst([{ type: "text", text }]);
+  const open = (g) => {
+    group = g;
+    groups[g] = [];
+  };
+  const err = (content) => ({ content, is_error: true });
+  const ok = (content) => ({ content });
+  user([{ type: "text", text: "Fix the failing test zqprompt." }]);
+  say("Let me look zqfirst.");
+  open("A");
+  call(
+    "",
+    "Bash",
+    { command: "ls src", description: "List src" },
+    ok("a.ts zqlisted zqboth"),
+  );
+  call(
+    "failed",
+    "Bash",
+    { command: "npm test", description: "Run tests" },
+    err("Exit code 1\nFAIL src/a.test.ts"),
+  );
+  call("", "Read", { file_path: "/repo/src/a.ts" }, ok("     1\tconst a = 1;"));
+  call(
+    "blocked",
+    "Read",
+    { file_path: "/etc/secret.txt" },
+    err(
+      "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>",
+    ),
+  );
+  call(
+    "blocked",
+    "Bash",
+    { command: "rm -rf build", description: "Clean build" },
+    err("Permission to use Bash with command rm -rf build has been denied."),
+    {
+      permission_decision: {
+        decision: "reject",
+        reason_type: "rule",
+        source: "config",
+      },
+    },
+  );
+  call(
+    "",
+    "Edit",
+    {
+      file_path: "/repo/src/a.ts",
+      old_string: "const a = 1;",
+      new_string: "const a = 2;",
+    },
+    ok("The file /repo/src/a.ts has been updated."),
+  );
+  call(
+    "failed",
+    "Bash",
+    { command: "npm run lint", description: "Lint" },
+    err("Exit code 2\nlint error"),
+  );
+  call("", "Bash", { command: "npm test", description: "Again" }, ok("PASS"));
+  say("Fixed zqmiddle.");
+  open("B");
+  call("", "Grep", { pattern: "foo", path: "src" }, ok("src/a.ts"));
+  call("", "Read", { file_path: "/repo/src/b.ts" }, ok("     1\tb"));
+  say("Checked zqchecked.");
+  open("C");
+  call(
+    "failed",
+    "Bash",
+    { command: "zz1", description: "Spawn" },
+    err("Error: spawn /bin/zsh ENOENT"),
+  );
+  call(
+    "failed",
+    "Bash",
+    { command: "zz2", description: "Cancelled" },
+    err(
+      "<tool_use_error>Cancelled: parallel tool call Bash(zz1) errored</tool_use_error>",
+    ),
+  );
+  call(
+    "",
+    "Bash",
+    { command: "zz3", description: "Declined" },
+    err(
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+    ),
+    {
+      non_execution_kind: "user-rejected",
+      permission_decision: { decision: "reject", source: "user_reject" },
+    },
+  );
+  call(
+    "blocked",
+    "Bash",
+    { command: "zz4", description: "Auto blocked" },
+    err("Permission for this action has been denied. Reason: risky."),
+    { non_execution_kind: "automode-blocked" },
+  );
+  call(
+    "",
+    "Bash",
+    { command: "zz5", description: "Interrupted" },
+    err("[Request interrupted by user for tool use]"),
+    { non_execution_kind: "interrupted" },
+  );
+  call("", "Bash", { command: "zz6", description: "Fine" }, ok("done"));
+  say("Third zqthird.");
+  open("D");
+  call(
+    "failed",
+    "Read",
+    { file_path: "/repo/missing.ts" },
+    err("<tool_use_error>File does not exist.</tool_use_error>"),
+  );
+  say("Final zqfinal, zqboth.");
+  return { msgs, groups };
+}
+
+const VARS = `:root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
+--vscode-chat-font-size:13px;--vscode-chat-font-family:system-ui;
+--vscode-font-family:system-ui;--vscode-font-size:13px;--vscode-foreground:#cccccc;
+--vscode-descriptionForeground:#9d9d9d;--vscode-sideBar-background:#181818;
+--vscode-editor-background:#1f1f1f;--vscode-input-background:#313131;--vscode-input-border:#3c3c3c;
+--vscode-input-foreground:#cccccc;--vscode-focusBorder:#0078d4;--vscode-errorForeground:#f85149;
+--vscode-editorError-foreground:#f14c4c;--vscode-editorWarning-foreground:#cca700;
+--vscode-charts-red:#f14c4c;--vscode-charts-yellow:#cca700;--vscode-charts-green:#89d185;
+--vscode-list-hoverBackground:#2a2d2e;--vscode-widget-border:#313131;--vscode-icon-foreground:#cccccc;
+--vscode-toolbar-hoverBackground:#5a5d5e50;--vscode-textLink-foreground:#4daafc;color-scheme:dark}
+body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}`;
+
+const page = () => `<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="/wv/look.css">
+<style>${VARS}</style></head><body class="vscode-dark" data-look="new">
+<pre id="claude-error"></pre>
+<div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
+<script src="/messages.js"></script>
+<script>
+window.__errors = [];
+addEventListener("error", (e) => /^ResizeObserver loop/.test(e.message) || __errors.push(String(e.message)));
+addEventListener("unhandledrejection", (e) => __errors.push(String(e.reason)));
+window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
+const R = "${R}", NOW = Date.now();
+const SESSION = { id: R, summary: "Groups", customTitle: "Groups", lastModified: NOW,
+  lastActivity: NOW, archived: false, fileSize: 4096, gitBranch: "develop",
+  isCurrentWorkspace: true };
+const deliver = (message) => window.dispatchEvent(
+  new MessageEvent("message", { data: { type: "from-extension", message }, origin: location.origin }));
+// One CLI message on the session's channel, which the chat names at launch.
+window.__chan = null;
+window.__io = (message) => deliver({ type: "io_message", channelId: window.__chan, message, done: false });
+const MODEL = { value: "default", label: "Default", resolvedModel: "claude-fable-5",
+  displayName: "Default", description: "", supportsAutoMode: true, supportsFastMode: false,
+  supportedEffortLevels: [] };
+window.acquireVsCodeApi = () => ({
+  getState() { return undefined; },
+  setState() {},
+  postMessage(msg) {
+    if (msg && msg.type === "launch_claude" && msg.resume === R) window.__chan = msg.channelId;
+    if (!msg || msg.type !== "request") return;
+    const r = msg.request;
+    let resp = {};
+    switch (r.type) {
+      case "init":
+        resp = { type: "init_response", state: { sweptStaleChannels: false,
+          authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [], sources: [] },
+          experimentGates: {}, useCtrlEnterToSend: false, speechToTextEnabled: false,
+          focusViewEnabled: true } };
+        break;
+      case "get_claude_state":
+        resp = { type: "get_claude_state_response",
+          config: { experimentGates: {}, models: [MODEL], unavailable_models: [] } };
+        break;
+      case "list_sessions_request":
+        resp = { type: "list_sessions_response", sessions: [{ ...SESSION }], folderKey: "k" };
+        break;
+      case "get_session_groups":
+        resp = { type: "get_session_groups_response", groups: [] };
+        break;
+      case "get_code_colors":
+        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false, thumbColors: {} };
+        break;
+      case "engine_ui_state":
+        resp = { available: false };
+        setTimeout(() => deliver({ type: "request", channelId: msg.channelId,
+          requestId: "s" + msg.requestId,
+          request: { type: "engine_surface_state", available: false } }));
+        break;
+      case "get_session_request":
+        resp = { type: "get_session_response",
+          messages: r.sessionId === R ? window.MESSAGES : [], sessionDiffs: [] };
+        break;
+    }
+    deliver({ type: "response", requestId: msg.requestId, response: resp });
+  },
+});
+</script>
+<script type="module" src="/wv/look.js"></script>
+</body></html>`;
+
+const TYPES = {
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
+};
+
+// Page-side probes. A group is found by the first call id it holds.
+const PROBES = `(() => {
+  const ROW = '[data-testid="focus-fold-row"]', END = '[data-testid="focus-fold-end-row"]';
+  const rows = () => [...document.querySelectorAll(ROW)];
+  // The row of the group whose label words came first in the transcript,
+  // by position among the rows.
+  const row = (i) => rows()[i];
+  const calls = (r) => {
+    const out = [];
+    for (let s = r.nextElementSibling; s && !s.matches(END) && !s.matches(ROW); s = s.nextElementSibling)
+      if (s.hasAttribute("data-in-fold")) out.push(s);
+    return out;
+  };
+  // A call shows unless folded: hidden until found, and of no height.
+  const shown = (r) => calls(r).filter((s) => !s.hasAttribute("hidden") && s.getBoundingClientRect().height > 0)
+    .map((s) => s.getAttribute("data-row-id"));
+  const chips = (r) => [...r.querySelectorAll(":scope>.ccup-fold-chips>button")];
+  const chip = (r, kind) => chips(r).find((b) => b.dataset.kind === kind);
+  const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
+  window.__gc = {
+    count: () => rows().length,
+    open: (i) => row(i).getAttribute("aria-expanded"),
+    calls: (i) => calls(row(i)).length,
+    shown: (i) => shown(row(i)),
+    hidden: () => document.querySelectorAll("[data-ccup-fold-off]").length,
+    // A folded call: hidden until found, of no height, between its group's
+    // calls on either side.
+    folded: (i) => calls(row(i)).filter((s) => s.hasAttribute("data-ccup-fold-off")).map((s) => {
+      const b = s.getBoundingClientRect();
+      return { id: s.getAttribute("data-row-id"), hidden: s.getAttribute("hidden"), h: b.height };
+    }),
+    found: (i) => calls(row(i)).filter((s) => s.hasAttribute("data-ccup-fold-found")).map((s) => s.getAttribute("data-row-id")),
+    kinds: (i) => chips(row(i)).map((b) => b.dataset.kind),
+    pressed: (i) => chips(row(i)).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.kind),
+    // The number each count of the label gives, by its chip's kind.
+    counted: (i, kind) => {
+      const w = [...row(i).querySelectorAll(kind === "failed" ? "i[data-failed]" : "i[data-blocked]")]
+        .map((e) => e.textContent.trim()).find((t) => kind === "failed" || /blocked$/.test(t));
+      if (!w) return 0;
+      const m = /^(\\d+)/.exec(w);
+      return m ? Number(m[1]) : 1;
+    },
+    // Where a chip sits: inside its row, at its right end, on its first line,
+    // clear of the label's text, and drawn as a pill.
+    place: (i) => {
+      const r = row(i), b = r.querySelector(":scope>.ccup-fold-chips");
+      if (!b) return null;
+      const lab = r.querySelector(":scope>label") || r.querySelector(":scope>span");
+      const rr = box(r), bb = box(b);
+      const pad = parseFloat(getComputedStyle(r).paddingRight) || 0;
+      const first = lab.getClientRects()[0];
+      const range = document.createRange(); range.selectNodeContents(lab);
+      const text = [...range.getClientRects()].filter((q) => q.width > 0);
+      const overlap = text.some((q) => q.right > bb.l + 0.5 && q.left < bb.r - 0.5 && q.bottom > bb.t + 0.5 && q.top < bb.b - 0.5);
+      const c = chips(r)[0], cs = getComputedStyle(c);
+      return { inRow: bb.l >= rr.l && bb.r <= rr.r + 0.5 && bb.t >= rr.t - 0.5 && bb.b <= rr.b + 0.5,
+        atEnd: Math.abs(rr.r - pad - bb.r) <= 1, firstLine: !!first && bb.t < first.bottom && bb.b > first.top,
+        overlap, radius: parseFloat(cs.borderTopLeftRadius), bg: cs.backgroundColor, cls: c.className,
+        chipH: Math.round(box(c).h * 10) / 10, lineH: Math.round(first.height * 10) / 10 };
+    },
+    // A chip's or the row's label center, for a real pointer.
+    at: (i, kind) => {
+      const r = row(i);
+      const e = kind === "row" ? (r.querySelector(":scope>label") || r)
+        : kind === "end" ? calls(r).at(-1)?.nextElementSibling : chip(r, kind);
+      if (!e) return null;
+      const q = kind === "row" ? e.getClientRects()[0] : e.getBoundingClientRect();
+      const x = q.left + Math.min(q.width / 2, 40), y = q.top + q.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, lands: !!hit && (e === hit || e.contains(hit)) };
+    },
+    focus: (i, kind) => { chip(row(i), kind).focus(); return document.activeElement === chip(row(i), kind); },
+    tip: (i, kind) => { const b = chip(row(i), kind); return b.title || b.dataset.tip || ""; },
+    ink: (i) => getComputedStyle(row(i).querySelector(":scope>label") || row(i)).color,
+    // Arm a sampler for the first frame a group shows open: what it shows.
+    arm: (i) => {
+      window.__first = null;
+      const r = row(i);
+      const tick = () => {
+        if (r.getAttribute("aria-expanded") === "true") window.__first = shown(r);
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    },
+    first: () => window.__first,
+    scrollTo: (i) => { row(i).scrollIntoView({ block: "center" }); },
+  };
+})()`;
+
+export async function run(ctx) {
+  const dir = liveBundleDir();
+  console.log(`bundle: ${dir}`);
+  if (!existsSync(join(dir, "newLook.css"))) {
+    console.log("no new look on this build: nothing to check");
+    return true;
+  }
+  const P = loadPatcher();
+  const jsFile = existsSync(join(dir, "ccup-new-look.js"))
+    ? "ccup-new-look.js"
+    : "index.js";
+  console.log(`new look script: ${jsFile}`);
+  const nativeJs = readFileSync(join(dir, jsFile), "utf8")
+    .replace(BLOCK_RE, "")
+    .replace(FRAG_RE, "")
+    .replace(FIND_CFG_RE, "")
+    .replace(FIND_BLOCK_RE, "");
+  const nativeCss = readFileSync(join(dir, "newLook.css"), "utf8").replace(
+    FIND_CSS_RE,
+    "",
+  );
+  const bytes = (rel) => {
+    try {
+      return readFileSync(join(dir, "..", rel));
+    } catch {
+      return undefined;
+    }
+  };
+  const patched = P.foldChipsWebview(nativeJs);
+  // The chips with the find bar, for the find pass.
+  const found = patched ? P.findBarWebview(patched, nativeCss, bytes) : null;
+  const files = {
+    native: { js: nativeJs, css: nativeCss },
+    patched: { js: patched ?? nativeJs, css: nativeCss },
+    find: found ?? { js: nativeJs, css: nativeCss },
+  };
+
+  let ok = true;
+  const check = (name, cond, detail) => {
+    console.log(
+      `${cond ? "PASS" : "FAIL"}  ${name}${detail !== undefined ? `  (${detail})` : ""}`,
+    );
+    if (!cond) ok = false;
+    return cond;
+  };
+  if (!check("the patcher builds the chips", !!patched)) return false;
+  if (!check("the patcher builds the find bar over them", !!found))
+    return false;
+
+  const { msgs, groups } = transcript();
+  const ids = (g, kinds) =>
+    groups[g].filter((c) => kinds.includes(c.kind)).map((c) => c.id);
+  let mode = "native";
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname === "/wv/look.js" || url.pathname === "/wv/look.css") {
+      const js = url.pathname.endsWith(".js");
+      res
+        .writeHead(200, {
+          "content-type": TYPES[js ? ".js" : ".css"],
+          "cache-control": "no-store",
+        })
+        .end(js ? files[mode].js : files[mode].css);
+    } else if (url.pathname === "/messages.js") {
+      res
+        .writeHead(200, { "content-type": TYPES[".js"] })
+        .end(`window.MESSAGES = ${JSON.stringify(msgs)};`);
+    } else if (url.pathname.startsWith("/wv/")) {
+      let body;
+      try {
+        body = readFileSync(join(dir, url.pathname.slice(4)));
+      } catch {
+        res.writeHead(404).end();
+        return;
+      }
+      res
+        .writeHead(200, {
+          "content-type":
+            TYPES[extname(url.pathname)] ?? "application/octet-stream",
+        })
+        .end(body);
+    } else {
+      res.writeHead(200, { "content-type": "text/html" }).end(page());
+    }
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}/`;
+
+  const ev = (s) => ctx.evaluate(s);
+  const J = (o) => JSON.stringify(o);
+  const until = async (expr, ms = 10000) => {
+    for (let t = 0; t < ms; t += 100) {
+      if (await ev(expr)) return true;
+      await ctx.sleep(100);
+    }
+    return !!(await ev(expr));
+  };
+  const boot = async () => {
+    await ctx.navigate(`${base}?mode=${mode}`);
+    if (!(await until(`document.body.innerText.includes("zqfinal")`)))
+      return false;
+    await ctx.sleep(800);
+    await ev(PROBES);
+    return true;
+  };
+  // A real press at an element's center, once the pointer lands on it.
+  const click = async (i, kind) => {
+    await ev(`__gc.scrollTo(${i})`);
+    await ctx.sleep(150);
+    const p = await ev(`__gc.at(${i}, ${J(kind)})`);
+    if (!p || !p.lands) return false;
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await ctx.cdp("Input.dispatchMouseEvent", {
+        type,
+        x: p.x,
+        y: p.y,
+        button: type === "mouseMoved" ? "none" : "left",
+        clickCount: type === "mouseMoved" ? 0 : 1,
+      });
+    }
+    await ctx.sleep(300);
+    return true;
+  };
+  const hover = async (i, kind) => {
+    const p = await ev(`__gc.at(${i}, ${J(kind)})`);
+    if (!p) return false;
+    await ctx.cdp("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: p.x,
+      y: p.y,
+    });
+    await ev("document.body.offsetHeight");
+    await ctx.sleep(900);
+    return p.lands;
+  };
+  const key = async (k) => {
+    const def =
+      k === "Enter"
+        ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" }
+        : { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " };
+    await ctx.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...def });
+    await ctx.cdp("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: def.key,
+      code: def.code,
+      windowsVirtualKeyCode: def.windowsVirtualKeyCode,
+    });
+    await ctx.sleep(300);
+  };
+  const same = (a, b) => J(a) === J(b);
+
+  try {
+    // Native: no chips.
+    if (!check("native: the session boots", await boot())) return false;
+    check(
+      "native: no chips",
+      (await ev(`document.querySelectorAll(".ccup-fold-chips").length`)) === 0,
+    );
+
+    mode = "patched";
+    if (!check("patched: the session boots", await boot())) return false;
+    check(
+      "patched: a row per group",
+      (await ev(`__gc.count()`)) === 4,
+      await ev(`__gc.count()`),
+    );
+    const want = [["failed", "blocked"], [], ["failed", "blocked"], ["failed"]];
+    for (let i = 0; i < 4; i++) {
+      const got = await ev(`__gc.kinds(${i})`);
+      check(
+        `chips: group ${"ABCD"[i]} carries ${want[i].join(" and ") || "none"}`,
+        same(got, want[i]),
+        J(got),
+      );
+    }
+    for (const i of [0, 2, 3]) {
+      const p = await ev(`__gc.place(${i})`);
+      check(
+        `chips: group ${"ABCD"[i]}'s chips sit at the row's right end, on its first line, clear of its label`,
+        !!p && p.inRow && p.atEnd && p.firstLine && !p.overlap,
+        J(p),
+      );
+      check(
+        `chips: group ${"ABCD"[i]}'s chips are the look's outcome pill`,
+        !!p &&
+          /\boutcome_/.test(p.cls) &&
+          p.radius > 0 &&
+          p.bg !== "rgba(0, 0, 0, 0)",
+        p && `${p.cls}, radius ${p.radius}, ${p.bg}`,
+      );
+    }
+    await ctx.shot("chips");
+
+    // A: Failed, then Blocked, then each again.
+    const A = 0;
+    await ev(`__gc.arm(${A})`);
+    check("failed: the Failed chip takes a press", await click(A, "failed"));
+    check(
+      "failed: the group opens to just its failed calls, in order",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    check(
+      "failed: from the first frame it shows open",
+      same(await ev(`__gc.first()`), ids("A", ["failed"])),
+      J(await ev(`__gc.first()`)),
+    );
+    check(
+      "failed: the Failed chip reads pressed",
+      same(await ev(`__gc.pressed(${A})`), ["failed"]),
+    );
+    await ctx.shot("failed");
+    await click(A, "blocked");
+    check(
+      "both: Blocked adds the blocked calls in their places",
+      same(await ev(`__gc.shown(${A})`), ids("A", ["failed", "blocked"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    check(
+      "both: both chips read pressed",
+      same(await ev(`__gc.pressed(${A})`), ["failed", "blocked"]),
+    );
+    await ctx.shot("both");
+    await click(A, "failed");
+    check(
+      "fold: a second press on Failed leaves the blocked calls",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        same(await ev(`__gc.shown(${A})`), ids("A", ["blocked"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await click(A, "blocked");
+    check(
+      "fold: a press on the last pressed chip folds the group",
+      (await ev(`__gc.open(${A})`)) === "false" &&
+        (await ev(`__gc.pressed(${A})`)).length === 0 &&
+        (await ev(`__gc.hidden()`)) === 0,
+      `open ${await ev(`__gc.open(${A})`)}, hidden ${await ev(`__gc.hidden()`)}`,
+    );
+
+    // Each group's chips show as many calls as its counts say.
+    for (const [i, g] of [
+      [0, "A"],
+      [2, "C"],
+      [3, "D"],
+    ]) {
+      for (const kind of await ev(`__gc.kinds(${i})`)) {
+        await click(i, kind);
+        const shown = await ev(`__gc.shown(${i})`);
+        const counted = await ev(`__gc.counted(${i}, ${J(kind)})`);
+        check(
+          `counts: group ${g}'s ${kind} chip shows its ${counted} counted calls`,
+          shown.length === counted && same(shown, ids(g, [kind])),
+          J(shown),
+        );
+        await click(i, kind);
+        check(
+          `counts: group ${g} folds again`,
+          (await ev(`__gc.open(${i})`)) === "false",
+        );
+      }
+    }
+
+    // The row's own press, and a chip on the open group.
+    await click(A, "row");
+    check(
+      "row: a press on the row opens every call",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        (await ev(`__gc.shown(${A})`)).length === groups.A.length &&
+        (await ev(`__gc.pressed(${A})`)).length === 0,
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await click(A, "failed");
+    check(
+      "row: Failed narrows the open group",
+      same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await click(A, "row");
+    check(
+      "row: the row folds the narrowed group and lets go of the chip",
+      (await ev(`__gc.open(${A})`)) === "false" &&
+        (await ev(`__gc.pressed(${A})`)).length === 0,
+    );
+    await click(A, "row");
+    check(
+      "row: the row opens it whole again",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        (await ev(`__gc.shown(${A})`)).length === groups.A.length &&
+        (await ev(`__gc.hidden()`)) === 0,
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await click(A, "row");
+
+    // The Collapse row.
+    await click(A, "blocked");
+    const end = await click(A, "end");
+    check(
+      "collapse: the Collapse row folds the narrowed group and lets go of its chip",
+      end &&
+        (await ev(`__gc.open(${A})`)) === "false" &&
+        (await ev(`__gc.pressed(${A})`)).length === 0,
+      `pressed ${J(await ev(`__gc.pressed(${A})`))}`,
+    );
+
+    // Keys.
+    check("keys: a chip takes focus", await ev(`__gc.focus(${A}, "failed")`));
+    await key("Enter");
+    check(
+      "keys: Enter opens the group narrowed",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
+      `open ${await ev(`__gc.open(${A})`)}, ${J(await ev(`__gc.shown(${A})`))}`,
+    );
+    await key(" ");
+    check(
+      "keys: Space folds it again",
+      (await ev(`__gc.open(${A})`)) === "false",
+      `open ${await ev(`__gc.open(${A})`)}`,
+    );
+
+    // Hover.
+    await ev(`__gc.scrollTo(${A})`);
+    await ctx.sleep(150);
+    await hover(A, "row");
+    const inkRow = await ev(`__gc.ink(${A})`);
+    await hover(A, "failed");
+    const inkChip = await ev(`__gc.ink(${A})`);
+    const tip = await ev(`__gc.tip(${A}, "failed")`);
+    check(
+      "hover: the chip's tip says what a press does",
+      tip === "Open the failed calls",
+      J(tip),
+    );
+    await ctx.cdp("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: 2,
+      y: 2,
+    });
+    await ctx.sleep(300);
+    const inkRest = await ev(`__gc.ink(${A})`);
+    check(
+      "hover: the row's hover ink stays off while the pointer is on a chip",
+      inkChip === inkRest && inkRow !== inkRest,
+      `rest ${inkRest}, row ${inkRow}, chip ${inkChip}`,
+    );
+
+    // A live turn: calls streaming into a group narrowed to its failed calls.
+    check(
+      "live: the chat launched the session",
+      await until(`!!window.__chan`, 3000),
+    );
+    let seq = 0;
+    const stamp = () => ({
+      uuid: `71717171-1111-4000-8000-${(++seq).toString(16).padStart(12, "0")}`,
+      session_id: R,
+      parent_tool_use_id: null,
+      timestamp: new Date().toISOString(),
+    });
+    const io = (m) => ev(`window.__io(${J(m)})`);
+    const ask = (id, name, input) =>
+      io({
+        type: "assistant",
+        ...stamp(),
+        message: {
+          id: `msg_live${seq}`,
+          type: "message",
+          role: "assistant",
+          model: "claude-fable-5",
+          content: [{ type: "tool_use", id, name, input }],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      });
+    const answer = (id, content, is_error) =>
+      io({
+        type: "user",
+        ...stamp(),
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: id, content, is_error },
+          ],
+        },
+      });
+    await io({
+      type: "system",
+      subtype: "init",
+      ...stamp(),
+      model: "claude-fable-5",
+      permissionMode: "default",
+      tools: [],
+      mcp_servers: [],
+      slash_commands: [],
+    });
+    await ask("toolu_L0", "Bash", { command: "echo ok", description: "Echo" });
+    await answer("toolu_L0", "ok", false);
+    await ask("toolu_L1", "Bash", { command: "false", description: "Fail" });
+    await answer("toolu_L1", "Exit code 1", true);
+    const L = 4;
+    check(
+      "live: the live group's row carries a Failed chip",
+      await until(
+        `__gc.count() === 5 && __gc.kinds(${L}).join() === "failed"`,
+        4000,
+      ),
+      J(await ev(`__gc.count() === 5 && __gc.kinds(${L})`)),
+    );
+    await click(L, "failed");
+    check(
+      "live: Failed opens the live group to its failed call",
+      same(await ev(`__gc.shown(${L})`), ["toolu_L1"]),
+      J(await ev(`__gc.shown(${L})`)),
+    );
+    await ask("toolu_L2", "Bash", { command: "make", description: "Build" });
+    await ctx.sleep(400);
+    check(
+      "live: a call still running stays out",
+      same(await ev(`__gc.shown(${L})`), ["toolu_L1"]) &&
+        (await ev(`__gc.calls(${L})`)) === 3,
+      `${J(await ev(`__gc.shown(${L})`))} of ${await ev(`__gc.calls(${L})`)}`,
+    );
+    await answer("toolu_L2", "Exit code 2\nmake: *** Error 2", true);
+    await ctx.sleep(400);
+    check(
+      "live: the call shows once it fails",
+      same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2"]),
+      J(await ev(`__gc.shown(${L})`)),
+    );
+    await ask("toolu_L3", "Read", { file_path: "/etc/hosts.deny" });
+    await answer(
+      "toolu_L3",
+      "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>",
+      true,
+    );
+    await ctx.sleep(400);
+    check(
+      "live: a Blocked chip joins, unpressed, and the blocked call stays out",
+      same(await ev(`__gc.kinds(${L})`), ["failed", "blocked"]) &&
+        same(await ev(`__gc.pressed(${L})`), ["failed"]) &&
+        same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2"]),
+      `${J(await ev(`__gc.kinds(${L})`))}, pressed ${J(await ev(`__gc.pressed(${L})`))}, ${J(await ev(`__gc.shown(${L})`))}`,
+    );
+    await click(L, "blocked");
+    check(
+      "live: Blocked adds it in its place",
+      same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2", "toolu_L3"]),
+      J(await ev(`__gc.shown(${L})`)),
+    );
+    await io({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: 10,
+      duration_api_ms: 10,
+      num_turns: 1,
+      result: "",
+      total_cost_usd: 0,
+      usage: { input_tokens: 1, output_tokens: 1 },
+      ...stamp(),
+    });
+    await ctx.sleep(500);
+    // The look folds a group opened during a turn once the turn ends.
+    check(
+      "live: the group folds at the turn's end, as natively, and lets go of its chips",
+      (await ev(`__gc.open(${L})`)) === "false" &&
+        (await ev(`__gc.pressed(${L})`)).length === 0 &&
+        (await ev(`__gc.hidden()`)) === 0,
+      `open ${await ev(`__gc.open(${L})`)}, pressed ${J(await ev(`__gc.pressed(${L})`))}`,
+    );
+    await click(L, "blocked");
+    await click(L, "failed");
+    check(
+      "live: the finished group opens to its failed and blocked calls",
+      same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2", "toolu_L3"]),
+      J(await ev(`__gc.shown(${L})`)),
+    );
+    await ctx.shot("live");
+
+    // Find: Search Folded Content takes a folded call for folded content.
+    mode = "find";
+    await ctx.navigate(`${base}?mode=find`);
+    await ev(`localStorage.setItem("ccup-find-options", "{}")`);
+    check("find: the session boots with the find bar", await boot());
+    await click(A, "failed");
+    const folded = await ev(`__gc.folded(${A})`);
+    check(
+      "find: a folded call is hidden until found, with no height",
+      folded.length === groups.A.length - ids("A", ["failed"]).length &&
+        folded.every((f) => f.hidden === "until-found" && f.h === 0),
+      J(folded),
+    );
+    const mod = process.platform === "darwin" ? "metaKey" : "ctrlKey";
+    await ev(
+      `window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ${mod}: true, bubbles: true, cancelable: true }))`,
+    );
+    check(
+      "find: the find bar opens",
+      await until(`!!document.querySelector(".ccup-find-bar input")`, 3000),
+    );
+    const query = async (q, wait = 300) => {
+      await ev(
+        `(() => { const i = document.querySelector(".ccup-find-bar input"); i.focus(); i.select(); })()`,
+      );
+      await ctx.cdp("Input.insertText", { text: q });
+      await ctx.sleep(wait);
+    };
+    const count = () =>
+      ev(
+        `document.querySelector(".ccup-find-bar .ccup-find-count span")?.textContent ?? null`,
+      );
+    const toggle = async () => {
+      await ev(
+        `document.querySelector('.ccup-find-opt[data-opt="u"]').click()`,
+      );
+      await ctx.sleep(400);
+    };
+    const step = async () => {
+      await ev(`document.querySelector(".ccup-find-bar input").focus()`);
+      const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await ctx.cdp("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        ...enter,
+        text: "\r",
+      });
+      await ctx.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+      await ctx.sleep(600);
+    };
+    const active = () =>
+      ev(`(() => {
+        const h = CSS.highlights.get("ccup-find-active");
+        const r = h ? [...h][0] : null;
+        if (!r) return { text: null, shows: false };
+        const b = r.getBoundingClientRect();
+        const at = b.width > 0 && b.height > 0
+          ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
+        const p = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+        return { text: r.toString(), shows: !!at && (at.contains(p) || p.contains(at)) };
+      })()`);
+    const ruler = () =>
+      ev(`(() => {
+        const r = document.querySelector(".ccup-find-ruler");
+        return r && getComputedStyle(r).display !== "none" ? r.getBoundingClientRect().height : 0;
+      })()`);
+    const A0 = groups.A[0].id;
+    await query("zqlisted");
+    check(
+      "find: with Search Folded Content off, a folded call's text is not found",
+      (await count()) === "No results",
+      await count(),
+    );
+    await toggle();
+    check(
+      "find: with it on, the folded call's text counts",
+      /of 1$/.test(String(await count())),
+      await count(),
+    );
+    // An empty query lands nowhere, which folds back what the option's
+    // own landing opened, so the query typed next lands in the fold anew.
+    await query("", 300);
+    await query("zqlisted", 150);
+    const held = await ev(`__gc.folded(${A}).map((f) => f.id)`);
+    const bar = await ruler();
+    check(
+      "find: a typed landing in a folded call leaves it folded while typing goes on, with no ruler over the chat",
+      held.includes(A0) && bar === 0,
+      `folded ${J(held)}, ruler ${bar}px`,
+    );
+    await ctx.sleep(1300);
+    let a = await active();
+    check(
+      "find: once typing pauses the call opens, its match showing, and the Failed chip stays pressed",
+      same(await ev(`__gc.found(${A})`), [A0]) &&
+        same(await ev(`__gc.shown(${A})`), [A0, ...ids("A", ["failed"])]) &&
+        a.text === "zqlisted" &&
+        a.shows &&
+        same(await ev(`__gc.pressed(${A})`), ["failed"]),
+      `shown ${J(await ev(`__gc.shown(${A})`))}, active ${J(a)}`,
+    );
+    await ctx.shot("find-typed");
+    // A group folded and opened again draws its calls anew, folded.
+    await click(A, "failed");
+    await click(A, "failed");
+    check(
+      "find: the group opened again folds the call anew",
+      (await ev(`__gc.folded(${A}).map((f) => f.id)`)).includes(A0) &&
+        (await ev(`__gc.found(${A})`)).length === 0,
+      J(await ev(`__gc.folded(${A}).map((f) => f.id)`)),
+    );
+    await step();
+    a = await active();
+    check(
+      "find: a step opens the folded call at once, its match showing",
+      same(await ev(`__gc.shown(${A})`), [A0, ...ids("A", ["failed"])]) &&
+        a.text === "zqlisted" &&
+        a.shows,
+      `shown ${J(await ev(`__gc.shown(${A})`))}, active ${J(a)}`,
+    );
+    // A search runs against the folds as they were before the search: a
+    // landing elsewhere folds the call back, the chips' fold once more.
+    const shut = async () =>
+      (await ev(`__gc.folded(${A}).map((f) => f.id)`)).includes(A0) &&
+      (await ev(`__gc.found(${A})`)).length === 0;
+    await query("zqboth", 300);
+    a = await active();
+    check(
+      "find: a landing elsewhere folds the opened call back into the chips' fold",
+      /of 2$/.test(String(await count())) &&
+        a.text === "zqboth" &&
+        (await shut()) &&
+        same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
+      `${await count()}, shown ${J(await ev(`__gc.shown(${A})`))}`,
+    );
+    await step();
+    a = await active();
+    check(
+      "find: a step into the call opens it again",
+      same(await ev(`__gc.shown(${A})`), [A0, ...ids("A", ["failed"])]) &&
+        a.text === "zqboth" &&
+        a.shows,
+      `shown ${J(await ev(`__gc.shown(${A})`))}, active ${J(a)}`,
+    );
+    await click(A, "blocked");
+    check(
+      "find: the opened call stays among the calls a chip adds",
+      same(await ev(`__gc.shown(${A})`), [
+        A0,
+        ...ids("A", ["failed", "blocked"]),
+      ]),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await step();
+    check(
+      "find: a step out of it folds it back",
+      (await shut()) &&
+        same(await ev(`__gc.shown(${A})`), ids("A", ["failed", "blocked"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await step();
+    await toggle();
+    check(
+      "find: turning the option off folds back what the search opened and finds only what shows",
+      (await shut()) && /of 1$/.test(String(await count())),
+      `${await count()}, shown ${J(await ev(`__gc.shown(${A})`))}`,
+    );
+
+    const errors = await ev(`window.__errors`);
+    check("errors: nothing threw", errors.length === 0, J(errors));
+  } finally {
+    server.close();
+  }
+  return ok;
+}

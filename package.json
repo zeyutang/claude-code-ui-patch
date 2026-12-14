@@ -195,7 +195,7 @@
           "claudeCodeUiPatch.chatFindBar": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, Use Regular Expression, and Search Folded Content toggles sit in its input. Search Folded Content also finds text in collapsed Focus view groups and closed thinking blocks, and opens what holds a match when you reach it. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block. Off = native."
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, so Next Match steps back through the conversation, and `Escape` closes. Match Case, Match Whole Word, Use Regular Expression, and Search Folded Content toggles sit in its input. Search Folded Content also finds text in collapsed Focus view groups and closed thinking blocks, opens what holds a match when you reach it, and folds it back once a search lands elsewhere. Block-skip buttons jump between the blocks that hold matches, and a side ruler marks the active match's block. Off = native."
           },
           "claudeCodeUiPatch.chatFindBarNextMatchKeys": {
             "type": "string",
@@ -360,6 +360,11 @@
             "default": false,
             "markdownDescription": "Show the minutes left on a warm prompt cache in the chat input box, beside the mode, whenever the model selector's tooltip shows them. Off = native (the tooltip only)."
           },
+          "claudeCodeUiPatch.newLook.chatToolGroupStatusChips": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Show Failed and Blocked chips at the end of a Focus view group's row when some of its tool calls failed or were blocked. A chip opens the group to just those calls in their order, and with both pressed both kinds show in sequence. Off = native."
+          },
           "claudeCodeUiPatch.newLook.chatSessionCards": {
             "type": "boolean",
             "default": false,
@@ -383,7 +388,7 @@
           "claudeCodeUiPatch.newLook.chatFindBar": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, with the editor's Match Case, Match Whole Word, and Use Regular Expression toggles and buttons that skip between the blocks holding matches. A Search Folded Content toggle also finds text in collapsed Focus view groups, closed thinking blocks, and folded tool output, and opens what holds a match when you reach it. Off = native."
+            "markdownDescription": "Replace `Cmd`/`Ctrl`+`F` in Claude Code interface with a find bar. Matches show in the editor's find colors with a counter from the latest message, with the editor's Match Case, Match Whole Word, and Use Regular Expression toggles and buttons that skip between the blocks holding matches. A Search Folded Content toggle also finds text in collapsed Focus view groups, the calls `#claudeCodeUiPatch.newLook.chatToolGroupStatusChips#` leaves out, closed thinking blocks, and folded tool output, opens what holds a match when you reach it, and folds it back once a search lands elsewhere. Off = native."
           },
           "claudeCodeUiPatch.newLook.chatFindBarNextMatchKeys": {
             "type": "string",

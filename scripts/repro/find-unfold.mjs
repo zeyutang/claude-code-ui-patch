@@ -25,9 +25,17 @@
 //            shut while typing goes on and opens it once typing pauses, and
 //            Enter and Shift+Enter open it at once; the active match is
 //            then the query's text, showing on screen, with the counter
-//            unchanged, and a group opened on the way stays open
-//   back     turning the toggle off again counts only what shows, the folds
-//            opened on the way included
+//            unchanged
+//   refold   each search runs against the folds as they were before the
+//            search: a landing folds back what the landing before it opened
+//            (a thinking block, a long prompt, an output's or a file's lines
+//            past what it shows, a subagent's prompt, a group), a landing
+//            on what shows folds back all of it, and steps leave open only
+//            the group holding the match
+//   focus    focus stays in the bar past an output's button for more lines,
+//            so Enter on whatever holds focus keeps stepping
+//   back     turning the toggle off again folds back what the search opened,
+//            then counts only what shows
 // The old look cuts a long output or file at a few lines with no way to
 // show more in place (a press opens it in an editor tab), so there the bar
 // shows the card and leaves the lines cut, as it does with the toggle off.
@@ -454,6 +462,26 @@ const PROBES = `(() => {
     rows: (state) => document.querySelectorAll('[data-testid="focus-fold-row"]' +
       (state ? '[aria-expanded="' + state + '"]' : "")).length,
     details: () => [...sc().querySelectorAll("details")].filter((d) => !d.open).length,
+    // What the search can open, as it stands: thinking blocks open, prompts
+    // cut short (each draws a fade over its cut), outputs or files showing
+    // more lines (each brought a Show less), subagent prompts shown.
+    folds: () => ({
+      open: [...sc().querySelectorAll("details")].filter((d) => d.open).length,
+      cut: sc().querySelectorAll('[class*="truncationGradient_"]').length,
+      less: sc().querySelectorAll('[data-unfold="less"]').length,
+      prompts: sc().querySelectorAll('[data-prompt-box=""]').length,
+    }),
+    inBar: () => !!document.activeElement && document.activeElement === __fu.input(),
+    // The Show less buttons in the tool cell holding a word.
+    lessNear: (w) => {
+      const t = document.createTreeWalker(sc(), 4);
+      while (t.nextNode()) {
+        if (!t.currentNode.nodeValue.includes(w)) continue;
+        const c = t.currentNode.parentElement.closest('[class*="toolBodyGrid"] > *');
+        return c ? c.querySelectorAll('[data-unfold="less"]').length : -1;
+      }
+      return -1;
+    },
   };
 })()`;
 
@@ -559,6 +587,19 @@ export async function run(ctx) {
     await ev(`(() => { const i = __fu.input(); i.focus(); i.select(); })()`);
     await ctx.cdp("Input.insertText", { text: q });
     await ctx.sleep(wait ? 1200 : 250);
+  };
+  // Enter on whatever holds focus, as a user's next press lands.
+  const press = async () => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await ctx.cdp("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        ...(type === "keyDown" ? { text: "\r" } : {}),
+      });
+    }
+    await ctx.sleep(600);
   };
   const key = async (shift) => {
     await ev(`__fu.input().focus()`);
@@ -696,18 +737,32 @@ export async function run(ctx) {
         );
       }
 
-      // Typed landings on what folds hold.
+      // Typed landings on what folds hold: each opens its fold, the fold the
+      // landing before it opened folds back, and focus stays in the bar.
+      const base0 = await ev(`__fu.folds()`);
       await query("zqthinktwo", true);
       await lands(
         `${look} on: a typed landing opens a thinking block`,
         "zqthinktwo",
         1,
       );
+      const f1 = await ev(`__fu.folds()`);
+      check(
+        `${look} on: the thinking block is all the landing opened`,
+        f1.open > base0.open &&
+          J({ ...f1, open: 0 }) === J({ ...base0, open: 0 }),
+        J(f1),
+      );
       await query("zqpromptdeep", true);
       await lands(
         `${look} on: a typed landing opens a long prompt`,
         "zqpromptdeep",
         1,
+      );
+      check(
+        `${look} on: the thinking block folds back as the landing moves on`,
+        J(await ev(`__fu.folds()`)) === J({ ...base0, cut: base0.cut - 1 }),
+        J(await ev(`__fu.folds()`)),
       );
       // Only the new look shows a long output's or file's lines in place.
       if (look === "new") {
@@ -717,11 +772,43 @@ export async function run(ctx) {
           "zqbashdeep",
           1,
         );
+        const f2 = await ev(`__fu.folds()`);
+        check(
+          `${look} on: the prompt folds back, and focus stays in the bar past the output's button for more lines`,
+          f2.cut === base0.cut &&
+            f2.open === base0.open &&
+            (await ev(`__fu.lessNear("zqbashdeep")`)) > 0 &&
+            (await ev(`__fu.inBar()`)),
+          `${J(f2)}, in bar ${await ev(`__fu.inBar()`)}`,
+        );
+        // Enter on whatever holds focus steps on, between an output's top
+        // and the lines past what it shows.
+        await query("zqbash", true);
+        const at0 = await ev(`__fu.place()`);
+        const went = [];
+        for (let i = 0; i < 3; i++) {
+          await press();
+          went.push(
+            `${await ev(`__fu.place()`)}:${(await ev(`__fu.active()`)).text}:${(await ev(`__fu.inBar()`)) ? "bar" : "out"}`,
+          );
+        }
+        check(
+          `${look} on: Enter keeps stepping between an output's lines, focus in the bar`,
+          went.every((w) => w.endsWith(":bar")) &&
+            new Set(went.map((w) => w.split(":")[0])).size === 2 &&
+            went.every((w) => /^\d+:zqbash/.test(w)),
+          `from ${at0}: ${went.join(" ")}`,
+        );
         await query("zqwritedeep", true);
         await lands(
           `${look} on: a typed landing shows a long file's line`,
           "zqwritedeep",
           1,
+        );
+        check(
+          `${look} on: the output folds back as the file's lines show`,
+          (await ev(`__fu.lessNear("zqbashdeep")`)) === 0,
+          `${await ev(`__fu.lessNear("zqbashdeep")`)} Show less in the output`,
         );
       }
       await query("zqtaskprompt", true);
@@ -729,6 +816,18 @@ export async function run(ctx) {
         `${look} on: a typed landing shows a subagent's prompt`,
         "zqtaskprompt",
         1,
+      );
+      check(
+        `${look} on: what the landing before opened folds back`,
+        J(await ev(`__fu.folds()`)) ===
+          J(look === "new" ? { ...base0, prompts: base0.prompts + 1 } : base0),
+        J(await ev(`__fu.folds()`)),
+      );
+      await query("zqnarrate", true);
+      check(
+        `${look} on: a landing on what shows folds back all the search opened`,
+        J(await ev(`__fu.folds()`)) === J(base0),
+        J(await ev(`__fu.folds()`)),
       );
 
       // Focus view on: the tool steps fold into collapsed groups.
@@ -778,8 +877,8 @@ export async function run(ctx) {
         1,
       );
       check(
-        `${look} focus on: both groups open, and stay`,
-        (await ev(`__fu.rows("true")`)) === 2,
+        `${look} focus on: the group the landing left folds back`,
+        (await ev(`__fu.rows("true")`)) === 1,
       );
       // Steps through a word spread over a group, replies and an answer:
       // a fresh boot, so the group starts collapsed.
@@ -808,8 +907,18 @@ export async function run(ctx) {
       );
       await key(true);
       await lands(`${look} focus on: Shift+Enter steps back`, "zqcommon", n);
-      // Off again: what shows, the opened group included.
+      check(
+        `${look} focus on: the steps leave open only the group holding the match`,
+        (await ev(`__fu.rows("true")`)) <= 1,
+        `${await ev(`__fu.rows("true")`)} open`,
+      );
+      // Off again: what the search opened folds back, then what shows counts.
       await toggle();
+      check(
+        `${look} back: off again, every group the search opened folds back`,
+        (await ev(`__fu.rows("true")`)) === 0,
+        `${await ev(`__fu.rows("true")`)} open`,
+      );
       await agree(
         `${look} back: off again, the counter counts what shows`,
         ["zqcommon", "zqcmdbeta", "zqthinkone", "zqbashdeep", "line"],

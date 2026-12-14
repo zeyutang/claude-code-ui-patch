@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `newLook.chatToolGroupStatusChips` shows Failed and Blocked chips on a Focus view group's row, each opening the group to just those calls, in their order.
+- With `chatFindBar` or `newLook.chatFindBar` on:
+  - Search Folded Content folds back the groups, thinking blocks, prompts and tool output it opened once a search lands elsewhere, so each search starts from the folds as they were before it
+  - `Enter` keeps stepping after a match in a tool's longer output, instead of moving into the chat
+  - in the new look, Search Folded Content also finds text in the calls `newLook.chatToolGroupStatusChips` leaves out of a group
 - Working again on Claude Code 2.1.345 and later:
   - a reopened conversation's turns from before each compaction
   - a reopened conversation's compaction rows showing whether the compaction was automatic or manual, and from how many tokens

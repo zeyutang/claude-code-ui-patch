@@ -154,6 +154,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "effortSyncFix",
   "commentCtrlEnter",
   "cacheTime",
+  "foldChips",
   // Always applied.
   "lookScript",
   "lookChunks",
@@ -201,8 +202,9 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
 // What only the new look takes: the host's switch to its script, its
 // script's switch to its Monaco pair, the settings written for that look
 // alone (the response's type and its code's size, in em of chat.fontSize,
-// the sent messages' Markdown, and the prompt cache's time left), and the
-// look's copy button pin carried into a reply holding math and kept at rest.
+// the sent messages' Markdown, the prompt cache's time left, and the status
+// chips on a Focus view group's row), and the look's copy button pin carried
+// into a reply holding math and kept at rest.
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
@@ -211,6 +213,7 @@ const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "replyCode",
   "userMd",
   "cacheTime",
+  "foldChips",
   "copyFitCss",
   "copyFit",
   "copyRestCss",
@@ -17362,8 +17365,20 @@ export function sessionCardsLookWebview(
 //           does the same once the typing pauses, so the queries on the way
 //           open nothing. Over the next frames the bar searches again and
 //           keeps the match by its place in the count, and in a group that
-//           has just opened by its place among the group's own matches. What
-//           opens stays open
+//           has just opened by its place among the group's own matches.
+//           Each search runs against the fold state from before the search,
+//           never the one an earlier search left: a typed query, a step and
+//           an option's flip each fold back what the search opened that does
+//           not hold their landing, each fold the way it closes (a group
+//           through its row, a details element by closing, a prompt or a
+//           tool's output through the Show less its opening brought, text
+//           hidden until found by its tool's own toggle or the attribute
+//           again), and searching only what shows folds it all back before
+//           the search runs. A fold the user opens or folds is theirs from
+//           then on, and closing the bar leaves the folds holding the last
+//           match open. Every press the bar makes puts focus back, so the
+//           bar keeps Enter (a tool's button for more lines takes focus as
+//           it opens)
 //   blocks  a second button pair skips between the BLOCKS that hold matches,
 //           because a match can be legible only after manual action the bar
 //           never takes on its own (no auto-expand unless Search Folded
@@ -18008,6 +18023,12 @@ function ccupFindBarWebview(): void {
     let fresh = false; // another one replaced it, and no scan has run since
     let job: any = null; // an unfolding under way (see show)
     let idleT: any = 0; // a typed landing's unfolding, waiting on a pause
+    // The folds the search opened, each with what holds a node inside it,
+    // how it folds back, and what press of the user's takes it over (see
+    // refold). The fold state from before the search is what a search
+    // runs against, so none of these counts as it.
+    let opened: any[] = [];
+    let upT: any = 0; // a search waiting for what folded back to settle
     // The search options, match case (c), whole word (w), regular
     // expression (r) and search folded content (u), kept in the webview's
     // localStorage across reloads.
@@ -19206,6 +19227,131 @@ function ccupFindBarWebview(): void {
       return (dir > 0 ? k + nm : k + 1) % nm;
     };
 
+    // A press the chat takes for a pointer's (detail 1: a tool's button for
+    // more lines scrolls itself into view on a press it takes for a key's),
+    // with focus put back where it was, since that button also takes focus
+    // as it opens, and the bar's next Enter would press it instead of
+    // stepping on.
+    const tap = (el: any): void => {
+      const had = doc.activeElement;
+      el.dispatchEvent(
+        new g.MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          detail: 1,
+          view: g.window,
+        }),
+      );
+      try {
+        if (had && had.isConnected && doc.activeElement !== had) {
+          had.focus({ preventScroll: true });
+        }
+      } catch {
+        // focus restore is best effort
+      }
+    };
+    // The props the chat renders an element with, or null.
+    const propsOf = (el: any): any => {
+      try {
+        const ks = Object.keys(el);
+        for (let i = 0; i < ks.length; i++) {
+          if (ks[i].indexOf("__reactProps$") === 0) return el[ks[i]];
+        }
+      } catch {
+        // no props to read
+      }
+      return null;
+    };
+    // Whether node n lies in an open group: its row, or one of the steps
+    // drawn after the row up to the group's Collapse row.
+    const inGroup = (row: any, n: any): boolean => {
+      if (n === row) return true;
+      for (let s = row.nextElementSibling; s; s = s.nextElementSibling) {
+        if (s.matches(FOLD_ROW)) return false;
+        if (s.contains(n)) return true;
+        if (s.matches(FOLD_END)) return false;
+      }
+      return false;
+    };
+    // A fold the search opened: el, what holds a node inside it, how it
+    // folds back, and what press of the user's takes it over.
+    const note = (
+      el: any,
+      holds: (n: any) => boolean,
+      undo: () => void,
+      owns: (t: any) => boolean,
+    ): void => {
+      for (let i = 0; i < opened.length; i++) if (opened[i].el === el) return;
+      opened.push({ el, holds, undo, owns });
+    };
+    // A search runs against the fold state from before the search, so it
+    // folds back what the search opened, keeping what holds node keep (the
+    // match it lands on); null folds back all of it. A fold inside another
+    // that folds back goes with it. Whether a group folded, whose steps
+    // leave the chat with it once it renders.
+    const refold = (keep: any): boolean => {
+      if (!opened.length) return false;
+      const stay: any[] = [];
+      const go: any[] = [];
+      for (let i = 0; i < opened.length; i++) {
+        const o = opened[i];
+        let held = false;
+        try {
+          held = !!keep && o.el.isConnected && o.holds(keep);
+        } catch {
+          held = false;
+        }
+        (held ? stay : go).push(o);
+      }
+      opened = stay;
+      let rows = false;
+      const had = doc.activeElement;
+      for (let i = 0; i < go.length; i++) {
+        const o = go[i];
+        let inside = false;
+        for (let j = 0; j < go.length && !inside; j++) {
+          const p = go[j];
+          try {
+            inside = p !== o && p.el.isConnected && p.holds(o.el);
+          } catch {
+            inside = false;
+          }
+        }
+        if (inside || !o.el.isConnected) continue;
+        try {
+          if (o.el.matches && o.el.matches(FOLD_ROW)) rows = true;
+          o.undo();
+        } catch {
+          // a fold the chat redrew: it stays as it is
+        }
+      }
+      try {
+        if (had && had.isConnected && doc.activeElement !== had) {
+          had.focus({ preventScroll: true });
+        }
+      } catch {
+        // focus restore is best effort
+      }
+      return rows;
+    };
+    // A press of the user's on what opens or folds a fold the search
+    // opened makes the fold theirs, which the search leaves as it is.
+    doc.addEventListener(
+      "click",
+      (e: any) => {
+        if (!e.isTrusted || !opened.length) return;
+        opened = opened.filter((o: any) => {
+          try {
+            return !o.owns(e.target);
+          } catch {
+            return true;
+          }
+        });
+      },
+      true,
+    );
+
     // What holds match k back from view, with Search Folded Content on,
     // opened when act is set; whether anything does. A collapsed group
     // opens through its row. A closed details element opens, unless the
@@ -19214,18 +19360,37 @@ function ccupFindBarWebview(): void {
     // unfolds the rows around it, and then loses the attribute, innermost
     // first, as the browser opens them. Text shown but cut short shows
     // whole: a prompt through its Show more, and a tool's output through
-    // its button for more lines.
+    // its button for more lines. Each opening is noted with how it folds
+    // back (see refold): a group through its row, a details element by
+    // closing, a prompt through its Show less, a tool's output through the
+    // Show less its opening brought, and text hidden until found through
+    // that Show less too where it brought one, else through its tool's own
+    // toggle where the tool keeps the fold in its state (the chat renders
+    // it shown), else by the attribute again.
     const unfold = (k: number, act: boolean): boolean => {
       const n = snap.nodes[mm[4 * k]];
       if (!n || !n.isConnected) return false;
       if (n.nodeType === 1 && n.matches(FOLD_ROW)) {
         // A group already open (a step came before the search after its
         // opening) only needs its matches read again.
-        if (act && n.getAttribute("aria-expanded") === "false") n.click();
+        if (act && n.getAttribute("aria-expanded") === "false") {
+          note(
+            n,
+            (x) => inGroup(n, x),
+            () => {
+              if (n.getAttribute("aria-expanded") === "true") tap(n);
+            },
+            (t) => n.contains(t),
+          );
+          tap(n);
+        }
         return true;
       }
       const root = container();
       const at = n.nodeType === 1 ? n : n.parentElement;
+      const cellOf = (e: any): any => e.closest('[class*="toolBodyGrid"] > *');
+      const lessIn = (c: any): any =>
+        c ? c.querySelector('[data-unfold="less"]') : null;
       let did = false;
       for (let e = at, c = null; e && e !== root; c = e, e = e.parentElement) {
         if (
@@ -19234,12 +19399,51 @@ function ccupFindBarWebview(): void {
           !(c && c.tagName === "SUMMARY")
         ) {
           did = true;
-          if (act) e.open = true;
+          if (act) {
+            const d = e;
+            note(
+              d,
+              (x) => d.contains(x),
+              () => {
+                if (d.open) d.open = false;
+              },
+              (t) => {
+                const s = d.querySelector(":scope > summary");
+                return !!s && s.contains(t);
+              },
+            );
+            d.open = true;
+          }
         } else if (e.getAttribute("hidden") === "until-found") {
           did = true;
           if (act) {
-            e.dispatchEvent(new g.Event("beforematch", { bubbles: true }));
-            e.removeAttribute("hidden");
+            const h = e;
+            const cell = cellOf(h);
+            const less = !!lessIn(cell);
+            note(
+              h,
+              (x) => h.contains(x),
+              () => {
+                const l = less ? null : lessIn(cell);
+                if (l) {
+                  tap(l);
+                  return;
+                }
+                const p = propsOf(h);
+                if (p && "hidden" in p && !p.hidden) {
+                  const card = h.closest("[data-tool]");
+                  const t =
+                    card &&
+                    card.querySelector('[data-row-fold][aria-expanded="true"]');
+                  if (t) tap(t);
+                } else if (!h.hasAttribute("hidden")) {
+                  h.setAttribute("hidden", "until-found");
+                }
+              },
+              () => false,
+            );
+            h.dispatchEvent(new g.Event("beforematch", { bubbles: true }));
+            h.removeAttribute("hidden");
           }
         }
       }
@@ -19250,18 +19454,45 @@ function ccupFindBarWebview(): void {
         const box = cut.closest(".expandableContainer_" + EXP);
         const btn = box && box.querySelector(".expandButton_" + EXP);
         if (btn) {
-          if (act) btn.click();
+          if (act) {
+            note(
+              box,
+              (x) => box.contains(x),
+              () => {
+                const l = box.querySelector(".collapseButton_" + EXP);
+                if (l) tap(l);
+              },
+              (t) =>
+                !!t.closest &&
+                !!t.closest(
+                  ".expandButton_" + EXP + ", .collapseButton_" + EXP,
+                ),
+            );
+            tap(btn);
+          }
           return true;
         }
       }
-      const cell = at.closest('[class*="toolBodyGrid"] > *');
+      const cell = cellOf(at);
       const more = cell && cell.querySelector('[data-unfold="more"]');
       let x = more ? at : null;
       while (x && x !== cell.parentElement) {
         if (g.getComputedStyle(x).overflowY !== "visible") {
           const b = x.getBoundingClientRect();
           if (r.top < b.top - 1 || r.bottom > b.bottom + 1) {
-            if (act) more.click();
+            if (act) {
+              const less = !!lessIn(cell);
+              note(
+                cell,
+                (y) => cell.contains(y),
+                () => {
+                  const l = less ? null : lessIn(cell);
+                  if (l) tap(l);
+                },
+                (t) => !!t.closest && !!t.closest("[data-unfold]"),
+              );
+              tap(more);
+            }
             return true;
           }
         }
@@ -19358,7 +19589,19 @@ function ccupFindBarWebview(): void {
       while (row && active > i && snap.nodes[mm[4 * (active - i - 1)]] === n) {
         i++;
       }
-      const j: any = { k: active, row, i, open: 0, n: 0, soft, seat };
+      // A match outside a group keeps its place by its live Range, which
+      // the steps of a group folding back above it leave as it is, while
+      // they shift the count (see refold).
+      const j: any = {
+        k: active,
+        row,
+        i,
+        open: 0,
+        n: 0,
+        soft,
+        seat,
+        r: row ? null : activeR,
+      };
       job = j;
       unfold(active, true);
       const pass = (): void => {
@@ -19367,6 +19610,15 @@ function ccupFindBarWebview(): void {
           dirty = true;
           search(input ? input.value : "");
           let k = Math.min(j.k, nm - 1);
+          if (j.r && j.r.startContainer && j.r.startContainer.isConnected) {
+            const f = firstWhere((x) => {
+              const a = snap.nodes[mm[4 * x]];
+              return a.nodeType === 1
+                ? j.r.comparePoint(a.parentNode, idxOf(a)) >= 0
+                : j.r.comparePoint(a, mm[4 * x + 1]) >= 0;
+            });
+            if (f < nm) k = f;
+          }
           const rw = j.row;
           if (
             rw &&
@@ -19417,9 +19669,25 @@ function ccupFindBarWebview(): void {
     const nav = (dir: number): void => {
       if (!nm) return;
       active = active < 0 ? first(dir) : (active - dir + nm) % nm;
+      landing(false, true);
+    };
+    // A search's landing on the active match: what the search opened that
+    // does not hold the match folds back first, and the match shows once
+    // what folded has settled (a group takes its steps away as it renders).
+    const landing = (soft: boolean, seat: boolean): void => {
       paint();
       status();
-      show(false, true);
+      if (upT) g.cancelAnimationFrame(upT);
+      upT = 0;
+      const n = active >= 0 ? snap.nodes[mm[4 * active]] : null;
+      if (!refold(n)) {
+        show(soft, seat);
+        return;
+      }
+      upT = g.requestAnimationFrame(() => {
+        upT = 0;
+        if (isOpen()) show(soft, seat);
+      });
     };
 
     // The block a match lives in: the nearest ancestor carrying one of the
@@ -19435,7 +19703,9 @@ function ccupFindBarWebview(): void {
         // response's own markdown root, a block itself. A collapsed group's
         // row is the block of the steps it stands in for, a closed details
         // element that of what it holds, and the block around text hidden
-        // until found that of the text.
+        // until found that of the text, or where none lies around it (a call
+        // a group's status chips fold, a row of the transcript), the fold
+        // itself, which shows no ruler while it has no height.
         const n = snap.nodes[mm[4 * k]];
         const h = snap.held ? snap.held[mm[4 * k]] : null;
         const stand =
@@ -19462,7 +19732,7 @@ function ccupFindBarWebview(): void {
           row = e;
           e = e.parentElement;
         }
-        el = e === root ? row : null;
+        el = e === root ? (h ?? row) : null;
       } catch {
         el = null;
       }
@@ -19500,9 +19770,7 @@ function ccupFindBarWebview(): void {
         while (j < n - 1 && blockAt(j + 1) === bb) j++;
       }
       active = j;
-      paint();
-      status();
-      show(false, true);
+      landing(false, true);
     };
 
     // The query or an option changed: scan, and land on the first match in
@@ -19513,17 +19781,28 @@ function ccupFindBarWebview(): void {
     // goes back to where the shorter query landed.
     // A capped list that starts past the origin has no landing to offer,
     // and leaves the view alone rather than wrap to a match far below.
+    // Searching what shows (Search Folded Content off), the folds the
+    // search opened fold back first, and the search runs once they settle.
     const update = (): void => {
       fresh = false;
+      if (upT) g.cancelAnimationFrame(upT);
+      upT = 0;
+      if (!opts.u && opened.length) {
+        refold(null);
+        dirty = true;
+        upT = g.requestAnimationFrame(() => {
+          upT = 0;
+          if (isOpen()) update();
+        });
+        return;
+      }
       search(input ? input.value : "");
       active = -1;
       if (nm) {
         const k = land();
         active = k >= 0 ? k : capped ? -1 : nm - 1;
       }
-      paint();
-      status();
-      show(true, false);
+      landing(true, false);
     };
 
     // Transcript re-rendered while open: recompute and never scroll
@@ -19877,7 +20156,9 @@ function ccupFindBarWebview(): void {
     };
 
     // Forget every match, the active one and the origin with them: the
-    // transcript they were found in is gone, or the bar is closing.
+    // transcript they were found in is gone, or the bar is closing. What the
+    // search opened stays as it is, the folds holding the last match with
+    // what the user reads there.
     const drop = (): void => {
       mm = [];
       nm = 0;
@@ -19888,6 +20169,9 @@ function ccupFindBarWebview(): void {
       activeR = null;
       anchorR = null;
       job = null;
+      opened = [];
+      if (upT) g.cancelAnimationFrame(upT);
+      upT = 0;
       if (idleT) g.clearTimeout(idleT);
       idleT = 0;
       snap = null;
@@ -23081,6 +23365,542 @@ export function cacheTimeWebview(
     : null;
 }
 
+// ---------------------------------------------------------------------------
+// Status chips on a Focus view group's row (newLook.chatToolGroupStatusChips,
+// ON): with Focus view on, the new look folds a run of tool calls into one
+// row that sums them up ("Ran 10 commands, edited a file · 1 failed ·
+// 1 blocked"), the failed and blocked counts in the look's error and warning
+// inks (an <i data-failed> and an <i data-blocked> in the row's label), and a
+// press on the row opens every call. When ON, the row also carries a chip for
+// each of those two counts, at its right end, drawn as the look's outcome
+// pill (the class of the "Failed" and "Blocked" pills on the calls
+// themselves). A press on a chip opens the group to just the calls of its
+// status, in their order, and a press on the other chip adds its calls among
+// them, so both kinds show in their relative sequence. A second press on a
+// chip folds its calls, and with neither chip pressed the group folds. The
+// row keeps its native press, which opens or folds the whole group, and a
+// group folded by its row or its Collapse row lets go of its chips.
+//
+// A chip shows the calls its count is made of: each call of the group's
+// record (the fold its row is drawn from, as the find bar reads it), by the
+// look's own per-call status, the function the counts come from. Its site,
+// found by structure (src/derive.ts): the one function declaration taking
+// `{name, result}` that returns "failed", "blocked" and "stopped", in
+// statement position. One fragment after it,
+// /*ccup:foldChipsOf*/.../*ccup:foldChipsOfEnd*/, hands it to the page as
+// `globalThis.__ccupFoldStatus`. So a call stopped by a failed parallel call,
+// which the count takes as failed while its pill says Stopped, shows under
+// Failed, and a failure the count adds later (a background task's) has no
+// call to show, so a chip matching no call leaves the group open whole. The
+// look draws an open group's calls as the row's siblings up to its Collapse
+// row, each marked data-in-fold and carrying its call's id (data-row-id) and
+// its message's uuid (data-bookmark-uuid). The chips fold the others as the
+// look folds a tool's output, hidden until found, marked data-ccup-fold-off,
+// which the look's own row bookkeeping does not watch, and drawn as a box of
+// no height where the call stands, so the calls around it keep their places.
+// Every find in the page then takes a folded call for folded content: the
+// find bar's Search Folded Content counts its text and opens it at a step,
+// as the look's own Find in session and the browser's find do, each taking
+// its hidden attribute off. A call that lost it is marked found
+// (data-ccup-fold-found), and the chips leave it open while the group stays
+// open, until a find folds it back by the attribute again (the find bar's
+// next search does, see refold), which makes it the chips' fold once more.
+//
+// The engine (ccupFoldChipsWebview, injected via toString like the find
+// bar's, /*ccup:foldChipsStart*/.../*ccup:foldChipsEnd*/ at the end of the
+// script, with the pill's classes and its rules as its argument) keeps a
+// group's pressed chips by the key of the group's record, so a group drawn
+// anew while open keeps them, and works in one pass over the rows: a body
+// MutationObserver runs it at once while any chip is pressed, before the
+// next frame paints, so an opening group never shows its other calls first,
+// and otherwise once a frame. Its chips go first among the row's children,
+// floated right, so a long summary wraps clear of them, and keep the row's
+// click and its Enter and Space to themselves, so a chip never folds the
+// group as the row would.
+// ---------------------------------------------------------------------------
+const FOLD_CHIPS_OF = "/*ccup:foldChipsOf*/";
+const FOLD_CHIPS_OF_END = "/*ccup:foldChipsOfEnd*/";
+const FOLD_CHIPS_OF_RE =
+  /\/\*ccup:foldChipsOf\*\/[\s\S]*?\/\*ccup:foldChipsOfEnd\*\//g;
+const FOLD_CHIPS_START = "/*ccup:foldChipsStart*/";
+const FOLD_CHIPS_BLOCK_RE =
+  /\n?\/\*ccup:foldChipsStart\*\/[\s\S]*?\/\*ccup:foldChipsEnd\*\//g;
+const FOLD_CHIPS_REACH = 2000;
+// What the engine reads in the page, each a literal of the build that draws
+// it: the group's row and its Collapse row, the marks on an open group's
+// calls, and the marks on the counts in the row's label.
+const FOLD_CHIPS_NEEDS = [
+  '"focus-fold-row"',
+  '"focus-fold-end-row"',
+  '"data-in-fold"',
+  '"data-row-id"',
+  '"data-failed"',
+  '"data-blocked"',
+];
+// The statuses the per-call function returns that the chips rely on: the two
+// they show, and the one it gives a call with no result yet.
+const FOLD_CHIPS_WORDS = ["failed", "blocked", "stopped"];
+
+// The look's per-call status function: its unit, its name, and where its
+// declaration ends, or null unless exactly one function qualifies.
+function foldChipsStatusFind(
+  c: string,
+): { unit: N; name: string; end: number } | null {
+  const found: { unit: N; name: string; end: number }[] = [];
+  for (const fn of unitsWith(
+    c,
+    '"blocked"',
+    "function",
+    isFn,
+    FOLD_CHIPS_REACH,
+  )) {
+    const name = idName(fn.id);
+    const p = fn.params.length === 1 ? fn.params[0] : null;
+    if (!name || !hasKeys(p, ["name", "result"])) continue;
+    const words = new Set<string>();
+    walkOwn(fn, (n) => {
+      if (n.type !== "ReturnStatement" || !n.argument) return;
+      walk(n.argument, (x) => {
+        if (x.type === "Literal" && typeof x.value === "string")
+          words.add(x.value);
+      });
+    });
+    if (!FOLD_CHIPS_WORDS.every((w) => words.has(w))) continue;
+    // A declaration, which a statement may follow: the source before it
+    // ends a statement or opens a block.
+    let i = fn.start - 1;
+    while (i >= 0 && /\s/.test(c[i])) i--;
+    if (i >= 0 && !";{}".includes(c[i])) continue;
+    found.push({ unit: fn, name, end: fn.end });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+// The look's outcome pill: the class map holding outcome, failed and warns
+// under one hash, or "" for each where no map does (the chips then take the
+// fallback rules in foldChipsCss).
+function foldChipsPill(c: string): {
+  pill: string;
+  failed: string;
+  warns: string;
+} {
+  for (const m of c.matchAll(/\boutcome:"outcome_([-\w]+)"/g)) {
+    const h = m[1];
+    if (c.includes(`failed:"failed_${h}"`) && c.includes(`warns:"warns_${h}"`))
+      return {
+        pill: `outcome_${h}`,
+        failed: `failed_${h}`,
+        warns: `warns_${h}`,
+      };
+  }
+  return { pill: "", failed: "", warns: "" };
+}
+
+// The chips' rules. The pill's own rules draw each chip as the look draws a
+// call's outcome (its ink, tint, hairline and corner, in every theme); these
+// make a button of it, size it a step under the row's text as the pills sit
+// under a call's, float the chips right on the row's first line, deepen a
+// pressed chip's tint and hairline, keep the row's hover ink off while the
+// pointer is on a chip, and take the box of a call a chip folds to no height
+// (the user agent gives an element hidden until found a box, its contents
+// skipped).
+function foldChipsCss(pill: string): string {
+  const L = "body[data-look=new]";
+  const row = `${L} [data-testid="focus-fold-row"]`;
+  const chip = `${L} .ccup-fold-chip`;
+  return (
+    `${row}>.ccup-fold-chips{float:right;display:flex;align-items:center;` +
+    "gap:4px;height:1lh;margin-inline-start:12px}" +
+    `${chip}{-webkit-appearance:none;appearance:none;margin:0;border:0;` +
+    "padding-block:0;font-family:inherit;font-size:.92em;font-weight:500;" +
+    "line-height:1.25;letter-spacing:inherit;white-space:nowrap;cursor:pointer}" +
+    (pill
+      ? ""
+      : `${chip}{padding-inline:.5em;border-radius:1em;` +
+        "outline:1px solid var(--outcome-edge,transparent);outline-offset:-1px;" +
+        "background:color-mix(in srgb,currentColor var(--outcome-share,17%),transparent)}" +
+        `${chip}[data-kind=failed]{color:var(--app-error-text)}` +
+        `${chip}[data-kind=blocked]{color:var(--app-warning-text)}`) +
+    `${chip}:hover{--outcome-share:30%}` +
+    `${chip}[aria-pressed=true]{--outcome-share:42%;` +
+    "--outcome-edge:color-mix(in srgb,var(--outcome-ink,currentColor) 60%,transparent)}" +
+    `${chip}[aria-pressed=true]:hover{--outcome-share:50%}` +
+    `${chip}:focus-visible{outline:1px solid var(--app-focus-ring,var(--vscode-focusBorder));` +
+    "outline-offset:1px}" +
+    `body.vscode-high-contrast[data-look=new] .ccup-fold-chip[aria-pressed=true]{` +
+    "outline-width:2px;outline-offset:-2px}" +
+    `${row}:has(>.ccup-fold-chips:hover){--fold-ink:initial}` +
+    "[data-ccup-fold-off][hidden]{padding:0!important;margin:0!important;" +
+    "border:0!important;min-height:0!important;height:0!important}"
+  );
+}
+
+// Runs inside the new look's chat webview, injected verbatim via toString()
+// under the find bar's constraints (see ccupFindBarWebview), with its cfg as
+// the argument: the outcome pill's classes and the chips' rules.
+function ccupFoldChipsWebview(cfg: {
+  pill: string;
+  failed: string;
+  warns: string;
+  css: string;
+}): void {
+  const g = globalThis as Record<string, any>;
+  try {
+    const doc = g.document;
+    if (g.__ccupFoldChips || !doc || !doc.body || !g.MutationObserver) return;
+    g.__ccupFoldChips = 1;
+    const ROW = '[data-testid="focus-fold-row"]';
+    const END = '[data-testid="focus-fold-end-row"]';
+    // A call the chips fold, and one a find opened since.
+    const OFF = "data-ccup-fold-off";
+    const FOUND = "data-ccup-fold-found";
+    const BOX = "ccup-fold-chips";
+    // How long a press waits for the group it opened to show open.
+    const HOLD = 2000;
+    // Each chip: the status of its calls, its word, the mark of the count it
+    // stands for in the row's label, and its pill's class.
+    const KINDS = [
+      { kind: "failed", word: "Failed", mark: "data-failed", cls: cfg.failed },
+      {
+        kind: "blocked",
+        word: "Blocked",
+        mark: "data-blocked",
+        cls: cfg.warns,
+      },
+    ];
+    const style = doc.createElement("style");
+    style.textContent = cfg.css;
+    doc.head.appendChild(style);
+
+    // A group's chips, by the key of its record (by its row where the record
+    // is out of reach): the statuses pressed, and when the press that opened
+    // the group came, until the group shows open.
+    const chips = new Map<any, { on: Set<string>; since: number }>();
+    let fiberKey = "";
+    // The record a row is drawn from, the props of a component within four
+    // steps up from the row's own fiber.
+    const fold = (row: any): any => {
+      try {
+        if (!fiberKey || !(fiberKey in row)) {
+          fiberKey =
+            Object.keys(row).find((k) => k.indexOf("__reactFiber$") === 0) ??
+            "";
+        }
+        let f = fiberKey ? row[fiberKey] : null;
+        for (let i = 0; f && i < 4; i++, f = f.return) {
+          const p = f.memoizedProps;
+          if (p && p.fold && Array.isArray(p.fold.messages)) return p.fold;
+        }
+      } catch {
+        // no record: the row keys its own chips
+      }
+      return null;
+    };
+    const keyOf = (row: any): any => {
+      const f = fold(row);
+      return f && typeof f.key === "string" ? f.key : row;
+    };
+    // The chips a row's label calls for: a count marked failed, and one
+    // marked blocked that is a block (the look marks a sign-in a call waits
+    // for, and a message not delivered, the same way).
+    const kindsOf = (row: any): any[] => {
+      const out: any[] = [];
+      for (const k of KINDS) {
+        const words = row.querySelectorAll(`i[${k.mark}]`);
+        for (let i = 0; i < words.length; i++) {
+          const w = String(words[i].textContent).trim();
+          if (k.kind !== "blocked" || /blocked$/.test(w)) {
+            out.push(k);
+            break;
+          }
+        }
+      }
+      return out;
+    };
+    const tip = (kind: string, on: boolean): string =>
+      `${on ? "Fold" : "Open"} the ${kind} calls`;
+    // A chip keeps Enter and Space from the row, whose own keydown would
+    // fold the group, and lets the button's own press follow.
+    const keys = (e: any): void => {
+      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+    };
+    const press = (e: any): void => {
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        const b = e.currentTarget;
+        const row = b && b.closest(ROW);
+        if (!row) return;
+        const kind = b.getAttribute("data-kind");
+        const key = keyOf(row);
+        const open = row.getAttribute("aria-expanded") === "true";
+        let c = chips.get(key);
+        if (c && c.on.has(kind)) {
+          c.on.delete(kind);
+          if (!c.on.size) {
+            chips.delete(key);
+            if (open) row.click();
+          }
+        } else {
+          if (!c) {
+            c = { on: new Set<string>(), since: 0 };
+            chips.set(key, c);
+          }
+          c.on.add(kind);
+          if (!open) {
+            c.since = Date.now();
+            row.click();
+          }
+        }
+        pass();
+      } catch {
+        // never break the chat
+      }
+    };
+    const box = (kinds: any[]): any => {
+      const d = doc.createElement("div");
+      d.className = BOX;
+      d.setAttribute("data-kinds", kinds.map((k) => k.kind).join(" "));
+      for (const k of kinds) {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = ["ccup-fold-chip", cfg.pill, k.cls]
+          .filter(Boolean)
+          .join(" ");
+        b.setAttribute("data-kind", k.kind);
+        b.setAttribute("aria-pressed", "false");
+        b.title = tip(k.kind, false);
+        b.textContent = k.word;
+        b.addEventListener("click", press);
+        b.addEventListener("keydown", keys);
+        d.appendChild(b);
+      }
+      return d;
+    };
+    // A row's chips as its label and its pressed chips call for, rebuilt
+    // only when the label's counts change.
+    const draw = (row: any, kinds: any[], c: any): void => {
+      let d = row.firstElementChild;
+      if (!d || !d.classList.contains(BOX))
+        d = row.querySelector(`:scope>.${BOX}`);
+      const want = kinds.map((k) => k.kind).join(" ");
+      if (!want) {
+        if (d) d.remove();
+        return;
+      }
+      if (!d || d.getAttribute("data-kinds") !== want) {
+        if (d) d.remove();
+        d = box(kinds);
+        row.insertBefore(d, row.firstChild);
+      }
+      const bs = d.children;
+      for (let i = 0; i < bs.length; i++) {
+        const kind = bs[i].getAttribute("data-kind");
+        const on = !!c && c.on.has(kind);
+        if ((bs[i].getAttribute("aria-pressed") === "true") !== on) {
+          bs[i].setAttribute("aria-pressed", on ? "true" : "false");
+          bs[i].title = tip(kind, on);
+        }
+      }
+    };
+    // The calls of an open group its pressed chips leave out, into `hide`:
+    // none when the status function is out of reach or no call matches.
+    const leaveOut = (row: any, c: any, hide: Set<any>): void => {
+      const f = fold(row);
+      const status = g.__ccupFoldStatus;
+      if (!f || typeof status !== "function") return;
+      const ids = new Set<string>();
+      const uuids = new Set<string>();
+      for (const m of f.messages) {
+        const msg = m && m.msg;
+        if (!msg || msg.hiddenFromChat || msg.isEmpty) continue;
+        if (!Array.isArray(msg.content)) continue;
+        for (const part of msg.content) {
+          const call = part && part.content;
+          if (!call || call.type !== "tool_use") continue;
+          const r = part.toolResult;
+          let s: unknown;
+          try {
+            const result =
+              r && typeof r.peek === "function" ? r.peek() : r && r.value;
+            s = status({ id: call.id, name: call.name, result });
+          } catch {
+            s = undefined;
+          }
+          if (typeof s !== "string" || !c.on.has(s)) continue;
+          ids.add(call.id);
+          if (msg.uuid) uuids.add(msg.uuid);
+        }
+      }
+      const rows: any[] = [];
+      for (
+        let s = row.nextElementSibling;
+        s && !s.matches(END) && !s.matches(ROW);
+        s = s.nextElementSibling
+      ) {
+        if (s.hasAttribute("data-in-fold")) rows.push(s);
+        else if (rows.length) break;
+      }
+      const keep = (r: any): boolean =>
+        ids.has(r.getAttribute("data-row-id")) ||
+        uuids.has(r.getAttribute("data-bookmark-uuid"));
+      if (!rows.some(keep)) return;
+      for (const r of rows) {
+        if (!keep(r) && !r.hasAttribute(FOUND)) hide.add(r);
+      }
+    };
+    let frame = 0;
+    // A pass, which never lets an error out into the observer, the frame or
+    // the press that ran it.
+    const pass = (): void => {
+      try {
+        once();
+      } catch {
+        // never break the chat
+      }
+    };
+    const once = (): void => {
+      // A folded call a find has opened since, by taking its hidden
+      // attribute off, stays open, and one a find has folded back since, by
+      // putting it on again, is the chips' fold once more.
+      const opened = doc.querySelectorAll(`[${OFF}]:not([hidden])`);
+      for (let i = 0; i < opened.length; i++) {
+        opened[i].removeAttribute(OFF);
+        opened[i].setAttribute(FOUND, "");
+      }
+      const shutAgain = doc.querySelectorAll(`[${FOUND}][hidden]`);
+      for (let i = 0; i < shutAgain.length; i++) {
+        shutAgain[i].removeAttribute(FOUND);
+        shutAgain[i].setAttribute(OFF, "");
+      }
+      const rows = doc.querySelectorAll(ROW);
+      const hide = new Set<any>();
+      const seen = new Set<any>();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        let c: any;
+        if (chips.size) {
+          const key = keyOf(row);
+          seen.add(key);
+          c = chips.get(key);
+          if (c && row.getAttribute("aria-expanded") === "true") c.since = 0;
+          else if (c && (!c.since || Date.now() - c.since > HOLD)) {
+            // Folded by the row or its Collapse row, or never opened.
+            chips.delete(key);
+            c = undefined;
+          }
+        }
+        draw(row, kindsOf(row), c);
+        if (c && !c.since) leaveOut(row, c, hide);
+      }
+      // A row no longer drawn keeps its chips only through its record's key.
+      for (const key of chips.keys()) {
+        if (typeof key !== "string" && !seen.has(key)) chips.delete(key);
+      }
+      const shut = doc.querySelectorAll(`[${OFF}]`);
+      for (let i = 0; i < shut.length; i++) {
+        if (hide.has(shut[i])) continue;
+        shut[i].removeAttribute(OFF);
+        if (shut[i].getAttribute("hidden") === "until-found")
+          shut[i].removeAttribute("hidden");
+      }
+      hide.forEach((r: any) => {
+        if (r.hasAttribute(OFF)) return;
+        r.setAttribute(OFF, "");
+        r.setAttribute("hidden", "until-found");
+      });
+    };
+    const soon = (): void => {
+      if (frame) return;
+      frame = g.requestAnimationFrame(() => {
+        frame = 0;
+        pass();
+      });
+    };
+    // A group that opens or folds, and a find taking a folded call's hidden
+    // attribute off, each run a pass.
+    new g.MutationObserver(() => {
+      if (chips.size) pass();
+      else soon();
+    }).observe(doc.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-expanded", "hidden"],
+    });
+    soon();
+  } catch {
+    // never break the chat
+  }
+}
+
+// The native webview bundle with the status function handed to the page and
+// the engine appended, each as its own piece, or null when a site is gone or
+// the edit would not parse.
+const foldChipsBuild = memoLast(
+  (native: string): { out: string; block: string } | null => {
+    if (!FOLD_CHIPS_NEEDS.every((s) => native.includes(s))) return null;
+    const site = foldChipsStatusFind(native);
+    if (!site) return null;
+    const edits = [
+      {
+        pos: site.end,
+        text: `${FOLD_CHIPS_OF}globalThis.__ccupFoldStatus=${site.name};${FOLD_CHIPS_OF_END}`,
+      },
+    ];
+    const out = applyEdits(native, edits);
+    if (!unitsReparse(out, edits, [[site.unit, isFn]])) return null;
+    const pill = foldChipsPill(native);
+    const cfg = { ...pill, css: foldChipsCss(pill.pill) };
+    const block =
+      `${FOLD_CHIPS_START};(${ccupFoldChipsWebview.toString()})` +
+      `(${JSON.stringify(cfg)});/*ccup:foldChipsEnd*/`;
+    return { out, block };
+  },
+);
+function foldChipsStrip(c: string): string {
+  return c.includes(FOLD_CHIPS_OF) || c.includes(FOLD_CHIPS_START)
+    ? c.replace(FOLD_CHIPS_BLOCK_RE, "").replace(FOLD_CHIPS_OF_RE, "")
+    : c;
+}
+function foldChipsPresent(c: string): boolean {
+  return (
+    c.includes(FOLD_CHIPS_OF) ||
+    c.includes(FOLD_CHIPS_START) ||
+    foldChipsBuild(c) !== null
+  );
+}
+// true = on in exactly this build's form (also when marked but no longer
+// buildable, so an orphaned patch still reads as on and stays removable),
+// false = off, or on in an older form, undefined = no marks and no site. The
+// fragment is read in place and the engine block wherever it sits among the
+// other lines appended at the script's end.
+function foldChipsCurrentOn(c: string): boolean | undefined {
+  const native = foldChipsStrip(c);
+  const want = foldChipsBuild(native);
+  if (!want) return c !== native ? true : undefined;
+  FOLD_CHIPS_BLOCK_RE.lastIndex = 0;
+  const block = FOLD_CHIPS_BLOCK_RE.exec(c)?.[0]?.replace(/^\n/, "");
+  return (
+    block === want.block && c.replace(FOLD_CHIPS_BLOCK_RE, "") === want.out
+  );
+}
+function foldChipsSet(c: string, on: boolean): string {
+  if (on && foldChipsCurrentOn(c) === true) return c; // stable: no EOF reshuffle
+  const native = foldChipsStrip(c);
+  if (!on) return native;
+  const want = foldChipsBuild(native);
+  return want ? `${want.out}\n${want.block}` : c; // site drifted: leave the file
+}
+
+// The new look's webview script with the chips on, as an apply writes it, or
+// null when a site is gone. scripts/repro's group-chips.mjs serves it, so it
+// runs exactly what the patcher writes and doubles as the drift canary.
+export function foldChipsWebview(js: string): string | null {
+  const want = foldChipsBuild(foldChipsStrip(js));
+  return want ? `${want.out}\n${want.block}` : null;
+}
+
 interface TogglePoint {
   id: string;
   section: Section;
@@ -23384,6 +24204,19 @@ const TOGGLE_POINTS: TogglePoint[] = [
     cssFile: "webview/index.css",
     cssMarker: CACHE_TIME_CSS_MARKER,
     cssBuild: cacheTimeCssBuild,
+  },
+  {
+    // The new look's own (see ccupFoldChipsWebview).
+    id: "foldChips",
+    section: "Behavior",
+    label:
+      "Chips on a tool call group's row that open just its failed or blocked calls",
+    key: "chatToolGroupStatusChips",
+    defaultOn: false,
+    file: "webview/index.js",
+    fnPresent: foldChipsPresent,
+    fnCurrentOn: foldChipsCurrentOn,
+    fnSet: foldChipsSet,
   },
 ];
 

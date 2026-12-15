@@ -6,9 +6,9 @@
 //   mount     the strip is the session body's last child, across the view's
 //             whole width on its bottom edge, the input box 8px above it,
 //             its cards an attachment card's height (24px at the stub's 13px
-//             chat font) in the editor tab's 13px text over a 1px groove, the
-//             band of cards spanning the strip end to end with no button
-//             beside it, the first card at its left end
+//             chat font) in the editor tab's 13px text over the 1px scroll
+//             line, the band of cards spanning the strip end to end with no
+//             button beside it, the first card at its left end
 //   height    a card is as tall as Claude Code's own attachment card in the
 //             input box, at the stub's chat font size and a larger one
 //   order     cards run from the session of your last message: the booted
@@ -45,6 +45,13 @@
 //             the chat above with no edge, its bottom corners rounded and the
 //             strip curving into it at the top, on the screen's pixels, and
 //             at the strip's right end it reaches the view's edge
+//   line      under the cards, across the strip's whole width, a 1px scroll
+//             line in the chat's background takes a scrollbar's part, on the
+//             screen's pixels: a mark in Claude Code's clay (the working
+//             circle's orange) as wide a share of it as the cards in view are
+//             of all of them and as far along it as the scroll is along the
+//             strip, one card's scroll moving it one card's share, reaching
+//             the line's end at the strip's, and no mark once every card fits
 //   edges     the band's ends are square, at rest and mid-scroll alike, its
 //             corners left to the view's own, and the card on screen just
 //             out of view reaches no shoulder into the end card
@@ -117,14 +124,15 @@
 //             tab's session going idle from a wait, moves nothing
 //   settle    an idle strip mutates nothing
 //   look      the strip follows VS Code's layout density: at the default
-//             density no groove, the cards on the view's bottom edge, no
-//             line, and the strip end to end under the rounded clip VS Code
-//             puts on the webview there (emulated), the card on screen at
-//             the strip's end rounding off on the clip's own curve, and when
-//             compact the 1px groove and the blue line along the bottom of
-//             the card on screen (both built here, as the patcher would from
-//             window.density.layout); the card on screen first sits at the
-//             strip's left end
+//             density the scroll line on the view's bottom edge and the cards
+//             on it, no blue line, and the strip end to end under the rounded
+//             clip VS Code puts on the webview there (emulated), the card on
+//             screen at the strip's end rounding off on the clip's own curve,
+//             reaching behind the scroll line so no sliver of the strip shows
+//             between, and when compact the blue line along the bottom of the
+//             card on screen, above the scroll line (both built here, as the
+//             patcher would from window.density.layout); the card on screen
+//             first sits at the strip's left end
 //   spring    a scroll of yours springs back to where the strip rested once
 //             you leave it alone: never while the pointer is on it, coming
 //             back on it holding it again, the wait counted from when the
@@ -150,7 +158,8 @@
 //   empty     with no session to show the strip stays hidden and the input
 //             box keeps its native 16px
 //   look      in the new look (newLook.css, Claude Code 2.1.333 and later),
-//             the strip spans the view end to end with no button, its cards
+//             the strip spans the view end to end with no button, the scroll
+//             line and its mark under it as in the old look, its cards
 //             as tall as a row of the look's own Session history dropdown,
 //             their titles in the look's secondary text size, as their tips,
 //             one more whole card in view for every 300px as ever, the input
@@ -870,7 +879,7 @@ export async function run(ctx) {
         Math.abs(g.gap - 8) < 0.6,
     );
     check(
-      "mount: cards an attachment card's height at the stub's 13px chat font, in the editor tab's text size, over a 1px groove",
+      "mount: cards an attachment card's height at the stub's 13px chat font, in the editor tab's text size, over the 1px scroll line",
       g.ch === 24 && Math.abs(g.top) < 0.6 && g.h === 25 && g.size === "13px",
     );
     check(
@@ -903,7 +912,7 @@ export async function run(ctx) {
     const t15 = await tall(15.25);
     await tall(0);
     check(
-      "height: a card is as tall as Claude Code's attachment card at either chat font size, the strip that and its groove",
+      "height: a card is as tall as Claude Code's attachment card at either chat font size, the strip that and its scroll line",
       !!PILL &&
         t13.pill === 24 &&
         t13.card === t13.pill &&
@@ -1172,13 +1181,15 @@ export async function run(ctx) {
       nearChat(above) && joined === CHAT,
       JSON.stringify({ above, joined }),
     );
+    // Below the cards the strip gives way to the scroll line (its base or
+    // its mark, checked below).
     check(
-      "seamless: the strip curves into it at the top, its bottom corners are rounded",
+      "seamless: the strip curves into it at the top, its bottom corners are rounded, the scroll line below the cards",
       shoulder === CHAT &&
         beside === STRIP &&
         cornerOut === STRIP &&
         cornerIn === CHAT &&
-        foot === STRIP,
+        (foot === CHAT || foot === RUN),
       JSON.stringify({ shoulder, beside, cornerOut, cornerIn, foot }),
     );
     // The side bar's own radius, which the new look's cards take, leaves
@@ -1209,6 +1220,121 @@ export async function run(ctx) {
         Math.abs(lb.r - vw) < 0.6 &&
         Math.abs(lb.x) < 0.6,
       JSON.stringify({ ar: a.r, lb, vw }),
+    );
+
+    // Line: under the cards, the band's last pixel row is the scroll line,
+    // in the chat's background, with a mark in Claude Code's clay (the
+    // working circle's orange) over the part of the strip in view, as a
+    // scrollbar's thumb: as wide a share of the line as the cards in view
+    // are of all of them, as far along it as the scroll is along the strip.
+    // Read on the screen's pixels: just inside each end of the mark, just
+    // outside each where the line goes on, and in the cards' row above the
+    // mark's middle, which is no part of it.
+    const markSpan = () =>
+      json(
+        `(function(){var L=${q(LIST)},b=L.getBoundingClientRect(),B=${q(BAR)}.getBoundingClientRect();` +
+          `var all=L.scrollWidth,seen=L.clientWidth,k=all>seen+0.5?seen/all:0,at=L.scrollLeft/all;` +
+          `return{x:b.left,w:b.width,y:B.bottom-0.5,k:k,l:b.left+at*b.width,r:b.left+(at+k)*b.width,` +
+          `n:L.children.length,per:parseFloat(L.style.getPropertyValue("--ccup-card-w"))}})()`,
+      );
+    const lineAt = async () => {
+      const m = await markSpan();
+      const [inL, inR, outL, outR, row] = await colorsAt([
+        [m.l + 1.5, m.y],
+        [m.r - 1.5, m.y],
+        [m.l - 1.5, m.y],
+        [m.r + 1.5, m.y],
+        [(m.l + m.r) / 2, m.y - 1],
+      ]);
+      return {
+        m,
+        inL,
+        inR,
+        outL: m.l - 1.5 > m.x + 0.5 ? outL : null,
+        outR: m.r + 1.5 < m.x + m.w - 0.5 ? outR : null,
+        row,
+      };
+    };
+    const lineOk = (c) =>
+      c.m.k > 0 &&
+      c.inL === RUN &&
+      c.inR === RUN &&
+      (c.outL === null || c.outL === CHAT) &&
+      (c.outR === null || c.outR === CHAT) &&
+      c.row !== RUN;
+    const scrollTo = async (expr) => {
+      await ctx.evaluate(
+        `(function(){var L=${q(LIST)};L.scrollLeft=${expr};return true})()`,
+      );
+      await ctx.sleep(150);
+    };
+    const lineS0 = await ctx.evaluate(`${q(LIST)}.scrollLeft`);
+    const lnBoot = await lineAt();
+    await scrollTo("0");
+    const lnStart = await lineAt();
+    await scrollTo(`parseFloat(L.style.getPropertyValue("--ccup-card-w"))`);
+    const lnNext = await lineAt();
+    await scrollTo("L.scrollWidth");
+    const lnEnd = await lineAt();
+    await scrollTo(String(lineS0));
+    // In view, K whole cards of n, each per wide: the mark is K/n of the
+    // line, starting at its left end at the strip's start, a card's scroll
+    // moving it 1/n of the line, and at the strip's end it ends at the
+    // line's.
+    const K = Math.round(lnStart.m.w / lnStart.m.per);
+    const nearPx = (v, want) => Math.abs(v - want) < 0.6;
+    check(
+      "line: under the cards a 1px line in the chat's background, a clay mark on it over the part of the strip in view",
+      lineOk(lnBoot) && lineOk(lnStart) && lineOk(lnNext) && lineOk(lnEnd),
+      JSON.stringify({ lnBoot, lnStart }),
+    );
+    check(
+      "line: the mark is the share of cards in view, follows the scroll a card's share per card, and ends at the line's end at the strip's",
+      K === 2 &&
+        nearPx(lnStart.m.l, lnStart.m.x) &&
+        nearPx(lnStart.m.r - lnStart.m.l, (lnStart.m.w * K) / lnStart.m.n) &&
+        nearPx(lnNext.m.l - lnStart.m.l, lnStart.m.w / lnStart.m.n) &&
+        nearPx(lnEnd.m.r, lnEnd.m.x + lnEnd.m.w) &&
+        nearPx(
+          lnBoot.m.l,
+          lnBoot.m.x + (lineS0 / lnBoot.m.per) * (lnBoot.m.w / lnBoot.m.n),
+        ),
+      JSON.stringify({
+        K,
+        lineS0,
+        start: lnStart.m,
+        next: lnNext.m,
+        end: lnEnd.m,
+      }),
+    );
+    // A view wide enough for every card (one more in view for every 300px)
+    // leaves the line with no mark at all.
+    await ctx.cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1900,
+      height: 700,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await ctx.sleep(300);
+    const lineWide = await markSpan();
+    const lineWideRow = await colorsAt(
+      [0.02, 0.25, 0.5, 0.75, 0.98].map((f) => [
+        lineWide.x + f * lineWide.w,
+        lineWide.y,
+      ]),
+    );
+    await ctx.cdp("Emulation.setDeviceMetricsOverride", {
+      width: 420,
+      height: 700,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await ctx.sleep(300);
+    await scrollTo(String(lineS0));
+    check(
+      "line: with every card in view, the line shows no mark",
+      lineWide.k === 0 && lineWideRow.every((c) => c === CHAT),
+      JSON.stringify({ lineWide, lineWideRow }),
     );
     // The tip is the full title, above the card, though the card's own label
     // cuts it; the label read out to assistive tech names the reason too.
@@ -2617,26 +2743,33 @@ export async function run(ctx) {
       `(function(){var b=${q(BAR)}.getBoundingClientRect(),c=${cardEl("A")}.getBoundingClientRect();return{h:b.height,ch:c.height,edge:innerHeight-c.bottom}})()`,
     );
     check(
-      "look: default keeps the card on screen seamless, with no line",
+      "look: default keeps the card on screen seamless, with no blue line",
       plain.bg === "rgb(24, 24, 24)" &&
         plain.img === "none" &&
         plainMid === "rgb(24, 24, 24)" &&
         rest.bg === "rgba(0, 0, 0, 0)",
       JSON.stringify({ plain, plainMid, rest }),
     );
+    const seamLine = await lineAt();
     check(
-      "look: default has no groove, the cards on the view's bottom edge",
-      seat.h === 24 && seat.ch === 24 && Math.abs(seat.edge) < 0.6,
-      JSON.stringify(seat),
+      "look: default puts the scroll line on the view's bottom edge, the cards on it",
+      seat.h === 25 &&
+        seat.ch === 24 &&
+        Math.abs(seat.edge - 1) < 0.6 &&
+        lineOk(seamLine),
+      JSON.stringify({ seat, seamLine }),
     );
     // There VS Code clips the webview to its 8px radius, and the strip runs
     // end to end under that clip, its own ends square: the clip rounds the
     // view's corners, and the card on screen at the left end (A) rounds off
     // on the clip's own curve, so no sliver of the strip shows between the
     // two, the card's color just inside the curve and the clip just outside
-    // it. The clip is emulated by a box over the whole view with those
-    // corners, its shadow painting what falls outside them in a color nothing
-    // else uses, and the view's own corner shows that it took.
+    // it. The card's box ends at the scroll line, 1px above the clip's foot,
+    // so it reaches the foot behind the line: in the crescent between its
+    // own corner and one 1px lower, which the strip would show otherwise,
+    // the chat's color. The clip is emulated by a box over the whole view
+    // with those corners, its shadow painting what falls outside them in a
+    // color nothing else uses, and the view's own corner shows that it took.
     const ends = await json(
       `(function(){var b=${q(BAR)}.getBoundingClientRect(),a=${cardEl("A")}.getBoundingClientRect();` +
         `return{left:b.left,right:innerWidth-b.right,w:innerWidth,h:innerHeight,ax:a.left,ab:a.bottom}})()`,
@@ -2649,32 +2782,40 @@ export async function run(ctx) {
         `document.body.appendChild(d)})()`,
     );
     // Points on the corner's diagonal, 7 and 9.5px out from the center the
-    // clip's 8px curve and the card's share.
+    // clip's 8px curve and the card's share; a device pixel (4.5 to 5 across,
+    // 1.5 to 1 above the foot) wholly inside the clip and wholly outside the
+    // card's own corner, in the crescent; and, three quarters along, the
+    // strip just above the scroll line and the line itself.
     const diag = (d) => [8 - d / Math.SQRT2, ends.h - 8 + d / Math.SQRT2];
-    const [viewCorner, clipIn, clipOut, bandFoot] = await colorsAt([
-      [ends.w - 0.5, ends.h - 0.5],
-      diag(7),
-      diag(9.5),
-      [ends.w * 0.75, ends.h - 0.5],
-    ]);
+    const [viewCorner, clipIn, clipOut, crescent, bandFoot, lineFoot] =
+      await colorsAt([
+        [ends.w - 0.5, ends.h - 0.5],
+        diag(7),
+        diag(9.5),
+        [4.75, ends.h - 1.25],
+        [ends.w * 0.75, ends.h - 1.5],
+        [ends.w * 0.75, ends.h - 0.5],
+      ]);
     await ctx.shot("session-cards-seamless-clip");
     await ctx.evaluate(`document.getElementById("ccup-clip").remove()`);
     check(
-      "look: default runs the strip end to end under VS Code's rounded clip, its own ends square",
+      "look: default runs the strip end to end under VS Code's rounded clip, its own ends square, down to the scroll line",
       Math.abs(ends.left) < 0.6 &&
         Math.abs(ends.right) < 0.6 &&
         ends1 === SQUARE &&
         viewCorner === CLIPPED &&
-        bandFoot === STRIP,
-      JSON.stringify({ ends, ends1, viewCorner, bandFoot }),
+        bandFoot === STRIP &&
+        (lineFoot === CHAT || lineFoot === RUN),
+      JSON.stringify({ ends, ends1, viewCorner, bandFoot, lineFoot }),
     );
     check(
-      "look: the card on screen at the strip's end rounds off on the clip's own curve, no sliver of the strip between",
+      "look: the card on screen at the strip's end rounds off on the clip's own curve, reaching behind the scroll line, no sliver of the strip between",
       Math.abs(ends.ax) < 0.6 &&
-        Math.abs(ends.ab - ends.h) < 0.6 &&
+        Math.abs(ends.ab - (ends.h - 1)) < 0.6 &&
         clipIn === CHAT &&
-        clipOut === CLIPPED,
-      JSON.stringify({ ax: ends.ax, ab: ends.ab, clipIn, clipOut }),
+        clipOut === CLIPPED &&
+        crescent === CHAT,
+      JSON.stringify({ ax: ends.ax, ab: ends.ab, clipIn, clipOut, crescent }),
     );
     await ctx.shot("session-cards-seamless");
     await fetch(base + "__look/line");
@@ -3515,6 +3656,28 @@ export async function run(ctx) {
           Math.abs(geo.band[1]) < 0.6 &&
           geo.buttons === 0,
         JSON.stringify(geo),
+      );
+      // The scroll line under the cards as in the old look: the chat's
+      // background, and the clay mark over the part of the strip in view,
+      // one card's scroll moving it one card's share.
+      const lookLine = await lineAt();
+      const lookS0 = await ctx.evaluate(`${q(LIST)}.scrollLeft`);
+      await scrollTo(
+        `Math.min(L.scrollWidth-L.clientWidth,${lookS0}+parseFloat(L.style.getPropertyValue("--ccup-card-w")))`,
+      );
+      const lookLine1 = await lineAt();
+      await scrollTo(String(lookS0));
+      // A strip already at its end stays there, and its mark with it.
+      const lookMoved = lookLine1.m.l - lookLine.m.l;
+      const lookAtEnd =
+        Math.abs(lookLine.m.r - (lookLine.m.x + lookLine.m.w)) < 0.6;
+      check(
+        "look: the scroll line and its clay mark run under the cards in the new look too",
+        lineOk(lookLine) &&
+          lineOk(lookLine1) &&
+          Math.abs(lookMoved - (lookAtEnd ? 0 : lookLine.m.w / lookLine.m.n)) <
+            0.6,
+        JSON.stringify({ lookLine, lookLine1 }),
       );
       // A step up for reading: each card as tall as a row of the look's own
       // Session history dropdown (the chat's font size and 15px more, 28px

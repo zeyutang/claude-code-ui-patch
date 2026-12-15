@@ -15725,16 +15725,19 @@ export const stitchFrames = ccupStitchHost;
 // elsewhere springs back there once you leave the strip alone for
 // SCARD_SPRING_MS (the pointer off it, or hidden by typing, and the focus
 // outside it), and never while the pointer is on it, so no card moves from
-// under a press. Cards that change places slide to their new ones: a card
-// moving first passes over the ones it overtakes, which make way, and a new
-// session's card slides in from the strip's left end, pushing the others
-// right. Each card is a button with its whole title in a hover tip and its
-// state in the accessible name, the strip is a toolbar (one tab stop, arrow
-// keys between its cards), and a press within the view keeps the focus where
-// it was, as the jump buttons do. Pressed while the focus is elsewhere (for
-// instance, in an editor or the terminal), a card brings it to the input box
-// of the session it opens here, and the card on screen to its own, as a pick
-// in the Session history dropdown leaves it. A session open in an editor tab
+// under a press. A 1px line under the cards marks the part of the strip in
+// view, as a scrollbar's thumb does, in Claude's clay over the view's own
+// background, and shows no mark with every card in view (see scardCss).
+// Cards that change places slide to their new ones: a card moving first
+// passes over the ones it overtakes, which make way, and a new session's
+// card slides in from the strip's left end, pushing the others right. Each
+// card is a button with its whole title in a hover tip and its state in the
+// accessible name, the strip is a toolbar (one tab stop, arrow keys between
+// its cards), and a press within the view keeps the focus where it was, as
+// the jump buttons do. Pressed while the focus is elsewhere (for instance,
+// in an editor or the terminal), a card brings it to the input box of the
+// session it opens here, and the card on screen to its own, as a pick in
+// the Session history dropdown leaves it. A session open in an editor tab
 // gets that tab focused, as ever. The session a card opens here shows the
 // editor's selection as it stands, as the session on screen does, rather
 // than the one it last had or none (see carry).
@@ -16425,6 +16428,24 @@ function ccupSessionCardsWeb(
       away = off;
     }
   };
+  // The mark on the line under the cards (see scardCss), as a scrollbar's
+  // thumb: as wide a share of the line as the cards in view are of all of
+  // them, as far along it as the scroll is along the strip, and none with
+  // every card in view. A scroll moves it, and a render that changes the
+  // cards or the strip's width sizes it anew; it is written only when it
+  // changes, so an idle strip mutates nothing.
+  let thumb = "";
+  const track = (): void => {
+    const all = list.scrollWidth;
+    const seen = list.clientWidth;
+    const k = seen > 0 && all > seen + 0.5 ? seen / all : 0;
+    const t = k
+      ? `translateX(${((list.scrollLeft / all) * 100).toFixed(3)}%) scaleX(${k.toFixed(5)})`
+      : "scaleX(0)";
+    if (t === thumb) return;
+    thumb = t;
+    bar.style.setProperty("--ccup-thumb", t);
+  };
   // The breathing circles and titles keep one beat, each breath counted from
   // the document's start rather than from whenever its card began working or
   // waiting or was last moved (a node moved in the document starts its
@@ -16677,6 +16698,7 @@ function ccupSessionCardsWeb(
         rest();
       }
       edges();
+      track();
       if (was && rank) fly(was, rank);
       beat();
     } catch {
@@ -16895,6 +16917,7 @@ function ccupSessionCardsWeb(
     scrolled = list.scrollLeft;
     hideTip();
     edges();
+    track();
   });
   // Leaving the strip, the pointer or the focus, starts the wait over.
   bar.addEventListener("mouseleave", spring);
@@ -16963,17 +16986,18 @@ function ccupSessionCardsWeb(
 // and the strip curving into it where they meet, with the editor tab row's
 // geometry (no groove left of the first card, the text size). The look
 // follows window.density.layout, which applies under the modern UI
-// (workbench.experimental.modernUI). At the default density the cards reach
-// the bottom of the view ("seamless"), whose corners VS Code's floating
-// panel rounds (and below which, before VS Code 1.150, it left a few pixels
-// of its own, outside the webview). At the compact density the cards keep a
-// hairline groove below them and the card on screen carries the tab's blue
-// accent line, along its bottom edge rather than the top, since the strip
-// sits below the chat rather than above it ("line"); the classic tabs,
-// without the modern UI, do the same. These settings are read, never
-// written, at patch time, so a change to either re-applies (see
-// Patcher.register) and asks for a webview refresh. The card height needs
-// neither, being the webview's own CSS (SCARD_CARD_H, SCARD_TEXT).
+// (workbench.experimental.modernUI). At the default density the strip
+// reaches the bottom of the view ("seamless"), whose corners VS Code's
+// floating panel rounds (and below which, before VS Code 1.150, it left a few
+// pixels of its own, outside the webview). At the compact density the card
+// on screen carries the tab's blue accent line, along its bottom edge rather
+// than the top, since the strip sits below the chat rather than above it
+// ("line"); the classic tabs, without the modern UI, do the same. Either way
+// the scroll line runs under the cards, on the view's bottom edge (see
+// scardCss). These settings are read, never written, at patch time, so a
+// change to either re-applies (see Patcher.register) and asks for a webview
+// refresh. The card height needs neither, being the webview's own CSS
+// (SCARD_CARD_H, SCARD_TEXT).
 export type ScardLook = "seamless" | "line";
 export const SCARD_LOOK_KEYS = [
   "window.density.layout",
@@ -16993,11 +17017,17 @@ function scardLook(): ScardLook {
 
 // The strip's stylesheet: the band of cards across the sidebar's whole
 // width, end to end as the editor's tab row spans its group, each card
-// SCARD_CARD_H tall, in the connected tab row's background, groove
-// included, scrolling sideways with no scrollbar of its own. The band's
-// own ends are square: where it meets the bar's edges, VS Code's floating
-// panel rounds the view's bottom corners (at the default density), as an
-// editor group rounds its tab row's. Cards with a leading
+// SCARD_CARD_H tall over the scroll line, in the connected tab row's
+// background, scrolling sideways with no scrollbar of its own. The scroll
+// line takes a scrollbar's part instead: 1px across the band's whole width
+// under the cards, in the view's own background (the chat's, as the card on
+// screen), with a mark in Claude Code's clay (the orange below) as wide a
+// share of it as the cards in view are of all of them and as far along it as
+// the scroll is along the strip, and no mark with every card in view (see
+// track), so at rest it reads as a hairline between the cards and the bar's
+// edge. The band's own ends are square: where it meets the bar's edges, VS
+// Code's floating panel rounds the view's bottom corners (at the default
+// density), as an editor group rounds its tab row's. Cards with a leading
 // state circle (in the card's own color a hollow ring while the session is
 // idle, and filled and still while its input box holds a draft or the
 // session on screen waits on you, as an editor tab's dot for unsaved changes
@@ -17016,6 +17046,10 @@ function scardLook(): ScardLook {
 // end meets the bar's rounded corner on its own curve, and the shoulders the
 // same curve, drawn as masked squares in the chat's background just outside
 // the card's top corners, so they paint only where the strip meets the chat.
+// In the seamless look the card on screen also reaches the band's foot,
+// behind the scroll line (a shadow in its own background 1px down), so at
+// the band's end its corners meet the bar's on that curve with no sliver of
+// the strip between, as they did with no line.
 // Scrolled out of view, the card on screen has no shoulders, which would
 // reach into the end card. A card sliding ahead of others to a new place
 // goes over them, in the strip's own color unless it is the card on screen,
@@ -17023,15 +17057,19 @@ function scardLook(): ScardLook {
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
-  // (the send button's), and the amber of its warning notices.
+  // (the send button's clay, which the scroll line's mark takes too), and
+  // the amber of its warning notices.
   const run = "var(--app-claude-clay-button-orange,#c6613f)";
   const amber = "var(--app-warning-accent,#e5a54b)";
   const green = "#74c991"; // the transcript's dot for a tool call that succeeded
   const grey = tab("inactiveForeground", "var(--app-secondary-foreground)");
   const hover = `background:var(--app-ghost-button-hover-background);color:${tab("hoverForeground", "var(--app-primary-foreground)")}`;
-  // The band's height: a card's, and the groove below it.
-  const band =
-    look === "line" ? "calc(var(--ccup-card-h) + 1px)" : "var(--ccup-card-h)";
+  // The band's height: a card's, and the scroll line below it.
+  const band = "calc(var(--ccup-card-h) + 1px)";
+  // The card on screen reaching the band's foot behind the line, in the
+  // seamless look.
+  const reach =
+    look === "line" ? "" : ";box-shadow:0 1px 0 var(--ccup-card-bg)";
   const shoulder = (at: string) =>
     `radial-gradient(circle at ${at},transparent calc(var(--ccup-card-r) - .5px),#000 var(--ccup-card-r))`;
   const strip =
@@ -17041,8 +17079,11 @@ function scardCss(chat: string, look: ScardLook): string {
       ? `;background-image:linear-gradient(${tab("activeBorderTop", "var(--vscode-focusBorder)")},${tab("activeBorderTop", "var(--vscode-focusBorder)")});background-repeat:no-repeat;background-position:50% 100%;background-size:calc(100% - 2 * var(--ccup-card-r)) 1px`
       : "";
   return (
-    `.ccup-cards{--ccup-card-r:${SCARD_R[settingsLook]};--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H[settingsLook]};position:relative;display:flex;flex:none;box-sizing:border-box;width:100%;height:${band};margin:0;padding:0}` +
+    `.ccup-cards{--ccup-card-r:${SCARD_R[settingsLook]};--ccup-card-bg:var(--app-root-background,var(--app-primary-background));--ccup-card-h:${SCARD_CARD_H[settingsLook]};position:relative;isolation:isolate;display:flex;flex:none;box-sizing:border-box;width:100%;height:${band};margin:0;padding:0}` +
     ".ccup-cards[hidden]{display:none}" +
+    ".ccup-cards::before,.ccup-cards::after{content:'';position:absolute;z-index:2;left:0;bottom:0;width:100%;height:1px;pointer-events:none}" +
+    ".ccup-cards::before{background:var(--ccup-card-bg)}" +
+    `.ccup-cards::after{background:${run};transform-origin:0 0;transform:var(--ccup-thumb,scaleX(0))}` +
     `.ccup-cards-scroll{position:relative;display:flex;flex:1 1 auto;min-width:0;height:${band};overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;background:${strip}}` +
     ".ccup-cards-scroll::-webkit-scrollbar{display:none}" +
     `.ccup-card{position:relative;display:flex;align-items:center;gap:6px;flex:0 0 var(--ccup-card-w,auto);width:var(--ccup-card-w,auto);height:var(--ccup-card-h);box-sizing:border-box;margin:0;padding:0 10px 0 8px;border:none;border-radius:var(--ccup-card-r);background:transparent;color:${grey};font-family:var(--vscode-font-family);font-size:${SCARD_TEXT[settingsLook]};line-height:var(--ccup-card-h);text-align:left;cursor:pointer;outline:none}` +
@@ -17058,7 +17099,7 @@ function scardCss(chat: string, look: ScardLook): string {
     `.ccup-card:not([data-active])${HOVER}{${hover}}` +
     ".ccup-card[data-flying]{z-index:1}" +
     `.ccup-card[data-flying]:not([data-active]){background-color:${strip}}` +
-    `.ccup-card[data-active]{border-radius:0 0 var(--ccup-card-r) var(--ccup-card-r);background-color:var(--ccup-card-bg);color:var(--app-input-foreground,${grey});cursor:default${line}}` +
+    `.ccup-card[data-active]{border-radius:0 0 var(--ccup-card-r) var(--ccup-card-r);background-color:var(--ccup-card-bg);color:var(--app-input-foreground,${grey});cursor:default${line}${reach}}` +
     ".ccup-card[data-active]::before,.ccup-card[data-active]::after{content:'';position:absolute;top:0;width:var(--ccup-card-r);height:var(--ccup-card-r);background:var(--ccup-card-bg);pointer-events:none}" +
     `.ccup-card[data-active]::before{right:100%;-webkit-mask:${shoulder("0 100%")};mask:${shoulder("0 100%")}}` +
     `.ccup-card[data-active]::after{left:100%;-webkit-mask:${shoulder("100% 100%")};mask:${shoulder("100% 100%")}}` +

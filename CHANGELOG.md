@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `newLook.chatToolGroupStatusChips` shows Failed and Blocked chips on a Focus view group's row, each opening the group to just those calls, in their order.
+- The session cards (`chatSessionCards`, `newLook.chatSessionCards`) have a hairline below them on which a mark in Claude's clay color shows which part of the row is in view.
 - With `chatFindBar` or `newLook.chatFindBar` on:
   - Search Folded Content folds back the groups, thinking blocks, prompts and tool output it opened once a search lands elsewhere, so each search starts from the folds as they were before it
   - `Enter` keeps stepping after a match in a tool's longer output, instead of moving into the chat

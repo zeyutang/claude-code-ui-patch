@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 - `newLook.chatToolGroupStatusChips` shows Failed and Blocked chips on a Focus view group's row, each opening the group to just those calls, in their order.
 - The session cards (`chatSessionCards`, `newLook.chatSessionCards`) have a hairline below them on which a mark in Claude's clay color shows which part of the row is in view.

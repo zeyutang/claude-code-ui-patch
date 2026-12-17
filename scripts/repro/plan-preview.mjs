@@ -135,7 +135,7 @@ function literalAt(c, s) {
 // The page in each look: the template around the popup's markup, and where
 // the bundle has a new look, that template with the look's sheets spliced
 // into its head and the look's attributes on its body, as the host does.
-function pages(host) {
+export function pages(host) {
   const at = host.indexOf('id="comment-input"');
   let s = at;
   while (s >= 0 && !(host[s] === "`" && host[s - 1] !== "\\")) s--;

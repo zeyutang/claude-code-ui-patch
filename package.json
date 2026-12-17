@@ -450,6 +450,7 @@
     "watch": "tsc -watch -p ./",
     "anchor-audit": "node scripts/anchor-audit.mjs",
     "patch-doctor": "node scripts/patch-doctor.mjs",
+    "gallery": "node scripts/gallery/render.mjs",
     "update-katex": "node scripts/update-katex.js",
     "update-acorn": "node scripts/update-acorn.js",
     "vscode:prepublish": "npm run compile"

@@ -366,7 +366,7 @@
           "claudeCodeUiPatch.newLook.chatPromptCacheTimeLeft": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show the minutes left on a warm prompt cache in the chat input box, beside the mode, whenever the model selector's tooltip shows them. Off = native (the tooltip only)."
+            "markdownDescription": "Show the minutes left on a warm prompt cache in the chat input box, beside the mode, whenever the model selector's tooltip shows them. Claude Code 2.1.347 and later show them there on their own, so this setting no longer applies there and the panel shows the row as `Native`. Off = native."
           },
           "claudeCodeUiPatch.newLook.chatToolGroupStatusChips": {
             "type": "boolean",

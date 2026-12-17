@@ -155,6 +155,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "commentCtrlEnter",
   "cacheTime",
   "foldChips",
+  "taskHere",
   // Always applied.
   "lookScript",
   "lookChunks",
@@ -203,9 +204,10 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
 // What only the new look takes: the host's switch to its script, its
 // script's switch to its Monaco pair, the settings written for that look
 // alone (the response's type and its code's size, in em of chat.fontSize,
-// the sent messages' Markdown, the prompt cache's time left, and the status
-// chips on a Focus view group's row), and the look's copy button pin carried
-// into a reply holding math and kept at rest.
+// the sent messages' Markdown, the prompt cache's time left, the status
+// chips on a Focus view group's row, and a suggested task started in the
+// side bar, which only the new look suggests), and the look's copy button pin
+// carried into a reply holding math and kept at rest.
 const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "lookScript",
   "lookChunks",
@@ -215,6 +217,7 @@ const NEW_LOOK_ONLY: ReadonlySet<string> = new Set([
   "userMd",
   "cacheTime",
   "foldChips",
+  "taskHere",
   "copyFitCss",
   "copyFit",
   "copyRestCss",
@@ -305,6 +308,7 @@ const KNOB_ORDER: string[] = [
   "rawMd", // raw markdown of a response
   "scrollDot", // scroll-to-bottom dot
   "sessionCards", // recent session cards in the sidebar
+  "taskHere", // a suggested task started in the side bar (new look)
   "permCode",
   "permNoWrap",
   "effortSyncFix",
@@ -24132,6 +24136,261 @@ export function foldChipsWebview(js: string): string | null {
   return want ? `${want.out}\n${want.block}` : null;
 }
 
+// ---------------------------------------------------------------------------
+// A suggested task started in the side bar
+// (newLook.chatSuggestedTaskStartsInSideBar, ON): in the new look Claude can
+// suggest a task for a session of its own (its suggestSession tool, 2.1.339
+// on), which the chat draws as a Suggested task card with a Start session
+// button. A press calls the chat context's startTask, which asks the host
+// for a new editor tab carrying the task (the request new_conversation_tab
+// with a task), and the host opens the tab and posts the task to its page
+// (start_task), whose handler sends the task as the tab's first message, in
+// the mode the task carries (the suggesting session's, from 2.1.340). When
+// ON, a press in the side bar chat (window.IS_SIDEBAR) starts the task in
+// that chat instead: the chat opens a new session, as its New session button
+// does, and hands the task to its own start_task handler, as the host would
+// hand it to the tab's page, so the handler sends it there. The suggesting
+// session stays in the chat's list and keeps running, and a press in an
+// editor tab still opens a new tab.
+//
+// The host also launches a session it opens for a suggestion with
+// CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS=saved, which a session started in the
+// side bar goes without. Probes of the CLI (2.1.349) found that value
+// changing nothing a session shows or does: its transcript, its entry in the
+// session registry, its init frame and its answer to a dictation request
+// all match a session launched without it.
+//
+// The site, found by structure (src/derive.ts): the boot function's
+// subscription `<conn>.startTaskEvents.add(<handler>)`, the bundle's one,
+// whose handler reads `<sessions>.activeSession`, with `<sessions>` a local
+// of the boot function that it calls createSession on, and `<conn>` the
+// local it hands its comms as their opener (`new <Comms>(()=><conn>)`), so
+// the connection through which the context's startTask asks for the tab.
+// That connection's class method startNewConversationTab sends one of its
+// parameters as the request's task, and the context's startTask calls it
+// with a task in that place. One fragment after the subscription, in its
+// statement's sequence, /*ccup:taskHere*/.../*ccup:taskHereEnd*/, wraps the
+// side bar connection's startNewConversationTab: a call carrying a task runs
+// `<sessions>.createSession()`, then `<conn>.startTaskEvents.emit(<task>)`,
+// which the handler reads as it reads what the host sends (on 2.1.339 the
+// prompt alone, later the prompt and the mode), and every other call goes
+// through. A session that fails to open rejects the call as a failed request
+// would, so startTask shows Claude Code's own notice and the card offers its
+// button again.
+// ---------------------------------------------------------------------------
+const TASK_HERE_MARK = "/*ccup:taskHere*/";
+const TASK_HERE_END = "/*ccup:taskHereEnd*/";
+const TASK_HERE_FRAG_RE =
+  /\/\*ccup:taskHere\*\/[\s\S]*?\/\*ccup:taskHereEnd\*\//g;
+// The boot function's start_task subscription, about 10KB into a function of
+// about 12KB on 2.1.349.
+const TASK_HERE_SUB = ".startTaskEvents.add(";
+const TASK_HERE_BOOT_REACH = 30000;
+// The connection's new tab request, about 20KB into its class on 2.1.349,
+// the context's startTask, about 10KB into its own, and the connection's
+// method between the two.
+const TASK_HERE_REQUEST = '{type:"new_conversation_tab"';
+const TASK_HERE_START = "async startTask(";
+const TASK_HERE_CLASS_REACH = 60000;
+const TASK_HERE_METHOD = "startNewConversationTab";
+
+// Which parameter of the connection's startNewConversationTab its request
+// carries as the task: the class method of that name sending
+// `{type:"new_conversation_tab",...,task:<param>}` through this.sendRequest,
+// the bundle's one such request, or null.
+function taskHereArg(c: string): number | null {
+  const at = c.indexOf(TASK_HERE_REQUEST);
+  if (at < 0 || c.indexOf(TASK_HERE_REQUEST, at + 1) >= 0) return null;
+  const cls = unitAround(c, at, "class ", isClass, TASK_HERE_CLASS_REACH);
+  const fn: N | null = cls ? methodAt(cls, TASK_HERE_METHOD, at) : null;
+  if (!fn) return null;
+  let arg: number | null = null;
+  walkOwn(fn, (n) => {
+    if (arg !== null) return false;
+    const req = n.type === "CallExpression" ? n.arguments[0] : null;
+    if (
+      memberProp(n.callee) !== "sendRequest" ||
+      n.callee.object.type !== "ThisExpression" ||
+      req?.type !== "ObjectExpression" ||
+      !isStr(propOf(req, "type")?.value, "new_conversation_tab")
+    )
+      return;
+    const task = idName(propOf(req, "task")?.value);
+    const i = fn.params.findIndex((p: N) => idName(p) === task);
+    if (task && i >= 0) arg = i;
+  });
+  return arg;
+}
+
+// Whether the chat context's startTask, the bundle's one async method of
+// that name, asks for its tab through `<x>.startNewConversationTab`, with
+// `<x>` its own local holding the comms' connection (`this.comms.connection
+// .value`) and a task in the place `arg` names.
+function taskHereStarts(c: string, arg: number): boolean {
+  const at = c.indexOf(TASK_HERE_START);
+  if (at < 0 || c.indexOf(TASK_HERE_START, at + 1) >= 0) return false;
+  const cls = unitAround(c, at, "class ", isClass, TASK_HERE_CLASS_REACH);
+  const fn: N | null = cls
+    ? methodAt(cls, "startTask", at + TASK_HERE_START.length)
+    : null;
+  if (!fn?.async) return false;
+  const conns = new Set<string>();
+  walkOwn(fn, (n) => {
+    const v = n.type === "VariableDeclarator" ? n.init : null;
+    if (
+      idName(n.id) &&
+      memberProp(v) === "value" &&
+      memberProp(v.object) === "connection" &&
+      memberProp(v.object.object) === "comms" &&
+      v.object.object.object.type === "ThisExpression"
+    )
+      conns.add(idName(n.id)!);
+  });
+  let asks = false;
+  walkOwn(fn, (n) => {
+    if (asks) return false;
+    const task = n.type === "CallExpression" ? n.arguments[arg] : null;
+    if (
+      memberProp(n.callee) === TASK_HERE_METHOD &&
+      conns.has(idName(n.callee.object) ?? "") &&
+      !!task &&
+      !(task.type === "UnaryExpression" && task.operator === "void")
+    )
+      asks = true;
+  });
+  return asks;
+}
+
+// The boot function's subscription and what the fragment reads there, or
+// null.
+function taskHereFind(c: string): {
+  unit: N;
+  at: number;
+  conn: string;
+  sessions: string;
+  arg: number;
+} | null {
+  const arg = taskHereArg(c);
+  if (arg === null || !taskHereStarts(c, arg)) return null;
+  const i = c.indexOf(TASK_HERE_SUB);
+  if (i < 0 || c.indexOf(TASK_HERE_SUB, i + 1) >= 0) return null;
+  const boot = unitAround(c, i, "function", isFn, TASK_HERE_BOOT_REACH);
+  if (!boot) return null;
+  const subs: N[] = [];
+  walk(boot, (n) => {
+    if (
+      n.type === "CallExpression" &&
+      memberProp(n.callee) === "add" &&
+      memberProp(n.callee.object) === "startTaskEvents"
+    )
+      subs.push(n);
+  });
+  if (subs.length !== 1) return null;
+  const sub = subs[0];
+  const connNode: N = sub.callee.object.object;
+  const conn = idName(connNode);
+  const handler = sub.arguments.length === 1 ? sub.arguments[0] : null;
+  const connSite = conn ? bindingSite(connNode, conn, boot) : null;
+  if (!conn || !connSite || !isFn(handler)) return null;
+  // `<sessions>.activeSession` in the handler, `<sessions>` a local of the
+  // boot function's.
+  const reads: N[] = [];
+  walk(handler, (n) => {
+    const o = memberProp(n) === "activeSession" ? n.object : null;
+    if (
+      o?.type === "Identifier" &&
+      bindingSite(o, o.name, handler) === null &&
+      bindingSite(o, o.name, boot) !== null
+    )
+      reads.push(o);
+  });
+  const sessions = reads.length ? reads[0].name : null;
+  if (!sessions || reads.some((r) => r.name !== sessions)) return null;
+  const sessionsSite = bindingSite(reads[0], sessions, boot);
+  // The boot function opens sessions through `<sessions>.createSession(`,
+  // and hands its comms `()=><conn>` as their opener.
+  let opens = false;
+  let opener = false;
+  walk(boot, (n) => {
+    if (
+      n.type === "CallExpression" &&
+      memberProp(n.callee) === "createSession" &&
+      idName(n.callee.object) === sessions &&
+      bindingSite(n.callee.object, sessions, boot) === sessionsSite
+    )
+      opens = true;
+    const by = n.type === "NewExpression" ? n.arguments[0] : null;
+    if (
+      n.type === "NewExpression" &&
+      n.arguments.length === 1 &&
+      by.type === "ArrowFunctionExpression" &&
+      by.params.length === 0 &&
+      idName(by.body) === conn &&
+      bindingSite(by.body, conn, boot) === connSite
+    )
+      opener = true;
+  });
+  if (!opens || !opener) return null;
+  // The fragment joins the subscription's statement as one more expression
+  // of its sequence.
+  const seq = sub.parent;
+  const joins =
+    seq?.type === "ExpressionStatement" ||
+    (seq?.type === "SequenceExpression" &&
+      seq.parent?.type === "ExpressionStatement");
+  if (!joins) return null;
+  return { unit: boot, at: sub.end, conn, sessions, arg };
+}
+
+// The native webview bundle with the fragment in, or null when the site is
+// missing or the edit would not parse.
+const taskHereBuild = memoLast((native: string): string | null => {
+  const site = taskHereFind(native);
+  if (!site) return null;
+  const { conn, sessions, arg } = site;
+  const m = `${conn}.${TASK_HERE_METHOD}`;
+  const edits = [
+    {
+      pos: site.at,
+      text:
+        `${TASK_HERE_MARK},window.IS_SIDEBAR&&(${m}=(ccupTab=>function(...ccupArgs){` +
+        `return ccupArgs[${arg}]===void 0?ccupTab.apply(this,ccupArgs):` +
+        `${sessions}.createSession().then(()=>{` +
+        `${conn}.startTaskEvents.emit(ccupArgs[${arg}])})})(${m}))${TASK_HERE_END}`,
+    },
+  ];
+  const out = applyEdits(native, edits);
+  return unitsReparse(out, edits, [[site.unit, isFn]]) ? out : null;
+});
+function taskHereStrip(c: string): string {
+  return c.includes(TASK_HERE_MARK) ? c.replace(TASK_HERE_FRAG_RE, "") : c;
+}
+function taskHerePresent(c: string): boolean {
+  return c.includes(TASK_HERE_MARK) || taskHereBuild(c) !== null;
+}
+// true = on in exactly this build's form (also when marked but no longer
+// buildable, so an orphaned patch still reads as on and stays removable),
+// false = off, or on in an older form, undefined = no marks and no site.
+function taskHereCurrentOn(c: string): boolean | undefined {
+  const native = taskHereStrip(c);
+  const on = taskHereBuild(native);
+  if (on === null) return c !== native ? true : undefined;
+  return c === on;
+}
+function taskHereSet(c: string, on: boolean): string {
+  const native = taskHereStrip(c);
+  if (!on) return native;
+  return taskHereBuild(native) ?? c; // site drifted: leave the file as it is
+}
+
+// The new look's webview script with the side bar start on, as an apply
+// writes it, or null when the site is gone. scripts/repro's
+// suggested-task-here.mjs serves it, so it runs exactly what the patcher
+// writes and doubles as the drift canary.
+export function taskHereWebview(js: string): string | null {
+  return taskHereBuild(taskHereStrip(js));
+}
+
 interface TogglePoint {
   id: string;
   section: Section;
@@ -24448,6 +24707,19 @@ const TOGGLE_POINTS: TogglePoint[] = [
     fnPresent: foldChipsPresent,
     fnCurrentOn: foldChipsCurrentOn,
     fnSet: foldChipsSet,
+  },
+  {
+    // The new look's own (see taskHereFind).
+    id: "taskHere",
+    section: "Behavior",
+    label:
+      "A suggested task's Start session in the side bar starts it there, not in a tab",
+    key: "chatSuggestedTaskStartsInSideBar",
+    defaultOn: false,
+    file: "webview/index.js",
+    fnPresent: taskHerePresent,
+    fnCurrentOn: taskHereCurrentOn,
+    fnSet: taskHereSet,
   },
 ];
 

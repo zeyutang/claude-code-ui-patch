@@ -63,6 +63,8 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
    │                                   #   (in place of Claude Code's own Jump to bottom button)
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
+   ├── chatSuggestedTaskStartsInSideBar  # side bar: a suggested task's Start session starts it
+   │                                   #   there, not in a new editor tab, if On
    ├── chatToolGroupStatusChips        # Focus view group row: Show Failed and Show Blocked chips
    │                                   #   that show just those calls, in their order, if On
    ├── effortSyncFix                   # push persisted effort level to a reloaded session if On

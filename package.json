@@ -373,6 +373,11 @@
             "default": false,
             "markdownDescription": "Add Show Failed and Show Blocked chips to the end of a Focus view group's row when some of its tool calls failed or were blocked. A chip shows just those calls in their order, and with both pressed both kinds show in sequence. Off = native."
           },
+          "claudeCodeUiPatch.newLook.chatSuggestedTaskStartsInSideBar": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Start a suggested task in the side bar chat when you press its Start session button there, rather than in a new editor tab. The chat switches to the new session, in the suggesting session's mode, and the suggesting session stays in Session history. Off = native (a new editor tab)."
+          },
           "claudeCodeUiPatch.newLook.chatSessionCards": {
             "type": "boolean",
             "default": false,

@@ -11,29 +11,94 @@ Patch Claude Code VS Code extension UI to provide finegrained settings for vario
 | :-----------------------------------------------------------------------------------: |
 | ![Configuration panel and live preview, new look tab](assets/img/webview-newlook.png) |
 
-|                     Configuration Panel + Live Preview: Old Look                      |
-| :-----------------------------------------------------------------------------------: |
-| ![Configuration panel and live preview, old look tab](assets/img/webview-oldlook.png) |
+## Gallery
 
-|      Previous and Next Turn, Scroll to Bottom      |
-| :------------------------------------------------: |
-| ![Chat navigation button](assets/img/composer.png) |
+Each figure shows the new look with this patch, beside Claude Code's own where the two differ.
+The theme is Dark Modern, with replies in Times and code in Fira Code.
+Settings omit their `claudeCodeUiPatch.newLook.` prefix.
 
-|              Find Bar               |              Status Bar Icon               |
-| :---------------------------------: | :----------------------------------------: |
-| ![Find bar](assets/img/findbar.png) | ![Status bar icon](assets/img/tooltip.png) |
+### Chat Panel and Tab
 
-|            Find Bar: Match and Match Block            |
-| :---------------------------------------------------: |
-| ![Find bar match](assets/img/findbar-match-block.png) |
+|                                                    Agent Response Type                                                     |                                                     Sent Messages in Markdown                                                      |
+| :------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------: |
+| ![The same response in the chat's font, and in Times at 1.14em with its code at 0.92em](assets/img/gallery/reply-type.png) | ![A sent message with its Markdown marks, and with bold, italic, lists and a quote rendered](assets/img/gallery/sent-markdown.png) |
+|                           `chatHistoryFontSizeEm`, `chatHistoryFontFamily`, `chatCodeFontSizeEm`                           |                                                     `chatInputHistoryMarkdown`                                                     |
+
+### Behavior
+
+|                                                                Find Bar                                                                 |                                                            Search in Folded Content                                                             |
+| :-------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------: |
+| ![The find bar over the chat, its matches highlighted and a ruler beside the block of the current one](assets/img/gallery/find-bar.png) | ![With Search Folded Content on, a match inside a collapsed group of tool calls, which the find bar opened](assets/img/gallery/find-folded.png) |
+|                                                   `chatFindBar`, with its key chords                                                    |                                                                  `chatFindBar`                                                                  |
+
+|                                          Prompt History                                          |                                                                 Failed and Blocked Calls                                                                 |
+| :----------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| ![The numbered list of sent messages above the input box](assets/img/gallery/prompt-history.png) | ![A group of tool calls with Show Failed and Show Blocked chips, and the same group showing its failed calls alone](assets/img/gallery/status-chips.png) |
+|                                    `chatPromptHistoryButton`                                     |                                                                `chatToolGroupStatusChips`                                                                |
+
+|                                                  Buttons Above the Input Box                                                   |                                                      Session Cards                                                      |
+| :----------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------: |
+| ![Buttons above the input box: prompt history, previous message, next message, latest message](assets/img/gallery/buttons.png) | ![Recent sessions as cards below the input box, each with a circle for its state](assets/img/gallery/session-cards.png) |
+|                         `chatPromptHistoryButton`, `chatJumpToMessageButtons`, `chatScrollToBottomDot`                         |                                                   `chatSessionCards`                                                    |
+
+|                                                       Suggested Task in the Side Bar                                                        |
+| :-----------------------------------------------------------------------------------------------------------------------------------------: |
+| ![A task Claude suggests, and the session that its Start session button starts in the same side bar](assets/img/gallery/suggested-task.png) |
+|                                                     `chatSuggestedTaskStartsInSideBar`                                                      |
+
+|                                                   Raw Markdown                                                   |                                                          Input Box Height                                                          |
+| :--------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------: |
+| ![A response, and its Markdown source after a press on the button below it](assets/img/gallery/raw-markdown.png) | ![A long draft scrolled in Claude Code's input box, and shown whole in one that grows further](assets/img/gallery/input-lines.png) |
+|                                             `chatRawMarkdownButton`                                              |                                                        `chatInputMaxLines`                                                         |
+
+|                                          Cmd/Ctrl+Enter in Every Box                                           |                                          Plan Comments                                           |
+| :------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------: |
+| ![A question card with a typed answer of two lines, sent by Cmd/Ctrl+Enter](assets/img/gallery/ctrl-enter.png) | ![A comment of two lines on a plan, sent by Cmd/Ctrl+Enter](assets/img/gallery/plan-comment.png) |
+|                                         `useCtrlEnterToSendEverywhere`                                         |                             `planPreviewCommentInputCtrlEnterToSend`                             |
+
+|                                                        Message Recall                                                         |                                            Prompt Cache Time Left                                            |
+| :---------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------: |
+| ![A draft in which Up moves the cursor, and the last message brought back by Cmd/Ctrl+Up](assets/img/gallery/recall-keys.png) | ![The minutes left on the prompt cache, beside the mode in the input box](assets/img/gallery/cache-time.png) |
+|                                                `chatInputCtrlUpDownToHistory`                                                 |                                          `chatPromptCacheTimeLeft`                                           |
+
+### Always Applied
+
+|                                                  Session Delete Button                                                  |                                                  Permission Text Selection                                                   |
+| :---------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------: |
+| ![A trash button on a Session history row, which asks "sure?" before it deletes](assets/img/gallery/session-delete.png) | ![A command in a question card that a drag leaves unselected, and selected with the patch](assets/img/gallery/card-text.png) |
+
+|                                                           Compacted History                                                           |                                       Expanded Prompt Header                                        |
+| :-----------------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------: |
+| ![A reopened session that starts at its compaction, and one that shows the turns before it](assets/img/gallery/compacted-history.png) | ![A long prompt folded, and opened over the reply below it](assets/img/gallery/expanded-prompt.png) |
+
+|                                       Inline Math Spans                                        |                                 Shell Here-Documents                                  |
+| :--------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------: |
+| ![Formulas left as dollar signs, and the same ones typeset](assets/img/gallery/math-spans.png) | ![A here-document colored as shell code, and as text](assets/img/gallery/heredoc.png) |
+
+|                                            Sticky Copy Button                                             |                                            Agent Map Run Time                                            |
+| :-------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------: |
+| ![A scrolled code block without its copy button, and with it in view](assets/img/gallery/copy-button.png) | ![An agent resumed 43 seconds ago, timed at 5 hours and at 43 seconds](assets/img/gallery/agent-map.png) |
+
+|                                                   Side Bar Cmd/Ctrl+W                                                   |                                                   File Link Reveal                                                   |
+| :---------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------: |
+| ![Cmd/Ctrl+W in the chat closing an editor tab, and hiding the side bar instead](assets/img/gallery/side-bar-close.png) | ![A file link opening a second tab of the file, and going to the tab already open](assets/img/gallery/file-link.png) |
+
+|                                               Banner Dismissal                                               |                                            Selection on a Session Switch                                             |
+| :----------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------: |
+| ![A dismissed usage banner back in the next session, and one that stays away](assets/img/gallery/banner.png) | ![A session showing the 6 lines it last had, and the 24 lines selected now](assets/img/gallery/selection-switch.png) |
+
+|                                               Bookmark Notes                                               |                                        Editor Selection Colors                                         |
+| :--------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------: |
+| ![The Bookmarks pane with a note on each bookmark, one being typed](assets/img/gallery/bookmark-notes.png) | ![Selected text in the chat's own color, and in the editor's](assets/img/gallery/selection-colors.png) |
 
 ## What This Extension Patches
 
 Claude Code 2.1.333 and later can show a new look of the chat (`claudeCode.newLook`), and this extension keeps a set of patches for each look, applied in the look Claude Code shows.
 Settings live under the `claudeCodeUiPatch.*` namespace (prefix omitted below), the new look's under `claudeCodeUiPatch.newLook.*`, and each defaults to Claude Code's native value.
+The new look's set is below, and the old look's is in [README-oldlook.md](README-oldlook.md).
 The new look keeps Claude Code's own typography, sized off `chat.fontSize`, so its set sizes only the agent response, in em of `chat.fontSize`, and otherwise holds behavior and fixes.
-Each tree shows every knob, what it targets, and what scales with what: an indented child follows its parent until you give it a value.
-The exception is each tree's "Always applied" group, which has no setting: it fills in what the native interface leaves out, so installing the patch is the opt-in and uninstalling it is the undo.
+The tree shows every knob, what it targets, and what scales with what: an indented child follows its parent until you give it a value.
+The exception is its "Always applied" group, which has no setting: it fills in what the native interface leaves out, so installing the patch is the opt-in and uninstalling it is the undo.
 
 ### New Look
 
@@ -57,6 +122,7 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatInputMaxLines               # input box: grow to N lines, 0 -> native
    ├── chatJumpToMessageButtons        # prev/next above the input box: jump turns, if On
    ├── chatPromptCacheTimeLeft         # input box: minutes left on a warm prompt cache, if On
+   │                                   #   (Claude Code 2.1.347+ does this itself)
    ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
    ├── chatRawMarkdownButton           # response hover button: show its Markdown source, if On
    │                                   #   (Claude Code 2.1.339+: in a text reply's button row)
@@ -103,117 +169,6 @@ Always applied                         # no setting; installing this patch is th
    └── reload during a turn            # a reload while Claude is working reopens that session
 ```
 
-### Old Look
-
-```text
-chat.fontSize & chat.fontFamily        # native VS Code settings, shared by every chat extension
-   │                                   # therefore, this patch does NOT override them
-   ├── input box
-   ├── interface chrome (buttons, headers, token counts)
-   ├── user messages + attachment chips (text font: see chatInputHistoryFontFamily)
-   └── other chat extensions (Codex, Copilot, ...)
-
-Chat Panel and Tab                     # chat history only, private to Claude Code
-   ├── chatHistoryFontSize             # agent message text, 0 -> follows chat.fontSize
-   ├── chatHistoryFontFamily           # agent message font, empty -> native UI font
-   ├── chatHistoryBoldWeight           # weight of bold text in agent messages, 0 -> native (700)
-   ├── chatHistoryParagraphSpacing     # visible gap between agent paragraphs, 1.0 = native
-   ├── chatInputHistoryFontSize        # sent user message text, 0 -> follows chat.fontSize
-   ├── chatInputHistoryFontFamily      # sent user message font, empty -> native chat font
-   ├── chatCodeBlockFontSize           # fenced code blocks, 0 -> native
-   │      └── chatCodeInlineFontSize   # inline code, 0 -> follows chatCodeBlockFontSize
-   ├── chatMathRendering               # TeX math via bundled KaTeX if On
-   │                                   #   (Claude Code 2.1.301+ does this itself)
-   ├── chatMathFontSizeEm              # math size in em of chat text, 1.0 = match, 0 -> native
-   └── diff cards                      # Edit / MultiEdit tool cards + expand modal
-          ├── chatDiffCardFontSize     # diff code size, 0 -> native
-          ├── chatDiffCardLineNumbers  # true file line numbers (when known) if On
-          └── chatDiffCardThemeSync    # follow VS Code light/dark theme if On
-                                       #   (Claude Code 2.1.267+ does this itself)
-
-Plan Mode Markdown Preview
-   ├── planPreviewFontSize             # preview text (headings scale with it), 0 -> native
-   ├── planPreviewFontFamily           # preview font, empty -> native
-   ├── planPreviewCodeBlockFontSize    # fenced code blocks, 0 -> native
-   │      └── planPreviewCodeInlineFontSize      # 0 -> follows planPreviewCodeBlockFontSize
-   └── select-and-comment UI
-          ├── planPreviewCommentInputFontSize    # comment box text, 0 -> native
-          ├── planPreviewCommentInputRows        # comment box height in rows, 0 -> native
-          ├── planPreviewCommentQuoteFontSize    # selected-text quote, 0 -> native
-          └── planPreviewCommentBadgeFontSize    # comment badge, 0 -> native
-
-Behavior
-   ├── chatFindBar                     # working Cmd/Ctrl+F find bar in the chat, if On
-   │      ├── chatFindBar{Next,Previous}MatchKeys       # extra match chords, comma-separated
-   │      └── chatFindBar{Next,Previous}MatchBlockKeys  # block-skip chords atop Cmd/Ctrl+(Shift+)Enter
-   ├── chatInputCtrlUpDownToHistory    # recall sent messages via Cmd/Ctrl+Up/Down only, if On
-   │                                   #   (macOS: Cmd+Ctrl+A/E move to the input's start/end)
-   ├── chatInputMaxLines               # input box: grow to N lines + keep bottom gap, 0 -> native
-   ├── chatPopupInputMaxLines          # question "Other" + permission box: N lines, 0 -> native
-   ├── chatJumpToMessageButtons        # prev/next above input/permission box: jump turns, if On
-   ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
-   │                                   #   (compaction summaries, /compact, /model, /effort and
-   │                                   #   text-less messages start folded)
-   ├── chatRawMarkdownButton           # response hover button: show its markdown source, if On
-   ├── chatScrollToBottomDot           # button above input/permission box: scroll to newest, if On
-   │                                   #   also auto-scrolls on a permission/question box only when
-   │                                   #   already at the bottom, then follows the box as it settles
-   │                                   #   (either button On: a question box dims the history like a
-   │                                   #   permission box, and an open find bar lifts the dim)
-   ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
-   │                                   #   (unsent drafts first, with a still dot; breathes orange
-   │                                   #   while working, background tasks included, amber with a
-   │                                   #   breathing title when it needs you, green when a finished
-   │                                   #   turn is unseen)
-   ├── chatShowMoreAndLessAlign        # "left" / "right", empty "" -> native
-   ├── chatPermissionCodeMatchChatCodeBlock  # permission cmd: IN block's .85em (On) or .9em (Off)
-   ├── chatPermissionCodeNoWrap        # permission cmd: no-wrap + h-scroll (On) or wrap (Off)
-   ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
-   ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On
-   └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches question cards and their
-                                       #   "Other" box, the permission feedback box, and the plan
-                                       #   comment box if On
-
-Always applied                         # no setting; installing this patch is the opt-in
-   ├── permission focus ring           # focused permission/question box gets the input box's ring
-   ├── question answer box reveal      # typing keeps the "Other" box's border and padding in view
-   ├── wheel reversal                  # chat and lists: turning the wheel back at the end scrolls
-   ├── attachment chip wheel           # input box: a plain wheel scrolls attachment chips sideways
-   ├── editor scrollbars               # hides scrollbars as editor.scrollbar.* hides them
-   ├── permission text selection       # permission/question box: select and copy its text
-   ├── expanded prompt header          # "Show more" keeps the prompt on top in its own scroller
-   ├── hidden cursor                   # macOS: a cursor hidden by typing hovers nothing until moved
-   ├── session delete button           # session list rows: move a conversation to the Trash
-   ├── untitled session stays          # opening the history keeps you on an Untitled session
-   │                                   #   (Claude Code 2.1.339+ does this itself)
-   ├── editor selection colors         # selected text in the editor's selection colors
-   ├── input box redraw                # selecting chat text no longer redraws the input box
-   ├── diff card release               # a session you switch away from no longer stays in memory
-   ├── session open landing            # an opened session shows its last lines at once, no jump
-   ├── session view on return          # a session you go back to shows where you left it
-   │                                   #   (Claude Code 2.1.339+ does this itself)
-   ├── selection on a session switch   # a session you switch to shows your current selection
-   ├── inline math spans               # fix for math rendering
-   ├── last turn delete                # prompt history: delete the last turn within 30s
-   ├── compacted history               # a reopened session shows its turns from before compactions
-   ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
-   ├── file link reveal                # a file link goes to the file's open tab in any group
-   ├── side bar Cmd/Ctrl+W             # with focus in the secondary side bar, hides it instead of
-   │                                   #   closing an editor tab (other extensions' webviews aside)
-   ├── shell here-documents            # shell code blocks: a here-document's body reads as text
-   ├── sticky copy button              # a code block's copy button stays in view as it scrolls
-   ├── banner dismissal                # a dismissed banner stays away until the window reloads
-   ├── autocompact card                # stays away in a workspace once answered or closed there,
-   │                                   #   and for a model whose window your settings already set
-   ├── agent map run time              # Agent map: a resumed agent is timed from its resume
-   └── reload during a turn            # a reload while Claude is working reopens that session
-
-Unified codeFontFamily                 # code font only; IN/OUT block, chrome, diff cards stay native
-   ├── chat panel and tab  (fenced code + inline code)
-   ├── plan mode preview   (fenced code + inline code)
-   └── permission prompt   (command block)
-```
-
 ## Using This UI Patch
 
 ### VS Code
@@ -242,10 +197,7 @@ This extension works with that setup and can itself stay in the default host.
 ## Caveats
 
 - A Claude Code update is patched as soon as it installs, and a toast says when: restart after it (its Reload Window, or VS Code's Restart Extensions), since a restart before it loads the update unpatched and takes another.
-- `chatDiffCardLineNumbers` numbers lines from the file only for edits made in the live session: cards replayed from history, failed edits, and `replace_all` edits count from 1.
 - Each look takes only its own settings: the `newLook.*` ones apply in the new look, and the rest in the old look, the Plan Mode preview included.
-- `chatHistoryBoldWeight` restyles bold text, not headings, and a font without a cut at the chosen weight falls back to its nearest one.
-- `chatMathRendering` bundles KaTeX (MIT code, fonts under SIL OFL 1.1, licenses in `assets/katex/`) for the chat only, not the Plan Mode preview.
 - `chatRawMarkdownButton` shows the source of agent responses only, not of thinking, tool output, compact summaries, or command results.
   A webview reload shows every response rendered again.
 - `chatFindBar` searches what you and Claude wrote and the tools' inputs and outputs, not the chat's own labels, and finds math by its TeX source.
@@ -254,7 +206,6 @@ This extension works with that setup and can itself stay in the default host.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
 - `newLook.chatPromptCacheTimeLeft` shows the minutes only when the model selector's tooltip has them, so not before a reply has used the cache, nor after a model, effort or fast mode change until the next reply.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
-- Last turn delete in the old look's prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.
 - Cmd/Ctrl+W hides the secondary side bar from Claude Code's chat (Claude Code 2.1.348 and later) and from the bar's title, tabs and the views VS Code draws there, while another extension's webview view there keeps VS Code's own Cmd/Ctrl+W, since VS Code reports no focus for it.
   Keyboard Shortcuts lists it as Hide Secondary Side Bar, where you can remove it.

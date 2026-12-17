@@ -2,8 +2,10 @@
 .kilo/**
 src/**
 scripts/**
-# vsce points the README's images at GitHub, so the VSIX needs no copies
+# vsce points the README's images and its link to the old look's page at
+# GitHub, so the VSIX needs no copies
 assets/img/**
+README-oldlook.md
 node_modules/**
 **/*.map
 **/tsconfig.json

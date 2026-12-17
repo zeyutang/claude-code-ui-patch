@@ -3653,13 +3653,22 @@ export function hiddenCursorWebview(
 // ---------------------------------------------------------------------------
 // Session delete (always on, two halves): the session list (the chat header's
 // history dropdown and the sidebar's session list render the same rows) offers
-// rename, archive and unarchive on hover, and nothing anywhere deletes a
-// conversation: the host knows archive_session, unarchive_session(s) and
-// rename_session, and no delete request at all. Every local row with a
-// transcript, archived or not, gets a third button that moves the
-// conversation to the OS trash, except the row of the session its view shows.
+// rename, archive and unarchive on hover, and through Claude Code 2.1.346
+// nothing anywhere deletes a conversation: the host knows archive_session,
+// unarchive_session(s) and rename_session, and no delete request at all. Every
+// local row with a transcript, archived or not, gets a third button that moves
+// the conversation to the OS trash, except the row of the session its view
+// shows.
 //
-// The webview half (sessionDelete) is one fragment in the row component: a
+// Since 2.1.347 the new look draws a Delete session of its own, last in the
+// group, on the rows its `canDelete` flag lets through. The host asks in a
+// dialog before it deletes, but the button's request carries no `confirmed`,
+// so the route below, which takes every delete_session first, would answer it
+// with the reload notice and delete nothing. The new look's row gets a false
+// ahead of that button, so it keeps the patch's delete alone, as before.
+//
+// The webview half (sessionDelete) is the button's fragment in the row
+// component, and the new look's false where there is one: the button is a
 // sibling element in the actions span, built from the unarchive button's own
 // jsx factory and class-map members. In the old look it follows the unarchive
 // button, with Heroicons' trash beside the set's archive and unarchive icons.
@@ -4025,8 +4034,28 @@ function sdelLookTrash(c: string): string | null {
   return names.size === 1 ? [...names][0] : null;
 }
 
-// The row component and the insertion that adds its delete button, or null.
-function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
+// Whether the expression calls the session's onDelete on the actions ref,
+// `<actions>.current?.onDelete(<session>)`, as Claude Code's own delete button
+// does (2.1.347 on).
+function sdelCallsOwnDelete(k: N, actions: string, sess: string): boolean {
+  let hit = false;
+  walk(k, (n) => {
+    if (hit) return false;
+    if (
+      n.type === "CallExpression" &&
+      memberProp(n.callee) === "onDelete" &&
+      isMember(n.callee.object, actions, "current") &&
+      n.arguments.length === 1 &&
+      idName(n.arguments[0]) === sess
+    )
+      hit = true;
+  });
+  return hit;
+}
+
+// The row component and the insertions that give it the delete button and, in
+// the new look, keep Claude Code's own out, or null.
+function sdelRowFind(c: string): { unit: N; edits: Edit[] } | null {
   const rows: { fn: N; shape: SdelRowShape }[] = [];
   for (const shape of SDEL_ROW_SHAPES) {
     const keys = ["session", "isActive", shape.archive, shape.unarchive];
@@ -4122,6 +4151,22 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
   // do, through the switch its siblings' icons go through.
   const trash = look ? sdelLookTrash(c) : null;
   if (look && (!trash || bindingSite(el, trash, row) !== null)) return null;
+  // Claude Code's own delete button in the new look, the one other sibling
+  // whose click calls the session's onDelete. A row handed the flag for it
+  // whose button is not found so reads missing, rather than showing two.
+  const own =
+    look && actions
+      ? (el.parent.elements as (N | null)[]).filter(
+          (k): k is N =>
+            !!k &&
+            k !== el &&
+            k !== ar[0].el &&
+            k.type !== "SpreadElement" &&
+            sdelCallsOwnDelete(k, actions, sess),
+        )
+      : [];
+  if (look && (own.length > 1 || (!own.length && boundName(ps, "canDelete"))))
+    return null;
 
   const del = "ccupDel";
   const ev = "ccupEv";
@@ -4154,11 +4199,17 @@ function sdelRowFind(c: string): { unit: N; edit: Edit } | null {
     `((${del})=>${button})(window.${SDEL_HELPER_PROP}||` +
     `(window.${SDEL_HELPER_PROP}=${helper}))`;
   // The old look's button follows the unarchive button, and the new look's
-  // leads the group.
-  const edit = look
-    ? { pos: el.parent.start + 1, text: `${expr},` }
-    : { pos: el.end, text: `,${expr}` };
-  return { unit: row, edit: sdelEdit(SDEL_ROW, edit) };
+  // leads the group. Claude Code's own renders nothing behind the false.
+  const edits = [
+    look
+      ? { pos: el.parent.start + 1, text: `${expr},` }
+      : { pos: el.end, text: `,${expr}` },
+    ...own.flatMap((k) => [
+      { pos: k.start, text: "!1&&(" },
+      { pos: k.end, text: ")" },
+    ]),
+  ];
+  return { unit: row, edits: edits.map((e) => sdelEdit(SDEL_ROW, e)) };
 }
 
 // The delete_session handler. It is compiled into Claude Code's extension
@@ -4586,8 +4637,8 @@ function sdelMemo(
 function sdelRowBuildOnce(native: string): string | null {
   const site = sdelRowFind(native);
   if (!site) return null;
-  const out = applyEdits(native, [site.edit]);
-  return unitsReparse(out, [site.edit], [[site.unit, isFn]]) ? out : null;
+  const out = applyEdits(native, site.edits);
+  return unitsReparse(out, site.edits, [[site.unit, isFn]]) ? out : null;
 }
 const sdelRowBuilds: Record<Look, (native: string) => string | null> = {
   old: sdelMemo(sdelRowBuildOnce),

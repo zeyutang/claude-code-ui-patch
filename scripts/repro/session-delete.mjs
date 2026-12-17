@@ -21,7 +21,10 @@
 // button shows its own fill under the pointer and keeps its size, while with
 // the patch's sheet off the look takes the highlight away over a button; and
 // the trash takes the look's error label color under the pointer or the
-// keyboard's focus, as the trash of the look's queued messages does.
+// keyboard's focus, as the trash of the look's queued messages does. Where
+// Claude Code's new look draws a delete of its own, last in the group (2.1.347
+// on), a native pass shows it in a row, the control for the patched rows each
+// keeping one delete button, the patch's.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-delete.mjs 760 620
 //
@@ -84,7 +87,10 @@ const RED = "rgb(244, 135, 113)";
 // get_claude_state. The new look's page links the look's stylesheet, marks
 // the body, and runs as an editor tab, whose header keeps the history button
 // (in the sidebar the look moves it to VS Code's view title).
-const page = (look) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (
+  look,
+  native,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/${look === "new" ? "newLook.css" : "index.css"}">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
@@ -174,8 +180,12 @@ window.acquireVsCodeApi = () => ({
   },
 });
 </script>
-<script type="module" src="/wv/index.js?look=${look}"></script>
+<script type="module" src="/wv/index.js?look=${look}${native ? "&native=1" : ""}"></script>
 </body></html>`;
+
+// The patch's fragments (SDEL_FRAG_RE in the patcher), which the native pass
+// takes off.
+const FRAG_RE = /\/\*ccup:sdel:[-\w]+\*\/[\s\S]*?\/\*ccup:sdelEnd\*\//g;
 
 const TYPES = {
   ".css": "text/css",
@@ -196,16 +206,15 @@ export async function run(ctx) {
   const host = readFileSync(join(dir, "..", "extension.js"), "utf8");
   const looks = existsSync(join(dir, "newLook.css")) ? ["old", "new"] : ["old"];
   const js = {};
+  let nativeNew = null;
   for (const look of looks) {
     const base =
       look === "new" && existsSync(join(dir, "ccup-new-look.js"))
         ? "ccup-new-look.js"
         : "index.js";
-    js[look] = P.sessionDeleteWebview(
-      readFileSync(join(dir, base), "utf8"),
-      host,
-      look,
-    );
+    const text = readFileSync(join(dir, base), "utf8");
+    js[look] = P.sessionDeleteWebview(text, host, look);
+    if (look === "new") nativeNew = text.replace(FRAG_RE, "");
   }
   console.log(`live bundle: ${dir}`);
 
@@ -225,10 +234,13 @@ export async function run(ctx) {
 
   const server = createServer((req, res) => {
     const [rel, query = ""] = req.url.split("?");
-    const look =
-      new URLSearchParams(query).get("look") === "new" ? "new" : "old";
+    const params = new URLSearchParams(query);
+    const look = params.get("look") === "new" ? "new" : "old";
+    const native = params.get("native") === "1";
     if (rel === "/wv/index.js") {
-      res.writeHead(200, { "content-type": TYPES[".js"] }).end(js[look]);
+      res
+        .writeHead(200, { "content-type": TYPES[".js"] })
+        .end(native ? nativeNew : js[look]);
     } else if (rel.startsWith("/wv/")) {
       try {
         const file = join(dir, rel.slice(4));
@@ -240,7 +252,10 @@ export async function run(ctx) {
       } catch {
         res.writeHead(404).end();
       }
-    } else res.writeHead(200, { "content-type": "text/html" }).end(page(look));
+    } else
+      res
+        .writeHead(200, { "content-type": "text/html" })
+        .end(page(look, native));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
@@ -431,40 +446,62 @@ export async function run(ctx) {
   const near = (a, b) => Math.abs(a - b) <= 0.5;
   const CLEAR = "rgba(0, 0, 0, 0)";
 
+  // Open a look's history dropdown with its archived sessions shown, on the
+  // patched script or the native one, each row hovered once.
+  const openHistory = async (look, tag, native = false) => {
+    await ctx.navigate(
+      `http://127.0.0.1:${server.address().port}/?look=${look}${native ? "&native=1" : ""}`,
+    );
+    const mounted = await until(
+      `!!document.querySelector('[aria-label="Session history"]')`,
+    );
+    const err = await ctx.evaluate(
+      `document.getElementById("claude-error").textContent || window.__errors.join("; ")`,
+    );
+    if (!check(`${tag}chat mounted`, !!mounted, err || undefined)) return false;
+    if (look === "new")
+      check(
+        `${tag}the page runs the new look`,
+        (await ctx.evaluate("document.body.dataset.look")) === "new",
+      );
+    await ctx.evaluate(
+      `document.querySelector('[aria-label="Session history"]').click()`,
+    );
+    const open = await until(`(() => {
+      const d = document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])');
+      return d && d.textContent.includes("Archived sessions");
+    })()`);
+    if (!check(`${tag}history dropdown open`, !!open)) return false;
+    await ctx.evaluate(`[...document.querySelectorAll("[role=dialog] button")]
+      .find((b) => b.textContent.includes("Archived sessions")).click()`);
+    await until(
+      `document.querySelector("[role=dialog]").textContent.includes("Markdown button placement conflict")`,
+    );
+    await hoverRows();
+    return true;
+  };
+  // Whether each delete button of a row is the patch's, in order.
+  const deletesOf = (title) =>
+    ctx.evaluate(
+      `[...((${ROW(title)})?.querySelectorAll(${JSON.stringify(DEL)}) ?? [])].map((b) => b.hasAttribute("data-ccup-sdel"))`,
+    );
+
   try {
+    if (looks.includes("new")) {
+      const own = nativeNew.includes('title:"Delete session"');
+      const tag = "new look, native: ";
+      if (!(await openHistory("new", tag, true))) return false;
+      const dels = await deletesOf("Katex 0.19.0 upgrade");
+      check(
+        `${tag}a row draws ${own ? "Claude Code's own delete" : "no delete on this build"}`,
+        dels.length === (own ? 1 : 0) && !dels.some(Boolean),
+        `${dels.length} delete buttons`,
+      );
+    }
     for (const look of looks) {
       const NEW = look === "new";
       const tag = NEW ? "new look: " : "";
-      await ctx.navigate(
-        `http://127.0.0.1:${server.address().port}/?look=${look}`,
-      );
-      const mounted = await until(
-        `!!document.querySelector('[aria-label="Session history"]')`,
-      );
-      const err = await ctx.evaluate(
-        `document.getElementById("claude-error").textContent || window.__errors.join("; ")`,
-      );
-      if (!check(`${tag}chat mounted`, !!mounted, err || undefined))
-        return false;
-      if (NEW)
-        check(
-          "new look: the page runs the new look",
-          (await ctx.evaluate("document.body.dataset.look")) === "new",
-        );
-      await ctx.evaluate(
-        `document.querySelector('[aria-label="Session history"]').click()`,
-      );
-      const open = await until(`(() => {
-        const d = document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])');
-        return d && d.textContent.includes("Archived sessions");
-      })()`);
-      if (!check(`${tag}history dropdown open`, !!open)) return false;
-      await ctx.evaluate(`[...document.querySelectorAll("[role=dialog] button")]
-        .find((b) => b.textContent.includes("Archived sessions")).click()`);
-      await until(
-        `document.querySelector("[role=dialog]").textContent.includes("Markdown button placement conflict")`,
-      );
-      await hoverRows();
+      if (!(await openHistory(look, tag))) return false;
 
       const rows =
         await ctx.evaluate(`[...document.querySelectorAll("[role=dialog] button[id]")]
@@ -520,6 +557,12 @@ export async function run(ctx) {
           `new look: ${title}: on hover, it leads the group, left of rename, at ${sib}'s size`,
           sized && g.first && !!g.ren && g.del.x + g.del.w <= g.ren.x + 0.5,
           `delete ${JSON.stringify(g.del)}, rename ${JSON.stringify(g.ren)}`,
+        );
+        const dels = await deletesOf(title);
+        check(
+          `new look: ${title}: the row keeps one delete button, the patch's`,
+          dels.length === 1 && dels[0],
+          `${dels.length} delete buttons, ${dels.filter(Boolean).length} of them the patch's`,
         );
         check(
           `new look: ${title}: it draws the bundle's own trash, as the look's queued messages do`,

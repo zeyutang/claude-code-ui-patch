@@ -14,6 +14,7 @@
   - each look's tab lists the always-applied fixes this Claude Code version has no place for
 - Working again on Claude Code 2.1.347 and later:
   - the Show raw Markdown button (`chatRawMarkdownButton`, `newLook.chatRawMarkdownButton`) replacing a response with its source, instead of adding the source above it
+  - the new look's session rows keeping one delete button, the one that asks "sure?", instead of showing Claude Code's own beside it
 
 ## 1.9.0
 

@@ -6,6 +6,12 @@
 - `newLook.chatToolGroupStatusChips` labels its chips Show Failed and Show Blocked.
 - In the new look, the find bar's block ruler (`newLook.chatFindBar`) sits just left of the conversation instead of running through its text.
 - `newLook.chatSuggestedTaskStartsInSideBar` starts a suggested task in the side bar chat when you press its Start session button there, instead of in a new editor tab.
+- The status bar item turns red while a setting in use can't apply on this Claude Code version.
+- The status bar item and its tooltip follow the look Claude Code shows, or both while Claude Code picks one, and the tooltip marks values waiting for a reload and names settings that can't apply.
+- In the panel:
+  - a setting not yet in Claude Code's files shows a yellow dot instead of a green one, and the banner offers to try again
+  - a setting that can't apply no longer hides the banner's reload button, and the banner's tooltip names it
+  - each look's tab lists the always-applied fixes this Claude Code version has no place for
 - Working again on Claude Code 2.1.347 and later:
   - the Show raw Markdown button (`chatRawMarkdownButton`, `newLook.chatRawMarkdownButton`) replacing a response with its source, instead of adding the source above it
 

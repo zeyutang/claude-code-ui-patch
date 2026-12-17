@@ -9,6 +9,7 @@ import {
   PreviewModel,
   SECTION_ORDER,
   HIDDEN_KNOBS,
+  knobStanding,
 } from "./patcher";
 
 // A webview panel that serves as the detailed control surface (opened by
@@ -130,6 +131,9 @@ export class PatchPanel {
       case "reload":
         void vscode.commands.executeCommand(APPLY_COMMAND);
         break;
+      case "retry":
+        this.patcher.reapply();
+        break;
       case "ready":
         // The webview came up (first paint, or a Refresh Webviews pass rebuilt
         // it from the HTML we last set, which drops every in-place sync since).
@@ -194,6 +198,13 @@ export class PatchPanel {
       </div>`;
   }
 
+  // The always-applied fixes a look goes without on this Claude Code version,
+  // under its rows, since they have no setting and so no row.
+  private lostFixesHtml(view: LookView): string {
+    if (!view.lostFixes.length) return "";
+    return `      <div class="lost-fixes"><span class="dot-slot"><span class="dot dot-lost">●</span></span><span>Always-applied fixes unavailable on this Claude Code version: ${view.lostFixes.join(", ")}</span></div>\n`;
+  }
+
   // One look's rows, by section, with a divider between sections (above every
   // group after the first), not under each title, so section headings read as
   // headings, not underlines. Each section's rows get their own box, so the row
@@ -241,7 +252,7 @@ ${csp}
       .map(
         (v) => `      <div class="look-pane" data-look="${v.look}">
 ${snap.looks.new ? `      <div class="look-line" data-look="${v.look}">${lookLine(snap, v)}</div>\n      <hr class="divider">\n` : ""}${this.sectionsHtml(v)}
-      <hr class="divider">
+${this.lostFixesHtml(v)}      <hr class="divider">
       <div class="actions">
         <button class="btn btn-green${v.needsReload ? "" : " quiet"}" data-cmd="discard" title="Revert this look's settings to the values the running Claude Code UI is currently showing">Restore Last Applied</button>
         <button class="btn btn-red" data-cmd="restore" title="Reset this look's settings to Claude Code's native values">Factory Reset</button>
@@ -573,7 +584,8 @@ function shapeOf(snap: Snapshot | undefined): string {
     snap.supported,
     snap.version,
     ...views.map(
-      (v) => `${v.look}:${v.knobs.map((k) => `${k.id}:${k.label}`).join(",")}`,
+      (v) =>
+        `${v.look}:${v.knobs.map((k) => `${k.id}:${k.label}`).join(",")}:${v.lostFixes.join(",")}`,
     ),
   ].join("|");
 }
@@ -601,40 +613,58 @@ function lookLine(snap: Snapshot, v: LookView): string {
   return `<div class="look-row">${shows}${use}</div>${warn}`;
 }
 
-// The per-knob "traffic light": green when the patch is in effect, yellow when a
-// window reload is due, red when the setting is wanted but its anchor is gone on
-// this Claude Code version (so it can't apply until a build restores it). Green
-// again when the version does the job itself, since the behavior is there either
-// way and there is no edit left to be pending on.
+// The per-knob "traffic light", which the status bar item follows: green when
+// the patch is in effect, yellow when a reload is due or the patch is not in
+// Claude Code's files yet, red when the setting is wanted but its anchor is
+// gone on this Claude Code version (so it can't apply until a build restores
+// it). Green again when the version does the job itself, since the behavior is
+// there either way and there is no edit left to be pending on.
 function dotInfo(k: Knob): { cls: string; title: string } {
-  if (k.lost)
-    return {
-      cls: "dot-lost",
-      title: "unavailable on this Claude Code version",
-    };
-  if (k.state === "native")
-    return {
-      cls: "dot-ok",
-      title: "built into this Claude Code version, no patch needed",
-    };
-  if (k.native) return { cls: "dot-ok", title: "live" };
-  return k.pendingReload
-    ? { cls: "dot-warn", title: "reload window to take effect" }
-    : { cls: "dot-ok", title: "in effect" };
+  switch (knobStanding(k)) {
+    case "lost":
+      return {
+        cls: "dot-lost",
+        title: "unavailable on this Claude Code version",
+      };
+    case "native":
+      return {
+        cls: "dot-ok",
+        title: "built into this Claude Code version, no patch needed",
+      };
+    case "live":
+      return { cls: "dot-ok", title: "live" };
+    case "pending":
+      return { cls: "dot-warn", title: "reload window to take effect" };
+    case "unapplied":
+      return { cls: "dot-warn", title: "not applied yet" };
+    default:
+      return { cls: "dot-ok", title: "in effect" };
+  }
 }
 
-// The banner doubles as the reload control: the amber pending state renders as
-// a real <button> (keyboard and focus come free) wired to the reload command,
-// so the cue and the action are one element; the informational states stay
-// inert spans.
+// The banner doubles as the control that resolves it: each amber state renders
+// as a real <button> (keyboard and focus come free) wired to its action, the
+// restart a written patch waits for or another try at one not in Claude Code's
+// files, so the cue and the action are one element. The amber ones come first,
+// since the clay one for what can't apply here has nothing to act on (its
+// title names those settings, which may have no row). Green speaks for the
+// settings alone: an always-applied fix this version has no place for is
+// listed under its look's rows.
 function statusInner(snap: Snapshot): string {
   if (!snap.supported)
-    return `<span class="status-banner warn">Patch not supported on Claude Code v${snap.version}</span>`;
-  if (snap.partialLoss)
-    return `<span class="status-banner lost">Some settings can't be applied on this version</span>`;
+    return `<span class="status-banner lost">Patch not supported on Claude Code v${snap.version}</span>`;
   if (snap.needsReload)
     return `<button class="status-banner warn status-action" data-cmd="reload" title="${snap.apply.detail}">&#8635; CLICK HERE to ${snap.apply.label} and Apply Changes</button>`;
-  return `<span class="status-banner ok">All Patches Applied</span>`;
+  if (snap.actionable)
+    return `<button class="status-banner warn status-action" data-cmd="retry" title="Write the patches to Claude Code's files again">&#8635; Patches Not Applied Yet, CLICK HERE to Try Again</button>`;
+  if (snap.partialLoss) {
+    const views = snap.looks.new
+      ? [snap.looks.old, snap.looks.new]
+      : [snap.looks.old];
+    const lost = views.flatMap((v) => (v.supported ? v.lost : []));
+    return `<span class="status-banner lost" title="${lost.join(", ")}">Some settings can't be applied on this version</span>`;
+  }
+  return `<span class="status-banner ok">All Settings Applied</span>`;
 }
 
 // Lightweight per-knob state + header status for in-place DOM updates, both
@@ -789,7 +819,7 @@ const baseCss = `
      takes it back, so the label column keeps its width. */
   .knob { display: flex; align-items: center; margin: 0 -6px; padding: 3px 6px; border-radius: 4px; }
   .knob-group > .knob:nth-child(even) { background: var(--vscode-tree-tableOddRowsBackground); }
-  .knob .dot-slot { width: 14px; flex-shrink: 0; text-align: center; margin-right: 14px; }
+  .dot-slot { width: 14px; flex-shrink: 0; text-align: center; margin-right: 14px; }
   .knob .label { flex: 1 1 auto; min-width: 160px; }
   .knob .controls { display: flex; align-items: center; justify-content: center; width: 168px; flex-shrink: 0; margin-left: 16px; }
   .knob .btn-sm { width: 34px; flex-shrink: 0; text-align: center; margin: 0 2px; }
@@ -829,11 +859,11 @@ const baseCss = `
   .actions { margin-top: 12px; display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; }
   .divider { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 9px 0; }
   /* Every header status is a full-width banner so the strip never changes height
-     between states: green when everything is applied, yellow when a reload is due
-     or the version is unsupported, and Claude clay when some wanted settings can't
-     be applied on this Claude Code version. The amber pending state is a real
-     button (the reload control itself), so it resets button chrome to the banner
-     look and only adds a pointer and a hover shade. */
+     between states: green when every setting is applied, yellow when a reload is
+     due or a patch isn't in Claude Code's files yet, and Claude clay when the
+     version is unsupported or some wanted settings can't be applied on it. The
+     amber states are real buttons (their own action), so they reset button
+     chrome to the banner look and only add a pointer and a hover shade. */
   .status-banner { display: block; width: 100%; box-sizing: border-box; color: #fff; padding: 4px 12px; border-radius: 3px; font-weight: 700; }
   .status-banner.ok { background: #3fa34d; }
   .status-banner.warn { background: var(--vscode-statusBarItem-warningBackground, #b7791f); }
@@ -910,6 +940,9 @@ const baseCss = `
   .look-state.on { color: var(--vscode-gitDecoration-addedResourceForeground); font-weight: 600; }
   .btn-look { padding: 3px 14px; }
   .look-warn { margin-top: 6px; font-size: .9em; color: var(--vscode-editorWarning-foreground); }
+  /* A look's always-applied fixes this version has no place for, set as one
+     more row under its rows. */
+  .lost-fixes { display: flex; align-items: baseline; margin-top: 12px; font-size: .9em; line-height: 1.4; color: var(--vscode-descriptionForeground); }
   /* The new look's preview, drawn in that look's shapes with Claude Code's own
      sizes: the script sets the chat and code sizes, the families stay native. */
   .pv-new { display: flex; flex-direction: column; gap: 10px; font-family: var(--vscode-font-family); line-height: 1.5; }

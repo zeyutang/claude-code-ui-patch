@@ -28617,13 +28617,17 @@ export interface LookView {
   supported: boolean; // at least one of the look's anchors present
   knobs: Knob[]; // native knobs + present/lost patch knobs, in section order
   applied: boolean;
-  actionable: boolean;
+  actionable: boolean; // a point's file is not in its wanted form yet
   needsReload: boolean; // the look's files written but not yet reloaded
   partialLoss: boolean; // a wanted setting can't be applied: its anchor is gone here
+  lost: string[]; // the keys of those settings, the look's prefix included
+  // The always-applied fixes whose anchor is gone here, by name, since they
+  // have no row of their own.
+  lostFixes: string[];
   preview: PreviewModel; // effective font / size / spacing values for the live preview
-  // Whether the look's own script reaches it: the new look loads its copy
-  // only once the host's switch is in (lookScript), and without the switch's
-  // anchor it runs the old look's script, and with it the old look's set.
+  // Whether the look's own script can reach it: the new look loads its copy
+  // through the host's switch (lookScript), and a build without the switch's
+  // anchor runs the old look's script there, and with it the old look's set.
   loads: boolean;
 }
 
@@ -28642,15 +28646,39 @@ export interface Snapshot {
   available: boolean;
   supported: boolean; // at least one patch anchor present, in either look
   version: string;
-  knobs: Knob[]; // the old look's (see looks)
   applied: boolean; // every look's set in place
-  actionable: boolean;
+  actionable: boolean; // a point's file is not in its wanted form yet
   needsReload: boolean; // bundle written this session but window not reloaded
   partialLoss: boolean; // a wanted setting can't be applied: its anchor is gone here
   apply: ApplyAction; // cheapest restart that applies what is pending
-  preview: PreviewModel; // the old look's (see looks)
   looks: { old: LookView; new?: LookView }; // new where the build has that look
   lookChoice: LookChoice;
+}
+
+// The looks the status bar item and its tooltip speak for: the one
+// claudeCode.newLook names, and both where the host picks one itself or where
+// the new look would run the old look's script (see LookView.loads). The
+// panel speaks for every look the build has.
+export function shownViews(snap: Snapshot): LookView[] {
+  const { old, new: nw } = snap.looks;
+  if (!nw || snap.lookChoice === "old") return [old];
+  if (snap.lookChoice === "new" && nw.loads) return [nw];
+  return [old, nw];
+}
+
+// Where a row stands, for the panel's dot and the tooltip's note alike: live
+// (a native setting), native (the build does it), in effect, written and
+// waiting for its reload, not in its file's wanted form yet, or wanted with no
+// place on this build.
+export type KnobStanding =
+  "live" | "native" | "ok" | "pending" | "unapplied" | "lost";
+export function knobStanding(k: Knob): KnobStanding {
+  if (k.lost) return "lost";
+  if (k.state === "native") return "native";
+  if (k.native) return "live";
+  if (k.pendingReload) return "pending";
+  if (k.state === "stock" || k.state === "custom") return "unapplied";
+  return "ok";
 }
 
 // VS Code settings outside this extension's own that a patch bakes a value
@@ -28720,6 +28748,15 @@ const NO_STATES: LookStates = {
   injectStates: [],
   alwaysStates: [],
 };
+
+// Always-applied fixes by name, one per fix: the other halves of a fix (its
+// handler, its style, its store) take its name with a word more, so a name
+// that extends another listed one is left out.
+function fixNames(labels: string[]): string[] {
+  return labels.filter(
+    (l) => !labels.some((o) => o !== l && l.startsWith(`${o} `)),
+  );
+}
 
 export class Patcher {
   private readonly emitter = new vscode.EventEmitter<void>();
@@ -28890,13 +28927,11 @@ export class Patcher {
       available: true,
       supported: views.some((v) => v.supported),
       version: this.ext.version,
-      knobs: old.knobs,
       applied: views.every((v) => v.applied),
       actionable: views.some((v) => v.actionable),
       needsReload: this.pendingReload.size > 0,
       partialLoss: views.some((v) => v.partialLoss),
       apply: this.applyAction(),
-      preview: old.preview,
       looks: { old, new: nw },
       lookChoice: lookChoice(),
     };
@@ -28956,11 +28991,15 @@ export class Patcher {
       toggleStatusById.get(t.id) === "missing" && toggleWanted(t);
     const injectLost = (ip: InjectPoint) =>
       injectStatusById.get(ip.id) === "missing" && injectWanted(ip);
-    const partialLoss =
-      anyPresent &&
-      (PATCH_POINTS.some(sizeLost) ||
-        TOGGLE_POINTS.some(toggleLost) ||
-        INJECT_POINTS.some(injectLost));
+    // By key, once each: one setting can feed several points (codeFontFamily).
+    const lost = [
+      ...new Set([
+        ...PATCH_POINTS.filter(sizeLost).map((p) => p.key),
+        ...TOGGLE_POINTS.filter(toggleLost).map((t) => t.key),
+        ...INJECT_POINTS.filter(injectLost).map((ip) => ip.key),
+      ]),
+    ].map((key) => lookKey(key, look));
+    const partialLoss = anyPresent && lost.length > 0;
 
     // Panel knobs: every present point, plus any lost point (rendered with a red
     // dot). A lost knob shows its wanted value and keeps live controls, so the
@@ -29098,19 +29137,32 @@ export class Patcher {
         (s) => s.status === "current" || s.status === "native",
       ) &&
       presentInjects.every((s) => s.status === "current") &&
-      // No row of their own, but a missing always-on fix still leaves the
-      // bundle out of sync, so the panel should offer to apply. An inert one
-      // has nothing to apply on this build.
+      // No row of their own, but one absent or stale leaves its file out of
+      // its wanted form as a setting's does. One this build has no place for
+      // (named apart, see lostFixes) or nothing to change for has nothing to
+      // apply.
       alwaysStates.every(
         (s) =>
           s.status === "current" ||
           s.status === "missing" ||
           s.status === "inert",
       );
-    // The new look's own script reaches it only through the host's switch.
+    // The new look's own script reaches it only through the host's switch, so
+    // a build without the switch's anchor runs the old look's. A switch not
+    // written yet is one more patch waiting (actionable).
     const loads =
       look === "old" ||
-      alwaysStates.find((s) => s.id === "lookScript")?.status === "current";
+      alwaysStates.find((s) => s.id === "lookScript")?.status !== "missing";
+    // Without the switch, the look's line says what that means here instead.
+    const lostFixes = anyPresent
+      ? fixNames(
+          alwaysStates
+            .filter(
+              (s) => s.status === "missing" && (loads || s.id !== "lookScript"),
+            )
+            .map((s) => s.label),
+        )
+      : [];
     return {
       look,
       supported: anyPresent,
@@ -29123,6 +29175,8 @@ export class Patcher {
         (id) => splitLookId(id).look === look,
       ),
       partialLoss,
+      lost,
+      lostFixes,
       preview: previewModel(effSizes, look, this.promptCode),
       loads,
     };
@@ -29720,17 +29774,48 @@ function cmdLink(label: string, command: string, args?: unknown[]): string {
   return `[${label}](command:${command}${query})`;
 }
 
-// Read-only font-size summary for the status-bar hover. Requires a trusted,
-// theme-icon MarkdownString. Click the status-bar item to open the webview
-// panel for interactive controls; click the gear to jump to settings.
+// Read-only summary for the status-bar hover, of the look or looks the window
+// shows (see shownViews): their size and font knobs, a note beside each value
+// that is not in effect, and the settings this Claude Code version has no
+// place for, by key. Requires a trusted, theme-icon MarkdownString. Click the
+// status-bar item to open the webview panel for interactive controls; click
+// the gear to jump to settings.
 export function tooltipLines(snap: Snapshot | undefined): string[] {
   if (!snap || !snap.available) return [];
+  const views = shownViews(snap);
+  const both = views.length > 1;
+  const lookName = (v: LookView) =>
+    v.look === "new" ? "New look" : "Old look";
 
-  // Title (heading) with the version on its own plain line below it.
+  // Title (heading) with the version on its own plain line below it, and the
+  // look these knobs belong to, where the build has two.
+  const shows = !snap.looks.new
+    ? ""
+    : ` · ${both ? "both looks" : lookName(views[0]).toLowerCase()}`;
   const out: string[] = [
     `### Claude Code UI Patch`,
-    `Claude Code v${snap.version}`,
+    `Claude Code v${snap.version}${shows}`,
   ];
+
+  // What the item's color stands for, in words. A look this build takes
+  // nothing for loses every setting in it, which its one line says.
+  const down = views.filter((v) => !v.supported);
+  if (down.length)
+    out.push(
+      "",
+      `$(circle-slash) patch not supported ${down.length < views.length ? `in the ${down[0].look} look ` : ""}on Claude Code v${snap.version}`,
+    );
+  if (views.some((v) => v.actionable))
+    out.push(
+      "",
+      `$(warning) Some patches aren't applied yet, try again from the panel`,
+    );
+  const lost = views.flatMap((v) => (v.supported ? v.lost : []));
+  if (lost.length)
+    out.push(
+      "",
+      `$(error) Unavailable on this Claude Code version: ${lost.map((k) => `\`${k}\``).join(", ")}`,
+    );
 
   // Right-align the px in a monospace column. A status-bar tooltip is a
   // MarkdownString, whose text size VS Code controls (extensions can't set it);
@@ -29738,28 +29823,53 @@ export function tooltipLines(snap: Snapshot | undefined): string[] {
   // and the rows as a fenced (monospace) block that keeps the numbers aligned.
   // `gap` widens the label→value spacing so the popup has more horizontal room.
   const valueStr = (k: Knob) =>
-    k.kind === "toggle" ? (k.on ? "on" : "off") : `${k.px}${k.unit}`;
+    k.kind === "toggle"
+      ? k.state === "native"
+        ? "native"
+        : k.on
+          ? "on"
+          : "off"
+      : `${k.px}${k.unit}`;
+  const note = (k: Knob) => {
+    switch (knobStanding(k)) {
+      case "lost":
+        return "  unavailable";
+      case "unapplied":
+        return "  not applied yet";
+      case "pending":
+        return "  after reload";
+      default:
+        return "";
+    }
+  };
   // The tooltip stays a glanceable summary of the two surface sections; the
-  // Behavior toggles are set-and-forget, shown in the panel only.
-  const rows = snap.knobs.filter(
-    (k) => !HIDDEN_KNOBS.has(k.id) && k.section !== "Behavior",
-  );
+  // Behavior toggles are set-and-forget, shown in the panel only. The size the
+  // em knobs count in comes first, as in the panel.
+  const rowsOf = (v: LookView) =>
+    v.knobs
+      .filter((k) => !HIDDEN_KNOBS.has(k.id) && k.section !== "Behavior")
+      .sort((a, b) => Number(!!b.base) - Number(!!a.base));
   // One shared set of column widths: the section blocks render stacked in the
   // same monospace face, so the value column lines up across them.
-  const labelW = rows.length ? Math.max(...rows.map((k) => k.label.length)) : 0;
-  const pxW = rows.length
-    ? Math.max(...rows.map((k) => valueStr(k).length))
-    : 0;
+  const all = views.flatMap(rowsOf);
+  const labelW = all.length ? Math.max(...all.map((k) => k.label.length)) : 0;
+  const pxW = all.length ? Math.max(...all.map((k) => valueStr(k).length)) : 0;
   const gap = "        "; // 8 spaces
 
-  for (const section of SECTION_ORDER) {
-    const ks = rows.filter((k) => k.section === section);
-    if (!ks.length) continue;
-    out.push("", "---", "", `### ${section}`, "```text");
-    for (const k of ks) {
-      out.push(`${k.label.padEnd(labelW)}${gap}${valueStr(k).padStart(pxW)}`);
+  for (const v of views) {
+    const rows = rowsOf(v);
+    for (const section of SECTION_ORDER) {
+      const ks = rows.filter((k) => k.section === section);
+      if (!ks.length) continue;
+      const title = both ? `${lookName(v)}: ${section}` : section;
+      out.push("", "---", "", `### ${title}`, "```text");
+      for (const k of ks) {
+        out.push(
+          `${k.label.padEnd(labelW)}${gap}${valueStr(k).padStart(pxW)}${note(k)}`,
+        );
+      }
+      out.push("```");
     }
-    out.push("```");
   }
 
   out.push(
@@ -29768,13 +29878,6 @@ export function tooltipLines(snap: Snapshot | undefined): string[] {
     "",
     `${cmdLink("$(gear) Open Settings", "workbench.action.openSettings", ["claudeCodeUiPatch"])}  ·  ${cmdLink(`${snap.apply.icon} ${snap.apply.label}`, APPLY_COMMAND)}`,
   );
-
-  if (!snap.supported) {
-    out.push(
-      "",
-      `$(circle-slash) patch not supported on Claude Code v${snap.version}`,
-    );
-  }
 
   return out;
 }

@@ -1,10 +1,15 @@
 import * as vscode from "vscode";
-import { Patcher, tooltipLines } from "./patcher";
+import { Patcher, shownViews, tooltipLines } from "./patcher";
 
-// A status-bar item at the far right. Hover shows a read-only font-size summary
-// with a settings link; click opens the webview panel for interactive controls.
-// The warning (amber) background signals that settings don't match the on-disk
-// bundle state — e.g. after a Claude Code update reverted the patch.
+// A status-bar item at the far right, speaking for the look or looks the
+// window shows (see shownViews). Hover shows a read-only summary of that
+// look's font sizes with a settings link, and click opens the webview panel
+// for interactive controls. Its background follows the panel's dots: amber
+// while something there waits, a written patch for its reload or one not in
+// Claude Code's files yet, and red while a setting in use has no place on
+// this Claude Code version. Amber wins, since only it has something to act
+// on. A fix applied always has no setting, so one without a place shows only
+// in the panel.
 export class StatusBar {
   private readonly item: vscode.StatusBarItem;
   private readonly sub: vscode.Disposable;
@@ -36,11 +41,15 @@ export class StatusBar {
     );
     this.item.tooltip = md;
 
-    // Flag an unapplied / stale / pending-reload patch with the warning background.
-    this.item.backgroundColor =
-      snap && snap.needsReload
-        ? new vscode.ThemeColor("statusBarItem.warningBackground")
+    const views = snap ? shownViews(snap) : [];
+    const color = views.some((v) => v.needsReload || v.actionable)
+      ? "statusBarItem.warningBackground"
+      : views.some((v) => v.lost.length > 0)
+        ? "statusBarItem.errorBackground"
         : undefined;
+    this.item.backgroundColor = color
+      ? new vscode.ThemeColor(color)
+      : undefined;
   }
 
   dispose(): void {

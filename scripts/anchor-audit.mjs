@@ -1,13 +1,16 @@
 // Anchor audit: which of the patcher's edits still land on an installed Claude
 // Code build. Every release reshuffles the minified bundle, and a drifted
 // anchor fails one of two ways. Either the point's status flips to "missing",
-// which the amber status bar already reports, or the edit is skipped SILENTLY,
-// because two places degrade on purpose rather than half-apply: the
-// absolute-line-number block behind chatDiffCardLineNumbers (six fragments,
-// all or nothing), and the permission-popup auto-scroll guard riding the
-// scroll-to-bottom button. A status sweep alone therefore under-reports
-// (Claude Code 2.1.245 broke three things and named one), so this also checks
-// every marker the patcher can emit against the ones that actually landed.
+// which the extension reports: a setting in use by a red dot and the banner in
+// the panel, and a red status bar item where Claude Code shows its look, and an
+// always-applied fix by name under its look's rows in the panel. Or the edit
+// is skipped SILENTLY, because two places degrade on purpose rather than
+// half-apply: the absolute-line-number block behind chatDiffCardLineNumbers
+// (six fragments, all or nothing), and the permission-popup auto-scroll guard
+// riding the scroll-to-bottom button. A status sweep alone therefore
+// under-reports (Claude Code 2.1.245 broke three things and named one), so
+// this also checks every marker the patcher can emit against the ones that
+// actually landed.
 //
 // The audit patches a THROWAWAY COPY in the system temp dir. It never writes to
 // the install it is auditing.

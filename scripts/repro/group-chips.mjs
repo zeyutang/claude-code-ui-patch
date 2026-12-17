@@ -1,11 +1,14 @@
 // Scenario for scripts/cdp-driver.mjs: the status chips on a Focus view
 // group's row (newLook.chatToolGroupStatusChips), on the REAL webview bundle
 // booted against a stub host in the new look with Focus view on. The session
-// holds four groups of tool calls between replies: one with failed and
+// holds six groups of tool calls between replies: one with failed and
 // blocked calls among others (A), one with none (B), one whose failures
 // include a call cancelled by a failed parallel call and whose other calls
-// were declined, auto-blocked or interrupted (C), and one of a single failed
-// call (D). The checks:
+// were declined, auto-blocked or interrupted (C), one of a single failed
+// call (D), one whose failures came back without an error (E: a test run that
+// hid its failure, a web page answered with HTTP 404, a web search that
+// failed), and one with a background command a later notification reports
+// failed (F). The checks:
 //   native    the native bundle draws no chips (the control)
 //   chips     each row carries a chip for its failed count and one for its
 //             blocked count, and B none, reading Show Failed and Show
@@ -18,7 +21,8 @@
 //   fold      a second press on Show Failed leaves the blocked calls, and
 //             one on Show Blocked folds the group and leaves nothing hidden
 //   counts    on each group a chip shows as many calls as its count says,
-//             C's call cancelled by a failed parallel call under Show Failed
+//             C's call cancelled by a failed parallel call and the failures
+//             of E and F under Show Failed, so none opens its group whole
 //   row       a press on the row opens every call; a chip then narrows the
 //             open group, the row folds it, and the row opens it whole again
 //   collapse  the group's Collapse row folds a narrowed group and lets go of
@@ -34,7 +38,9 @@
 //             chip, unpressed, whose press adds it in its place; the turn's
 //             end folds the group as the look folds one opened during a
 //             turn, letting go of the chips, and the chips open it again
-//             after
+//             after; in a next turn a background command that fails while
+//             its group runs on brings a Show Failed chip, which opens the
+//             group to just that command
 //   find      with the find bar on the page too, a call a chip folds is
 //             hidden until found with no height; Search Folded Content off
 //             finds nothing in it, on counts it; a typed landing there
@@ -138,12 +144,12 @@ function transcript() {
   const groups = {};
   let group = null;
   let id = 0;
-  const call = (kind, name, input, result, meta) => {
+  const call = (kind, name, input, result, meta, extra = {}) => {
     const t = `toolu_${group}${id++}`;
     asst([{ type: "tool_use", id: t, name, input }]);
     user(
       [{ type: "tool_result", tool_use_id: t, ...result }],
-      meta ? { tool_result_meta: [{ id: t, ...meta }] } : {},
+      meta ? { tool_result_meta: [{ id: t, ...meta }], ...extra } : extra,
     );
     groups[group].push({ id: t, kind });
   };
@@ -262,6 +268,103 @@ function transcript() {
     "Read",
     { file_path: "/repo/missing.ts" },
     err("<tool_use_error>File does not exist.</tool_use_error>"),
+  );
+  // Failures the look reads in a result that is no error.
+  say("Fourth zqfourth.");
+  open("E");
+  call(
+    "",
+    "Bash",
+    { command: "npm run build", description: "Build" },
+    ok("built"),
+  );
+  call(
+    "failed",
+    "Bash",
+    { command: "npm run test:ci", description: "Test" },
+    ok("Tests: 3 failed, 12 passed"),
+    null,
+    {
+      tool_use_result: {
+        stdout: "Tests: 3 failed, 12 passed",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+        hiddenRunFailure: "tests",
+      },
+    },
+  );
+  call(
+    "failed",
+    "WebFetch",
+    { url: "https://example.com/gone", prompt: "Read it" },
+    ok("The server returned HTTP 404 Not Found."),
+    null,
+    {
+      tool_use_result: {
+        bytes: 0,
+        code: 404,
+        codeText: "Not Found",
+        result: "The server returned HTTP 404 Not Found.",
+        durationMs: 5,
+        url: "https://example.com/gone",
+      },
+    },
+  );
+  call("", "Read", { file_path: "/repo/src/c.ts" }, ok("     1\tc"));
+  call(
+    "failed",
+    "WebSearch",
+    { query: "zqsearch" },
+    ok(
+      'Web search results for query: "zqsearch"\n\nWeb search error: unavailable',
+    ),
+  );
+  // A background command, reported failed after its group.
+  say("Fifth zqfifth.");
+  open("F");
+  call(
+    "",
+    "Bash",
+    { command: "npm ci", description: "Install" },
+    ok("added 12 packages"),
+  );
+  const task = { id: "bg_f1", out: "/tmp/bg_f1.output" };
+  call(
+    "failed",
+    "Bash",
+    {
+      command: "npm run e2e",
+      description: "End to end",
+      run_in_background: true,
+    },
+    ok(
+      `Command running in background with ID: ${task.id}. Output is being written to: ${task.out}`,
+    ),
+    null,
+    {
+      tool_use_result: {
+        stdout: "",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+        noOutputExpected: false,
+        backgroundTaskId: task.id,
+        backgroundOutputPath: task.out,
+      },
+    },
+  );
+  call("", "Read", { file_path: "/repo/src/d.ts" }, ok("     1\td"));
+  say("Started zqstarted.");
+  user(
+    `<task-notification>
+<task-id>${task.id}</task-id>
+<tool-use-id>${groups.F[1].id}</tool-use-id>
+<output-file>${task.out}</output-file>
+<status>failed</status>
+<summary>Background command "End to end" failed with exit code 1</summary>
+</task-notification>`,
+    { origin: { kind: "task-notification" } },
   );
   say("Final zqfinal, zqboth.");
   return { msgs, groups };
@@ -495,6 +598,7 @@ export async function run(ctx) {
     return false;
 
   const { msgs, groups } = transcript();
+  const GROUPS = Object.keys(groups);
   const ids = (g, kinds) =>
     groups[g].filter((c) => kinds.includes(c.kind)).map((c) => c.id);
   let mode = "native";
@@ -608,14 +712,21 @@ export async function run(ctx) {
     if (!check("patched: the session boots", await boot())) return false;
     check(
       "patched: a row per group",
-      (await ev(`__gc.count()`)) === 4,
+      (await ev(`__gc.count()`)) === GROUPS.length,
       await ev(`__gc.count()`),
     );
-    const want = [["failed", "blocked"], [], ["failed", "blocked"], ["failed"]];
-    for (let i = 0; i < 4; i++) {
+    const want = [
+      ["failed", "blocked"],
+      [],
+      ["failed", "blocked"],
+      ["failed"],
+      ["failed"],
+      ["failed"],
+    ];
+    for (const [i, g] of GROUPS.entries()) {
       const got = await ev(`__gc.kinds(${i})`);
       check(
-        `chips: group ${"ABCD"[i]} carries ${want[i].join(" and ") || "none"}`,
+        `chips: group ${g} carries ${want[i].join(" and ") || "none"}`,
         same(got, want[i]),
         J(got),
       );
@@ -695,11 +806,7 @@ export async function run(ctx) {
     );
 
     // Each group's chips show as many calls as its counts say.
-    for (const [i, g] of [
-      [0, "A"],
-      [2, "C"],
-      [3, "D"],
-    ]) {
+    for (const [i, g] of GROUPS.entries()) {
       for (const kind of await ev(`__gc.kinds(${i})`)) {
         await click(i, kind);
         const shown = await ev(`__gc.shown(${i})`);
@@ -853,14 +960,14 @@ export async function run(ctx) {
     await answer("toolu_L0", "ok", false);
     await ask("toolu_L1", "Bash", { command: "false", description: "Fail" });
     await answer("toolu_L1", "Exit code 1", true);
-    const L = 4;
+    const L = GROUPS.length;
     check(
       "live: the live group's row carries a Show Failed chip",
       await until(
-        `__gc.count() === 5 && __gc.kinds(${L}).join() === "failed"`,
+        `__gc.count() === ${L + 1} && __gc.kinds(${L}).join() === "failed"`,
         4000,
       ),
-      J(await ev(`__gc.count() === 5 && __gc.kinds(${L})`)),
+      J(await ev(`__gc.count() === ${L + 1} && __gc.kinds(${L})`)),
     );
     await click(L, "failed");
     check(
@@ -932,6 +1039,98 @@ export async function run(ctx) {
       J(await ev(`__gc.shown(${L})`)),
     );
     await ctx.shot("live");
+
+    // A next turn, with a background command that fails while the group it
+    // belongs to runs on.
+    const M = L + 1;
+    await io({
+      type: "user",
+      ...stamp(),
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "Go on zqnext." }],
+      },
+    });
+    const bg = { id: "bg_m1", out: "/tmp/bg_m1.output" };
+    const tasks = (list) =>
+      io({
+        type: "system",
+        subtype: "background_tasks_changed",
+        ...stamp(),
+        tasks: list,
+      });
+    await ask("toolu_M0", "Bash", { command: "ls", description: "List" });
+    await answer("toolu_M0", "a.ts", false);
+    await ask("toolu_M1", "Bash", {
+      command: "npm run watch",
+      description: "Watch",
+      run_in_background: true,
+    });
+    await io({
+      type: "system",
+      subtype: "task_started",
+      ...stamp(),
+      task_id: bg.id,
+      tool_use_id: "toolu_M1",
+      description: "Watch",
+      task_type: "local_bash",
+      is_backgrounded: true,
+    });
+    await tasks([
+      { task_id: bg.id, task_type: "local_bash", description: "Watch" },
+    ]);
+    await io({
+      type: "user",
+      ...stamp(),
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_M1",
+            content: `Command running in background with ID: ${bg.id}. Output is being written to: ${bg.out}`,
+            is_error: false,
+          },
+        ],
+      },
+      tool_use_result: {
+        stdout: "",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+        noOutputExpected: false,
+        backgroundTaskId: bg.id,
+        backgroundOutputPath: bg.out,
+      },
+    });
+    await ask("toolu_M2", "Bash", { command: "pwd", description: "Where" });
+    await answer("toolu_M2", "/repo", false);
+    await io({
+      type: "system",
+      subtype: "task_notification",
+      ...stamp(),
+      task_id: bg.id,
+      tool_use_id: "toolu_M1",
+      status: "failed",
+      output_file: bg.out,
+      summary: 'Background command "Watch" failed with exit code 1',
+    });
+    await tasks([]);
+    check(
+      "live: a background command that fails brings its group a Show Failed chip",
+      await until(
+        `__gc.count() === ${M + 1} && __gc.kinds(${M}).join() === "failed"`,
+        4000,
+      ),
+      J(await ev(`[__gc.count(), __gc.kinds(${M})]`)),
+    );
+    await click(M, "failed");
+    check(
+      "live: Show Failed opens that group to just the background command",
+      same(await ev(`__gc.shown(${M})`), ["toolu_M1"]) &&
+        (await ev(`__gc.calls(${M})`)) === 3,
+      `${J(await ev(`__gc.shown(${M})`))} of ${await ev(`__gc.calls(${M})`)}`,
+    );
 
     // Find: Search Folded Content takes a folded call for folded content.
     mode = "find";

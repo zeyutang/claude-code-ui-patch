@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Cmd+W (Ctrl+W on Windows and Linux) in the secondary side bar hides the side bar instead of closing an editor tab, from Claude Code's chat and from the views VS Code draws there (always applied).
-- `newLook.chatToolGroupStatusChips` labels its chips Show Failed and Show Blocked.
+- With `newLook.chatToolGroupStatusChips` on:
+  - the chips read Show Failed and Show Blocked
+  - Show Failed also shows just the failed calls where a failure came without an error, such as a web page answering 404, tests failing in a command that itself succeeded, or a background command failing later, instead of opening the whole group
 - In the new look, the find bar's block ruler (`newLook.chatFindBar`) sits just left of the conversation instead of running through its text.
 - `newLook.chatSuggestedTaskStartsInSideBar` starts a suggested task in the side bar chat when you press its Start session button there, instead of in a new editor tab.
 - The status bar item turns red while a setting in use can't apply on this Claude Code version.

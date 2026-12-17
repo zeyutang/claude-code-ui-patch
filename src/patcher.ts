@@ -23714,18 +23714,25 @@ export function cacheTimeWebview(
 //
 // A chip shows the calls its count is made of: each call of the group's
 // record (the fold its row is drawn from, as the find bar reads it), by the
-// look's own per-call status, the function the counts come from. Its site,
-// found by structure (src/derive.ts): the one function declaration taking
+// look's own two verdicts, which the counts add up. The first is its per-call
+// status, for a call that came back with an error. Its site, found by
+// structure (src/derive.ts): the one function declaration taking
 // `{name, result}` that returns "failed", "blocked" and "stopped", in
-// statement position. One fragment after it,
+// statement position. A fragment after it,
 // /*ccup:foldChipsOf*/.../*ccup:foldChipsOfEnd*/, hands it to the page as
 // `globalThis.__ccupFoldStatus`. So a call stopped by a failed parallel call,
 // which the count takes as failed while its pill says Stopped, shows under
-// Failed, and a failure the count adds later (a background task's) has no
-// call to show, so a chip matching no call leaves the group open whole. The
-// look draws an open group's calls as the row's siblings up to its Collapse
-// row, each marked data-in-fold and carrying its call's id (data-row-id) and
-// its message's uuid (data-bookmark-uuid). The chips fold the others as the
+// Failed. The second is the tally the row is given as `later`, for a call
+// that came back without one: a failure the look reads in its result (a web
+// page answered with an error, a test run or a pipe that succeeded over a
+// failure), and what became of the background task or agent it started. The
+// tally counts those verdicts out of an array with one per call, then drops
+// the array, so a second fragment has it keep them by call id
+// (`ccupCalls`), and the engine reads them in the props beside the record. A
+// chip matching no call would leave the group open whole. The look draws an
+// open group's calls as the row's siblings up to its Collapse row,
+// each marked data-in-fold and carrying its call's id (data-row-id) and its
+// message's uuid (data-bookmark-uuid). The chips fold the others as the
 // look folds a tool's output, hidden until found, marked data-ccup-fold-off,
 // which the look's own row bookkeeping does not watch, and drawn as a box of
 // no height where the call stands, so the calls around it keep their places.
@@ -23803,6 +23810,57 @@ function foldChipsStatusFind(
     while (i >= 0 && /\s/.test(c[i])) i--;
     if (i >= 0 && !";{}".includes(c[i])) continue;
     found.push({ unit: fn, name, end: fn.end });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+// The tally the row's counts add to the status function's (`later`): the one
+// function whose returned object counts running, failed and stopped out of an
+// array of verdicts, each worked out from a call of the group in order
+// (`<verdicts>=<calls>.map(({id,name,result})=>...)`, "failed" among them).
+// Its unit and the insertion that has the object keep those verdicts by call
+// id, or null.
+const FOLD_CHIPS_TALLY = "hasWorkingAgent:";
+const FOLD_CHIPS_TALLY_REACH = 1500;
+function foldChipsTallyFind(c: string): { unit: N; edit: Edit } | null {
+  const found: { unit: N; edit: Edit }[] = [];
+  for (const fn of unitsWith(
+    c,
+    FOLD_CHIPS_TALLY,
+    "function",
+    isFn,
+    FOLD_CHIPS_TALLY_REACH,
+  )) {
+    const body: N[] = fn.body.type === "BlockStatement" ? fn.body.body : [];
+    const last = body[body.length - 1];
+    const tally = last?.type === "ReturnStatement" ? last.argument : null;
+    if (!hasKeys(tally, ["running", "failed", "stopped"])) continue;
+    const count = propOf(tally, "failed")!.value;
+    const verdicts =
+      count.type === "CallExpression" ? idName(count.arguments[0]) : null;
+    const decls = body
+      .filter((s) => s.type === "VariableDeclaration")
+      .flatMap((s) => s.declarations as N[])
+      .filter((d) => verdicts !== null && idName(d.id) === verdicts);
+    const map = decls.length === 1 ? decls[0].init : null;
+    if (map?.type !== "CallExpression" || memberProp(map.callee) !== "map")
+      continue;
+    const each = map.arguments.length === 1 ? map.arguments[0] : null;
+    if (!each || !isFn(each) || !hasKeys(each.params[0], ["id", "result"]))
+      continue;
+    let says = false;
+    walk(each, (n) => {
+      if (isStr(n, "failed")) says = true;
+    });
+    if (!says) continue;
+    const { start, end } = map.callee.object;
+    found.push({
+      unit: fn,
+      edit: appendProp(
+        tally,
+        `ccupCalls:new Map(${c.slice(start, end)}.map((ccupC,ccupI)=>[ccupC.id,${verdicts}[ccupI]]))`,
+      ),
+    });
   }
   return found.length === 1 ? found[0] : null;
 }
@@ -23913,9 +23971,10 @@ function ccupFoldChipsWebview(cfg: {
     // the group came, until the group shows open.
     const chips = new Map<any, { on: Set<string>; since: number }>();
     let fiberKey = "";
-    // The record a row is drawn from, the props of a component within four
-    // steps up from the row's own fiber.
-    const fold = (row: any): any => {
+    // The props of the component a row is drawn from, within four steps up
+    // from the row's own fiber: its record (`fold`) and the tally of its
+    // later verdicts (`later`).
+    const propsOf = (row: any): any => {
       try {
         if (!fiberKey || !(fiberKey in row)) {
           fiberKey =
@@ -23925,7 +23984,7 @@ function ccupFoldChipsWebview(cfg: {
         let f = fiberKey ? row[fiberKey] : null;
         for (let i = 0; f && i < 4; i++, f = f.return) {
           const p = f.memoizedProps;
-          if (p && p.fold && Array.isArray(p.fold.messages)) return p.fold;
+          if (p && p.fold && Array.isArray(p.fold.messages)) return p;
         }
       } catch {
         // no record: the row keys its own chips
@@ -23933,7 +23992,7 @@ function ccupFoldChipsWebview(cfg: {
       return null;
     };
     const keyOf = (row: any): any => {
-      const f = fold(row);
+      const f = propsOf(row)?.fold;
       return f && typeof f.key === "string" ? f.key : row;
     };
     // The chips a row's label calls for: a count marked failed, and one
@@ -24042,12 +24101,13 @@ function ccupFoldChipsWebview(cfg: {
     // The calls of an open group its pressed chips leave out, into `hide`:
     // none when the status function is out of reach or no call matches.
     const leaveOut = (row: any, c: any, hide: Set<any>): void => {
-      const f = fold(row);
+      const p = propsOf(row);
       const status = g.__ccupFoldStatus;
-      if (!f || typeof status !== "function") return;
+      if (!p || typeof status !== "function") return;
+      const later = p.later && p.later.ccupCalls;
       const ids = new Set<string>();
       const uuids = new Set<string>();
-      for (const m of f.messages) {
+      for (const m of p.fold.messages) {
         const msg = m && m.msg;
         if (!msg || msg.hiddenFromChat || msg.isEmpty) continue;
         if (!Array.isArray(msg.content)) continue;
@@ -24059,7 +24119,12 @@ function ccupFoldChipsWebview(cfg: {
           try {
             const result =
               r && typeof r.peek === "function" ? r.peek() : r && r.value;
-            s = status({ id: call.id, name: call.name, result });
+            // A failure that came later never came back as an error, so the
+            // two verdicts never both speak of one call.
+            s =
+              later && later.get(call.id) === "failed"
+                ? "failed"
+                : status({ id: call.id, name: call.name, result });
           } catch {
             s = undefined;
           }
@@ -24177,15 +24242,21 @@ const foldChipsBuild = memoLast(
   (native: string): { out: string; block: string } | null => {
     if (!FOLD_CHIPS_NEEDS.every((s) => native.includes(s))) return null;
     const site = foldChipsStatusFind(native);
-    if (!site) return null;
+    const tally = foldChipsTallyFind(native);
+    if (!site || !tally) return null;
     const edits = [
-      {
-        pos: site.end,
-        text: `${FOLD_CHIPS_OF}globalThis.__ccupFoldStatus=${site.name};${FOLD_CHIPS_OF_END}`,
-      },
-    ];
+      { pos: site.end, text: `globalThis.__ccupFoldStatus=${site.name};` },
+      tally.edit,
+    ].map((e) => ({
+      pos: e.pos,
+      text: `${FOLD_CHIPS_OF}${e.text}${FOLD_CHIPS_OF_END}`,
+    }));
     const out = applyEdits(native, edits);
-    if (!unitsReparse(out, edits, [[site.unit, isFn]])) return null;
+    const units: [N, (n: N) => boolean][] = [
+      [site.unit, isFn],
+      [tally.unit, isFn],
+    ];
+    if (!unitsReparse(out, edits, units)) return null;
     const pill = foldChipsPill(native);
     const cfg = { ...pill, css: foldChipsCss(pill.pill) };
     const block =

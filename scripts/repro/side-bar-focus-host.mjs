@@ -458,6 +458,16 @@ const cases = [
     },
     false,
   ],
+  [
+    "the Agents view's chat holds focus, were it drawn in the bar",
+    { ...chat, [KEY]: false, auxiliaryBarFocus: true, inAgentsChatPart: true },
+    false,
+  ],
+  [
+    "the Agents view's chat holds focus, the key left set",
+    { ...chat, editorAreaFocus: true, inAgentsChatPart: true },
+    false,
+  ],
   ["nothing of Claude Code's holds focus", { ...chat, [KEY]: false }, false],
 ];
 for (const [name, state, want] of cases) {

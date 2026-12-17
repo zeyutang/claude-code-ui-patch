@@ -7334,7 +7334,11 @@ export function revealIfOpenHost(host: string): string | null {
 // area, the primary side bar and the panel holding it, so a key that a lost
 // report left set never takes Cmd+W from them. Another extension's webview
 // view in the bar is an overlay like the chat, which reports its focus to
-// nothing VS Code reads, so Cmd+W there stays native.
+// nothing VS Code reads, so Cmd+W there stays native. Nor does the binding
+// ever take the Cmd+W of VS Code's Agents view chat (inAgentsChatPart),
+// which closes that chat: VS Code 1.151 draws it in a part of its own
+// (workbench.parts.chat), not in the bar, and the test keeps it so if the
+// chat ever moves into the bar.
 //
 // The page reports its focus to the host (2.1.348 on): the request
 // webview_focused as its window takes focus or a card in it is clicked, and

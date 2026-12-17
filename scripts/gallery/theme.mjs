@@ -125,6 +125,11 @@ const COLORS = {
   "toolbar-hoverBackground": "#5a5d5e50",
   "tree-indentGuidesStroke": "#585858",
   "widget-shadow": "rgba(0,0,0,.36)",
+  // What the configuration panel reads besides.
+  "editorError-foreground": "#F14C4C",
+  "editorWarning-foreground": "#CCA700",
+  "statusBarItem-warningBackground": "#7a6400",
+  "tree-tableOddRowsBackground": "rgba(204,204,204,.04)",
 };
 
 // What Claude Code's host answers get_code_colors with under that theme: each
@@ -166,11 +171,17 @@ export const CODE_FONT = "Fira Code";
 export const CHAT_PX = 15.25;
 export const CODE_PX = 12; // chat.editor.fontSize's default
 
-// The patch's settings for the gallery, the new look's whole set.
+// The settings the gallery shows: the VS Code ones the patch and its panel
+// read, and both looks' sets, every setting the new look takes and the old
+// look's as the configuration panel figure shows them.
 const NEW = "claudeCodeUiPatch.newLook";
+const OLD = "claudeCodeUiPatch";
 export const SETTINGS = {
   "workbench.experimental.modernUI": true,
   "window.density.layout": "default",
+  "chat.fontSize": CHAT_PX,
+  "claudeCode.newLook": true,
+  "claudeCode.useCtrlEnterToSend": true,
   [`${NEW}.chatHistoryFontSizeEm`]: 1.14,
   [`${NEW}.chatHistoryFontFamily`]: REPLY_FONT,
   [`${NEW}.chatCodeFontSizeEm`]: 0.92,
@@ -189,6 +200,37 @@ export const SETTINGS = {
   [`${NEW}.effortSyncFix`]: true,
   [`${NEW}.planPreviewCommentInputCtrlEnterToSend`]: true,
   [`${NEW}.useCtrlEnterToSendEverywhere`]: true,
+  [`${OLD}.chatHistoryFontSize`]: 17.25,
+  [`${OLD}.chatHistoryFontFamily`]: REPLY_FONT,
+  [`${OLD}.chatHistoryBoldWeight`]: 700,
+  [`${OLD}.chatHistoryParagraphSpacing`]: 1.75,
+  [`${OLD}.chatInputHistoryFontSize`]: 13.25,
+  [`${OLD}.chatInputHistoryFontFamily`]: CODE_FONT,
+  [`${OLD}.chatCodeBlockFontSize`]: 14.25,
+  [`${OLD}.chatCodeInlineFontSize`]: 14.25,
+  [`${OLD}.codeFontFamily`]: CODE_FONT,
+  [`${OLD}.chatDiffCardFontSize`]: 13,
+  [`${OLD}.chatDiffCardLineNumbers`]: true,
+  [`${OLD}.chatMathFontSizeEm`]: 1.1,
+  [`${OLD}.planPreviewFontSize`]: 17,
+  [`${OLD}.planPreviewFontFamily`]: REPLY_FONT,
+  [`${OLD}.planPreviewCodeBlockFontSize`]: 14.25,
+  [`${OLD}.planPreviewCodeInlineFontSize`]: 14.75,
+  [`${OLD}.planPreviewCommentInputRows`]: 7,
+  [`${OLD}.chatFindBar`]: true,
+  [`${OLD}.chatInputCtrlUpDownToHistory`]: true,
+  [`${OLD}.chatInputMaxLines`]: 20,
+  [`${OLD}.chatPopupInputMaxLines`]: 15,
+  [`${OLD}.chatJumpToMessageButtons`]: true,
+  [`${OLD}.chatPromptHistoryButton`]: true,
+  [`${OLD}.chatRawMarkdownButton`]: true,
+  [`${OLD}.chatScrollToBottomDot`]: true,
+  [`${OLD}.chatSessionCards`]: true,
+  [`${OLD}.chatShowMoreAndLessAlign`]: "left",
+  [`${OLD}.chatPermissionCodeMatchChatCodeBlock`]: true,
+  [`${OLD}.chatPermissionCodeNoWrap`]: true,
+  [`${OLD}.planPreviewCommentInputCtrlEnterToSend`]: true,
+  [`${OLD}.useCtrlEnterToSendEverywhere`]: true,
 };
 
 // The page's styles ahead of Claude Code's own: VS Code's default webview

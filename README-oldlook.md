@@ -3,9 +3,9 @@
 [Claude Code UI Patch](README.md) keeps a set of patches for each look of Claude Code's chat, and this page holds the old look's: the look before Claude Code 2.1.333, and since then wherever the new look is off (`claudeCode.newLook`).
 [Using This UI Patch](README.md#using-this-ui-patch) and the [Caveats](README.md#caveats) both looks share are in the README.
 
-|                     Configuration Panel + Live Preview: Old Look                      |
-| :-----------------------------------------------------------------------------------: |
-| ![Configuration panel and live preview, old look tab](assets/img/webview-oldlook.png) |
+|                         Configuration Panel + Live Preview: Old Look                         |
+| :------------------------------------------------------------------------------------------: |
+| ![Configuration panel and live preview, old look tab](assets/img/gallery/panel-old-look.png) |
 
 ## What This Extension Patches
 

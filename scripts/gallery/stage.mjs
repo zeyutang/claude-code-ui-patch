@@ -11,7 +11,8 @@
 // ends is held at its start.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { pages } from "../repro/plan-preview.mjs";
 import { FIGURES } from "./figures.mjs";
 import {
@@ -147,13 +148,29 @@ const planPage = (host) =>
         `<script nonce="ccup">window.acquireVsCodeApi=()=>({postMessage(){},getState(){},setState(){}})</script></head>`,
     );
 
+// The configuration panel's page (render.mjs writes it), with VS Code's part
+// in place of its policy: the theme, and a stand-in API whose saved state
+// names the tab to show.
+const panelPage = (html, tab) =>
+  html
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "")
+    .replace(/<body([ >])/, `<body ${THEMED}$1`)
+    .replace(
+      "</head>",
+      () =>
+        `<style>${css()}html{background:var(--vscode-editor-background)}${STEADY}</style>` +
+        `<script>window.acquireVsCodeApi=()=>({getState:()=>({tab:${J(tab)}}),setState(){},postMessage(){}})</script></head>`,
+    );
+
 // Serves the two copies' webview files under /native/ and /patched/, the chat
-// at /chat, the plan at /plan, and the stage's own files from `extra`.
+// at /chat, the plan at /plan, the configuration panel at /panel?tab=<look>,
+// and the stage's own files from `extra`.
 async function serve(work) {
   let scene;
   const extra = new Map();
   const server = createServer((req, res) => {
-    const path = new URL(req.url, "http://x").pathname;
+    const url = new URL(req.url, "http://x");
+    const path = url.pathname;
     const send = (type, body) =>
       res
         .writeHead(200, { "content-type": type, "cache-control": "no-store" })
@@ -163,6 +180,14 @@ async function serve(work) {
       return send(
         "text/html",
         planPage(readFileSync(join(work, "patched", "extension.js"), "utf8")),
+      );
+    if (path === "/panel")
+      return send(
+        "text/html",
+        panelPage(
+          readFileSync(join(work, "panel.html"), "utf8"),
+          url.searchParams.get("tab"),
+        ),
       );
     if (extra.has(path)) return send(...extra.get(path));
     const [, form, ...rest] = path.split("/");
@@ -248,7 +273,7 @@ function driver(ctx, srv) {
   const open = async (path, ready) => {
     await ctx.cdp("Page.navigate", { url: srv.base + path });
     await until(
-      `document.readyState==="complete"&&location.pathname===${J(path)}&&${ready}`,
+      `document.readyState==="complete"&&location.pathname===${J(path.split("?")[0])}&&${ready}`,
       path,
     );
   };
@@ -294,6 +319,19 @@ function driver(ctx, srv) {
       ])
         await ev(`window.postMessage(${J(m)},"*")`);
       await ctx.sleep(400);
+    },
+    // The configuration panel showing a look's tab, `width` wide and as tall as
+    // its content.
+    async panel(tab, width) {
+      await size(width, 400);
+      await open(`/panel?tab=${tab}`, `!!document.querySelector(".look-pane")`);
+      await ev("document.fonts.ready.then(()=>0)");
+      const height = await ev(
+        "Math.ceil(document.documentElement.scrollHeight)",
+      );
+      await size(width, height);
+      await ctx.sleep(300);
+      return k.clip({ x: 0, y: 0, w: width, h: height });
     },
     async move(p) {
       await mouse("mouseMoved", p);
@@ -380,6 +418,10 @@ font:500 12.5px/18px -apple-system,BlinkMacSystemFont,sans-serif;color:#9d9d9d}
 kbd{font:600 11.5px/16px -apple-system,BlinkMacSystemFont,sans-serif;color:#ddd;background:#2a2a2a;border:1px solid #444;border-bottom-width:2px;border-radius:5px;padding:1px 6px}
 .view{position:relative;border:1px solid #333;border-radius:8px;overflow:hidden}.view>img{display:block}
 .mark{position:absolute;border:1.5px solid #d97757;border-radius:8px;box-shadow:0 0 0 3px rgba(217,119,87,.18)}
+.tabbar{display:flex;height:35px;background:#181818;border-bottom:1px solid #2b2b2b;font:13px/35px -apple-system,BlinkMacSystemFont,sans-serif}
+.tabbar .tab{display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:#1f1f1f;color:#fff;border-right:1px solid #2b2b2b;margin-bottom:-1px}
+.tabbar .tab img{width:16px;height:16px}.tabbar svg{display:block}
+.tabbar .actions{margin-left:auto;display:flex;align-items:center;gap:6px;padding:0 10px}
 .pointer{position:absolute;width:20px;height:20px;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.55))}
 .window{display:flex;width:100%;height:100%;background:#1f1f1f;font:11.5px/18px -apple-system,BlinkMacSystemFont,sans-serif;color:#9d9d9d}
 .group{flex:1;min-width:0;border-right:1px solid #2b2b2b}
@@ -391,6 +433,14 @@ kbd{font:600 11.5px/16px -apple-system,BlinkMacSystemFont,sans-serif;color:#ddd;
 .group pre{margin:8px 0 0 12px;font:10.5px/17px "${CODE_FONT}",Menlo,monospace;color:#ccc;overflow:hidden}.group i{font-style:normal}
 .side{flex:none;width:160px;background:#181818}.side img{display:block;width:160px}
 .side.gone{width:150px;background:none;border:1.5px dashed #d97757;border-radius:6px;margin:5px}`;
+// An editor's tab row, its one tab the extension's panel.
+const ICON = (d) =>
+  `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="#cccccc" stroke-width="1.1">${d}</svg>`;
+export const TABBAR = (icon) =>
+  `<div class="tabbar"><span class="tab"><img src="${icon}">Claude Code UI Patch${ICON('<path d="M4.5 4.5l7 7m0-7l-7 7"/>')}</span>` +
+  `<span class="actions">${ICON('<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M8 2.5v11"/>')}` +
+  `${ICON('<circle cx="3.5" cy="8" r=".6" fill="#ccc"/><circle cx="8" cy="8" r=".6" fill="#ccc"/><circle cx="12.5" cy="8" r=".6" fill="#ccc"/>')}</span></div>`;
+export const TAB_ICON = "/stage/tab-icon.png";
 const POINTER = `<svg viewBox="0 0 20 20" width="20" height="20"><path d="M4 2.2v13.1l3.3-3.1 2.1 5 2.3-1-2.1-4.9h4.5z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
 // Sets a figure's panels on the stage and writes it as <name>.png. A panel is
@@ -453,6 +503,11 @@ const hasFont = (font) =>
 
 export async function run(ctx) {
   const srv = await serve(process.env.CCUP_GALLERY_WORK);
+  const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+  srv.extra.set(TAB_ICON, [
+    "image/png",
+    readFileSync(join(root, "tab-icon.png")),
+  ]);
   const k = driver(ctx, srv);
   let ok = true;
   try {

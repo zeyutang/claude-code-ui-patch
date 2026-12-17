@@ -1,7 +1,8 @@
-// The README gallery's figures (see render.mjs): what each one stages, and what
-// it shows of it. They share one mock conversation, a small HTTP client gaining
-// retries with backoff, and a figure's function gets the stage's driver and
-// returns its panels, top down.
+// The README's figures (see render.mjs), the configuration panel's and the
+// gallery's: what each one stages, and what it shows of it. The gallery's
+// share one mock conversation, a small HTTP client gaining retries with
+// backoff, and a figure's function gets the stage's driver and returns its
+// panels, top down.
 //
 // Some entries of the README's tree have no figure: what they change is a
 // motion, a moment, or a setting sent to the CLI, which a still cannot show
@@ -9,7 +10,7 @@
 // effortSyncFix), it depends on a VS Code setting most leave alone (editor
 // scrollbars), or Claude Code does it itself by now (untitled session stays,
 // session view on return).
-import { META } from "./stage.mjs";
+import { META, TABBAR, TAB_ICON } from "./stage.mjs";
 
 const NOW = Date.parse("2026-12-17T10:24:00");
 const W = 460; // a side bar's width, in CSS px, for every panel
@@ -327,9 +328,30 @@ const WINDOW = { x: 0, y: 0, w: W, h: 200 };
 const SIDE = { x: 0, y: 0, w: 320, h: 400 };
 const side = (src) => `<div class="side"><img src="${src}"></div>`;
 
+// The configuration panel on a look's tab, in its editor tab.
+async function panel(k, tab) {
+  const page = await k.panel(tab, 1100);
+  return {
+    panels: [
+      {
+        ...page,
+        h: page.h + 35,
+        draw: (place) =>
+          TABBAR(TAB_ICON) +
+          `<img src="${place(page)}" width="${page.w}" height="${page.h}">`,
+      },
+    ],
+  };
+}
+
 // --- The figures ---
 
 export const FIGURES = {
+  // The configuration panel
+
+  "panel-new-look": (k) => panel(k, "new"),
+  "panel-old-look": (k) => panel(k, "old"),
+
   // Chat Panel and Tab
 
   "reply-type": async (k) => {

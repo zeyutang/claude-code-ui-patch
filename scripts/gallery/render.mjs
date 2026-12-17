@@ -1,6 +1,7 @@
-// Renders the README's gallery, assets/img/gallery/<figure>.png: what each
-// entry of the new look's set does, on Claude Code's own webview with mock
-// content, the native form beside the patched one where the two differ.
+// Renders the README's figures, assets/img/gallery/<figure>.png: the
+// configuration panel on each look's tab, and the gallery of what each entry of
+// the new look's set does, on Claude Code's own webview with mock content, the
+// native form beside the patched one where the two differ.
 //
 //   npm run compile && npm run gallery
 //   npm run gallery -- find-bar,heredoc
@@ -12,8 +13,10 @@
 // ~/.vscode/extensions, or from $CCUP_BUNDLE (a webview directory). The install
 // is only read: the render works on two copies in the system temp dir, one
 // restored to its native text and one as an apply writes it under the gallery's
-// settings (theme.mjs). The figures (figures.mjs) then run on their stage
-// (stage.mjs) through scripts/cdp-driver.mjs, a few browsers at a time.
+// settings (theme.mjs). The configuration panel's page comes from the panel's
+// own code, for a patcher that sees only the patched copy. The figures
+// (figures.mjs) then run on their stage (stage.mjs) through
+// scripts/cdp-driver.mjs, each in a browser of its own, a few at a time.
 //
 // Dev-only tooling: git-tracked, excluded from the VSIX via .vscodeignore
 // (scripts/**). It exercises out/patcher.js, so compile first if src/ has moved
@@ -26,6 +29,8 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -39,10 +44,10 @@ const OUT =
   process.env.CCUP_GALLERY_OUT ?? join(ROOT, "assets", "img", "gallery");
 const BROWSERS = 4;
 
-// The compiled patcher, with a vscode stand-in that reads settings out of
-// `config`.
+// The compiled patcher and panel, with a vscode stand-in that reads settings
+// out of `config`.
 const config = {};
-function loadPatcher() {
+function loadModules() {
   const conf = (ns) => ({
     get: (key, dflt) => config[ns ? `${ns}.${key}` : key] ?? dflt,
     inspect: (key) => ({ globalValue: config[ns ? `${ns}.${key}` : key] }),
@@ -55,7 +60,10 @@ function loadPatcher() {
       ? { workspace: { getConfiguration: conf } }
       : load(request, ...rest);
   try {
-    return require(join(ROOT, "out", "patcher.js"));
+    return {
+      P: require(join(ROOT, "out", "patcher.js")),
+      panel: require(join(ROOT, "out", "panel.js")),
+    };
   } finally {
     Module._load = load;
   }
@@ -72,12 +80,11 @@ function installDir() {
 }
 
 // The install's two copies, under <work>/native and <work>/patched.
-function copyInstall(work) {
+function copyInstall(work, P) {
   const dir = installDir();
   const version = basename(dir).match(/claude-code-([\d.]+)/)?.[1] ?? "0";
   if (!existsSync(join(dir, "webview", "newLook.css")))
     throw new Error(`Claude Code ${version} has no new look`);
-  const P = loadPatcher();
   P.initMathAssets(ROOT);
   P.initFindKeys(join(work, "no-keybindings.json"));
   for (const form of ["native", "patched"]) {
@@ -93,6 +100,42 @@ function copyInstall(work) {
   return version;
 }
 
+// The configuration panel's page as the panel builds it, at <work>/panel.html.
+// Its patcher finds the patched copy alone: a stand-in context whose extension
+// sits in a folder holding just that copy, so the patcher's own scan and
+// analysis run on it (a Patcher constructed on the live install could apply
+// to it). The snapshot it takes is what the panel shows.
+function writePanelPage(work, version, { P, panel }) {
+  const base = join(work, "extensions");
+  mkdirSync(base);
+  symlinkSync(
+    join(work, "patched"),
+    join(base, `anthropic.claude-code-${version}-darwin-arm64`),
+  );
+  const kept = new Map();
+  const context = {
+    extensionUri: { fsPath: join(base, "zeyutang.claude-code-ui-patch") },
+    globalState: {
+      get: (key) => kept.get(key),
+      update: async (key, value) => void kept.set(key, value),
+      keys: () => [...kept.keys()],
+    },
+  };
+  const patcher = Object.assign(Object.create(P.Patcher.prototype), {
+    context,
+    pendingReload: new Set(),
+    activationPx: new Map(),
+    lateIds: new Set(),
+    stockCapture: {},
+    emitter: { fire() {} },
+  });
+  patcher.refresh();
+  const page = Object.assign(Object.create(panel.PatchPanel.prototype), {
+    panel: { webview: { cspSource: "'self'" } },
+  });
+  writeFileSync(join(work, "panel.html"), page.html(patcher.snapshot()));
+}
+
 const wanted = process.argv[2]?.split(",") ?? Object.keys(FIGURES);
 const unknown = wanted.filter((name) => !(name in FIGURES));
 if (unknown.length) {
@@ -104,31 +147,33 @@ if (unknown.length) {
 const work = mkdtempSync(join(tmpdir(), "ccup-gallery-"));
 let ok = true;
 try {
-  console.log(`Claude Code ${copyInstall(work)}`);
-  const shares = Array.from(
-    { length: Math.min(BROWSERS, wanted.length) },
-    (_, i) => wanted.filter((_, j) => j % BROWSERS === i),
-  );
-  const codes = await Promise.all(
-    shares.map(
-      (names) =>
-        new Promise((done) => {
-          const args = [
-            join(ROOT, "scripts", "cdp-driver.mjs"),
-            join(ROOT, "scripts", "gallery", "stage.mjs"),
-          ];
-          const env = {
-            ...process.env,
-            CCUP_GALLERY_WORK: work,
-            CCUP_GALLERY_FIGURES: names.join(","),
-            CCUP_GALLERY_OUT: OUT,
-          };
-          spawn(process.execPath, args, { env, stdio: "inherit" }).on(
-            "exit",
-            done,
-          );
-        }),
-    ),
+  const modules = loadModules();
+  const version = copyInstall(work, modules.P);
+  writePanelPage(work, version, modules);
+  console.log(`Claude Code ${version}`);
+  // Each figure in a browser of its own, since a browser's glyph caches carry
+  // from one page to the next and a figure drawn after others can differ in
+  // its text's antialiasing.
+  const queue = [...wanted];
+  const codes = [];
+  const draw = (name) =>
+    new Promise((done) => {
+      const args = [
+        join(ROOT, "scripts", "cdp-driver.mjs"),
+        join(ROOT, "scripts", "gallery", "stage.mjs"),
+      ];
+      const env = {
+        ...process.env,
+        CCUP_GALLERY_WORK: work,
+        CCUP_GALLERY_FIGURES: name,
+        CCUP_GALLERY_OUT: OUT,
+      };
+      spawn(process.execPath, args, { env, stdio: "inherit" }).on("exit", done);
+    });
+  await Promise.all(
+    Array.from({ length: Math.min(BROWSERS, queue.length) }, async () => {
+      for (let name; (name = queue.shift());) codes.push(await draw(name));
+    }),
   );
   ok = codes.every((code) => code === 0);
 } finally {

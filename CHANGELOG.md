@@ -4,6 +4,7 @@
 
 - Cmd+W (Ctrl+W on Windows and Linux) in the secondary side bar hides the side bar instead of closing an editor tab, from Claude Code's chat and from the views VS Code draws there (always applied).
 - `newLook.chatToolGroupStatusChips` labels its chips Show Failed and Show Blocked.
+- In the new look, the find bar's block ruler (`newLook.chatFindBar`) sits just left of the conversation instead of running through its text.
 
 ## 1.9.0
 

@@ -17606,12 +17606,12 @@ export function sessionCardsLookWebview(
 //           lands on a block's first match in the count, its lowest, so next
 //           goes on through the block from there. A
 //           fixed ruler bar (the active-match highlight color, pinned to the
-//           user-message column's left gutter, tracked on scroll/resize/
-//           mutation) marks the block of the active match, so the eye finds
-//           the right block even when the highlight itself is not visible in
-//           place; it spans only the block's visible slice of the scrollport,
-//           clamped under the pinned sticky header rather than painting over
-//           it while the block scrolls beneath
+//           gutter left of the column the turns share, tracked on
+//           scroll/resize/mutation) marks the block of the active match, so
+//           the eye finds the right block even when the highlight itself is
+//           not visible in place; it spans only the block's visible slice of
+//           the scrollport, clamped under the pinned sticky header rather
+//           than painting over it while the block scrolls beneath
 //   rescan  a body MutationObserver (debounced, observing only while the bar
 //           is open) recomputes matches when the chat re-renders or streams,
 //           without scrolling. Records outside the transcript are dropped
@@ -18258,7 +18258,8 @@ function ccupFindBarWebview(): void {
     // The hash the classes of a long prompt's Show more module share, for
     // unfolding a prompt cut short; "" leaves prompts as they are.
     const EXP: string = cfg.exp || "";
-    // Ruler column reference: the user-message (or turn-header) left edge.
+    // The old look's ruler column reference: the user-message (or
+    // turn-header) left edge.
     let refEl: any = null;
     let umClass = "";
     let shClass = "";
@@ -20279,7 +20280,7 @@ function ccupFindBarWebview(): void {
 
     const isOpen = (): boolean => !!(bar && bar.hasAttribute("data-open"));
 
-    // Ruler: a slim fixed bar on the left edge of the active match's block,
+    // Ruler: a slim fixed bar in the gutter left of the active match's block,
     // clamped to the block's visible slice of the scrollport and tracked on
     // scroll/resize/mutation, so the right block stands out even when the
     // match highlight itself is clipped (a folded IN/OUT row) or tiny (an
@@ -20334,21 +20335,32 @@ function ccupFindBarWebview(): void {
         return;
       }
       ruler.style.display = "block";
-      // Fixed column: the bar's RIGHT edge sits just left of the user-message
-      // history's own left rule, so it always lives in one gutter instead of
-      // hugging whichever indentation the block happens to have; the width
-      // grows leftward from that edge.
-      if (!refEl || !refEl.isConnected) {
-        refEl =
-          (umClass && doc.querySelector("." + umClass)) ||
-          (shClass && doc.querySelector("." + shClass)) ||
-          null;
-      }
+      // Fixed column: the bar's RIGHT edge sits just left of the left edge of
+      // the column the turns share, so it always lives in one gutter instead
+      // of hugging whichever indentation the block happens to have; the
+      // width grows leftward from that edge. In the old look that edge is the
+      // user-message history's own left rule. The new look draws a prompt as
+      // a bubble on the right, whose left edge moves with its text (and so
+      // does the copy of a tall prompt it pins), so there the edge is the
+      // inner edge of the scroller's padding, which the look widens to
+      // center its column.
       let right;
-      if (refEl) right = refEl.getBoundingClientRect().left - 3;
-      else {
-        const root = container();
-        right = root ? root.getBoundingClientRect().left + 7 : 11;
+      const root = container();
+      if (root && doc.body.getAttribute("data-look") === "new") {
+        right =
+          root.getBoundingClientRect().left +
+          root.clientLeft +
+          (parseFloat(g.getComputedStyle(root).paddingLeft) || 0) -
+          3;
+      } else {
+        if (!refEl || !refEl.isConnected) {
+          refEl =
+            (umClass && doc.querySelector("." + umClass)) ||
+            (shClass && doc.querySelector("." + shClass)) ||
+            null;
+        }
+        if (refEl) right = refEl.getBoundingClientRect().left - 3;
+        else right = root ? root.getBoundingClientRect().left + 7 : 11;
       }
       ruler.style.left = Math.max(2, right - 7.5) + "px";
       ruler.style.top = top + "px";

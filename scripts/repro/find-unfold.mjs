@@ -36,6 +36,12 @@
 //            so Enter on whatever holds focus keeps stepping
 //   back     turning the toggle off again folds back what the search opened,
 //            then counts only what shows
+//   ruler    the ruler marking a landing's block keeps the gutter left of
+//            the column the turns share, its right edge 5.5px short of
+//            their left edge, at the scenario's width and in a view wide
+//            enough for the new look to center its column (that look draws
+//            a prompt as a bubble on the right and pins a narrower copy of
+//            a tall one, so neither edge is the column's)
 // The old look cuts a long output or file at a few lines with no way to
 // show more in place (a press opens it in an editor tab), so there the bar
 // shows the card and leaves the lines cut, as it does with the toggle off.
@@ -482,6 +488,17 @@ const PROBES = `(() => {
       }
       return -1;
     },
+    // The ruler against the column the turns share: its box, and the room
+    // between its right edge and the turns' left edge.
+    ruler() {
+      const el = document.querySelector(".ccup-find-ruler");
+      const turns = [...sc().querySelectorAll('[class^="turn_"]')];
+      if (!el || getComputedStyle(el).display === "none" || !turns.length)
+        return { shown: false, turns: turns.length };
+      const r = el.getBoundingClientRect();
+      const col = Math.min(...turns.map((t) => t.getBoundingClientRect().left));
+      return { shown: true, left: r.left, right: r.right, col, gap: col - r.right };
+    },
   };
 })()`;
 
@@ -829,6 +846,29 @@ export async function run(ctx) {
         J(await ev(`__fu.folds()`)) === J(base0),
         J(await ev(`__fu.folds()`)),
       );
+      // The ruler beside that landing keeps the gutter left of the column
+      // the turns share, its right edge as far short of their left edge as
+      // the engine sets it (a 3px step and 7.5px back, less its 5px width),
+      // here and in a view wide enough for the new look to center its
+      // column.
+      const metrics = (width) =>
+        ctx.cdp("Emulation.setDeviceMetricsOverride", {
+          ...ctx.viewport,
+          width,
+          deviceScaleFactor: 2,
+          mobile: false,
+        });
+      for (const width of [ctx.viewport.width, 1600]) {
+        if (width !== ctx.viewport.width) await metrics(width);
+        await ctx.sleep(400);
+        const ru = await ev(`__fu.ruler()`);
+        check(
+          `${look} ruler: ${width}px wide, the ruler keeps the gutter left of the column`,
+          ru.shown && Math.abs(ru.gap - 5.5) <= 0.5,
+          J(ru),
+        );
+      }
+      await metrics(ctx.viewport.width);
 
       // Focus view on: the tool steps fold into collapsed groups.
       if (

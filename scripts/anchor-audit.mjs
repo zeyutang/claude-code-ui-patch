@@ -291,8 +291,9 @@ const NATIVE_MARKERS = {
 // 2.1.332 dropped, and the compacted history's points for the view, of which
 // a build takes one set: the rows and the decision swap before the chat made
 // a compaction row of a loaded summary itself (2.1.332), the decision's
-// refinement and the row's details since. Keyed by point id; add an entry
-// whenever a point gains an inert hook.
+// refinement and the row's details since, and the side bar chat's focus key,
+// which follows the page's blur report (2.1.348 on). Keyed by point id; add
+// an entry whenever a point gains an inert hook.
 const INERT_MARKERS = {
   // The end marker is the host half's too, which its own markers account for.
   compactStitch: ["/*ccup:cst:row*/", "/*ccup:cst:tail*/", "/*ccup:cstEnd*/"],
@@ -350,6 +351,7 @@ const INERT_MARKERS = {
     "/*ccup:adis:close*/",
     "/*ccup:adisEnd*/",
   ],
+  sideBarFocus: ["/*ccup:sideBarFocus*/", "/*ccup:sideBarFocusEnd*/"],
 };
 // The markers a point's per-file entries share (see MONACO_JS in the
 // patcher): owed while one entry has them to write, and exempt only once

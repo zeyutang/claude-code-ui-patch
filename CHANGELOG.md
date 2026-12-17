@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Cmd+W (Ctrl+W on Windows and Linux) with Claude Code focused in the secondary side bar hides the side bar instead of closing an editor tab (always applied).
+
 ## 1.9.0
 
 - `newLook.chatToolGroupStatusChips` shows Failed and Blocked chips on a Focus view group's row, each opening the group to just those calls, in their order.

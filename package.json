@@ -43,6 +43,14 @@
         "title": "Claude Code UI Patch: Open Panel"
       }
     ],
+    "keybindings": [
+      {
+        "command": "workbench.action.closeAuxiliaryBar",
+        "key": "ctrl+w",
+        "mac": "cmd+w",
+        "when": "activeAuxiliary == 'workbench.view.extension.claude-sidebar-secondary' && auxiliaryBarVisible && !auxiliaryBarMaximized && (auxiliaryBarFocus || claudeCodeUiPatch.sideBarChatFocus && !editorAreaFocus && !sideBarFocus && !panelFocus)"
+      }
+    ],
     "configuration": [
       {
         "title": "Old Look",

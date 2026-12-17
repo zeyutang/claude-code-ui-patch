@@ -90,6 +90,8 @@ Always applied                         # no setting; installing this patch is th
    ├── compacted history               # a reopened session shows its turns from before compactions
    ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
    ├── file link reveal                # a file link goes to the file's open tab in any group
+   ├── side bar Cmd/Ctrl+W             # with Claude Code focused in the secondary side bar, hides
+   │                                   #   that bar instead of closing an editor tab
    ├── shell here-documents            # shell code blocks: a here-document's body reads as text
    ├── sticky copy button              # a code block's copy button stays in view as it scrolls
    ├── banner dismissal                # a dismissed banner stays away until the window reloads
@@ -194,6 +196,8 @@ Always applied                         # no setting; installing this patch is th
    ├── compacted history               # a reopened session shows its turns from before compactions
    ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note
    ├── file link reveal                # a file link goes to the file's open tab in any group
+   ├── side bar Cmd/Ctrl+W             # with Claude Code focused in the secondary side bar, hides
+   │                                   #   that bar instead of closing an editor tab
    ├── shell here-documents            # shell code blocks: a here-document's body reads as text
    ├── sticky copy button              # a code block's copy button stays in view as it scrolls
    ├── banner dismissal                # a dismissed banner stays away until the window reloads
@@ -250,3 +254,5 @@ This extension works with that setup and can itself stay in the default host.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
 - Last turn delete in the old look's prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.
+- Cmd/Ctrl+W hides the secondary side bar from Claude Code's chat on Claude Code 2.1.348 and later, and from the bar's own title and tabs while Claude Code shows there on any version.
+  It is listed as Hide Secondary Side Bar in Keyboard Shortcuts, where you can remove it to keep VS Code's own Cmd/Ctrl+W.

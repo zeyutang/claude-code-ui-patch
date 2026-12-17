@@ -185,6 +185,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "bookmarkNote",
   "bookmarkNoteHost",
   "revealIfOpen",
+  "sideBarFocus",
   "heredoc",
   "heredocMonaco",
   "copyFitCss",
@@ -7311,6 +7312,169 @@ function revealIfOpenPatch(native: string): string | null {
 export function revealIfOpenHost(host: string): string | null {
   return rioBuild(host.replace(RIO_FRAG_RE, ""));
 }
+
+// ---------------------------------------------------------------------------
+// Side bar chat focus (always on, host): Cmd+W (Ctrl+W on Windows and Linux)
+// in Claude Code's chat in the secondary side bar hides the side bar, where
+// natively it closes the active editor's tab, or the window when no editor is
+// open. A webview view's page sits in an overlay above the workbench, outside
+// every part, and its frame is claimed with no scoped context of the view's,
+// so while the page holds the keyboard nothing in the workbench's context
+// says where focus is (auxiliaryBarFocus and editorAreaFocus read false and
+// focusedView is empty), and the forwarded Cmd+W falls through to the
+// editor's binding.
+//
+// The binding that hides the bar is this extension's own contribution in
+// package.json, workbench.action.closeAuxiliaryBar on Cmd+W where Claude
+// Code's container is the visible secondary side bar's active one and the bar
+// is not maximized (VS Code's own Cmd+W restores a maximized bar), and where
+// either the bar itself holds focus (its title or tabs) or the context key
+// this point keeps says the chat does, with none of the editor area, the
+// primary side bar and the panel holding it, so a key that a lost report left
+// set never takes Cmd+W from them.
+//
+// The page reports its focus to the host (2.1.348 on): the request
+// webview_focused as its window takes focus or a card in it is clicked, and
+// the message webview_blurred as its window loses focus. One fragment,
+// /*ccup:sideBarFocus*/.../*ccup:sideBarFocusEnd*/, at the head of the
+// provider's resolveWebviewView, which resolves the chat's side bar views
+// alone (the session list has a resolver of its own), runs the compiled
+// ccupSideBarFocusHost on the view. Once per view, it listens to the page's
+// messages beside the provider's own listener and sets the context key
+// SBF_KEY on each report, clears it as the view hides and as it is disposed,
+// and clears it as the view first resolves, so a key that a host restart left
+// set goes too. Builds before 2.1.348 send no blur report, so the point reads
+// inert there, and the binding acts only where the bar itself holds focus.
+//
+// Found by structure (src/derive.ts): the one class method named
+// resolveWebviewView, whose first parameter is the view whose webview's
+// options the method sets.
+// ---------------------------------------------------------------------------
+const SBF_MARK = "/*ccup:sideBarFocus*/";
+const SBF_END = "/*ccup:sideBarFocusEnd*/";
+const SBF_FRAG_RE =
+  /\/\*ccup:sideBarFocus\*\/[\s\S]*?\/\*ccup:sideBarFocusEnd\*\//g;
+const SBF_FILE = HOST_FILE;
+// The context key package.json's Cmd+W binding reads, true while the side
+// bar chat's page holds the keyboard.
+const SBF_KEY = "claudeCodeUiPatch.sideBarChatFocus";
+// How far ahead of resolveWebviewView its class may start (about 10KB on
+// 2.1.349, in a provider class spanning about 80KB).
+const SBF_CLASS_REACH = 200000;
+
+// Keeps SBF_KEY following what the side bar chat's page reports. Compiled into
+// Claude Code's extension host by toString, at the head of resolveWebviewView,
+// so it may use only its parameters, Node's globals and require. The views it
+// has wired sit in a WeakSet on globalThis, since the provider resolves a view
+// again when its stand-in page gives way to the chat.
+function ccupSideBarFocusHost(view: any, key: string): void {
+  try {
+    const g = globalThis as any;
+    const seen: WeakSet<object> = (g.__ccupSideBarFocusViews ??= new WeakSet());
+    if (!view || seen.has(view)) return;
+    seen.add(view);
+    const vscode = require("vscode");
+    const set = (on: boolean): void => {
+      try {
+        vscode.commands
+          .executeCommand("setContext", key, on)
+          .then(undefined, () => {});
+      } catch {}
+    };
+    const subs = [
+      view.webview.onDidReceiveMessage((m: any) => {
+        if (m?.type === "webview_blurred") set(false);
+        else if (m?.type === "request" && m.request?.type === "webview_focused")
+          set(true);
+      }),
+      view.onDidChangeVisibility(() => {
+        if (!view.visible) set(false);
+      }),
+    ];
+    view.onDidDispose(() => {
+      set(false);
+      for (const s of subs) s.dispose();
+    });
+    set(false);
+  } catch {}
+}
+
+// Whether the build's page reports both its focus and its loss of focus, and
+// its host hears both (the blur report from 2.1.348).
+function sbfReports(host: string, web: string | undefined): boolean {
+  return (
+    host.includes('"webview_focused"') &&
+    host.includes('"webview_blurred"') &&
+    !!web?.includes('"webview_focused"') &&
+    web.includes('"webview_blurred"')
+  );
+}
+
+// The provider's class and the insertion, or null.
+function sbfFind(c: string): { unit: N; edit: Edit } | null {
+  // The one class defining a resolveWebviewView method: a definition, never a
+  // call (`.resolveWebviewView(`), nor a provider object's property, which
+  // takes a colon.
+  const lit = "resolveWebviewView(";
+  const classes: N[] = [];
+  for (let i = c.indexOf(lit); i >= 0; i = c.indexOf(lit, i + 1)) {
+    if (/[\w$.]/.test(c[i - 1] ?? "")) continue;
+    if (classes.some((k) => k.start <= i && i < k.end)) continue;
+    const k = unitAround(c, i, "class ", isClass, SBF_CLASS_REACH);
+    if (k && sdelMethod(k, "resolveWebviewView")) classes.push(k);
+  }
+  if (classes.length !== 1) return null;
+  const fn: N = sdelMethod(classes[0], "resolveWebviewView")!.value;
+  const view = idName(fn.params[0]);
+  if (!view || fn.body.type !== "BlockStatement") return null;
+  // `<view>.webview.options=...`, the view being the method's parameter.
+  let fills = false;
+  walkOwn(fn, (n) => {
+    if (fills) return false;
+    if (
+      n.type === "AssignmentExpression" &&
+      memberProp(n.left) === "options" &&
+      memberProp(n.left.object) === "webview" &&
+      idName(n.left.object.object) === view &&
+      bindingSite(n.left.object.object, view, fn) === fn
+    )
+      fills = true;
+  });
+  if (!fills) return null;
+  const call = `(${ccupSideBarFocusHost.toString()})(${view},${JSON.stringify(SBF_KEY)});`;
+  return {
+    unit: classes[0],
+    edit: { pos: fn.body.start + 1, text: `${SBF_MARK}${call}${SBF_END}` },
+  };
+}
+
+// The native host bundle with the fragment in, or null when the site is
+// missing or the edit would not parse.
+const sbfBuild = sdelMemo((native) => {
+  const site = sbfFind(native);
+  if (!site) return null;
+  const out = applyEdits(native, [site.edit]);
+  return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
+});
+
+function sideBarFocusPatch(native: string, read: BundleReader): string | null {
+  return sbfReports(native, read(INDEX_JS)) ? sbfBuild(native) : null;
+}
+
+// The host bundle, patched or not, as an apply writes this point into it, or
+// null when its site is gone or the build sends no blur report
+// (sideBarFocusInert). scripts/repro's side-bar-focus-host.mjs runs the
+// fragment this gives, so it checks exactly what the patcher writes and
+// doubles as the drift canary.
+export function sideBarFocusHost(host: string, web: string): string | null {
+  const native = host.replace(SBF_FRAG_RE, "");
+  return sbfReports(native, web) ? sbfBuild(native) : null;
+}
+export function sideBarFocusInert(host: string, web: string): boolean {
+  return !sbfReports(host.replace(SBF_FRAG_RE, ""), web);
+}
+// The context key, for the scenario's check against package.json.
+export const sideBarFocusKey = SBF_KEY;
 
 // ---------------------------------------------------------------------------
 // Input box selection redraw (always on): the input box's mention and
@@ -24919,6 +25083,16 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: RIO_FILE,
     frags: RIO_FRAG_RE,
     patch: revealIfOpenPatch,
+  },
+  {
+    kind: "inline",
+    id: "sideBarFocus",
+    label: "side bar Cmd/Ctrl+W",
+    file: SBF_FILE,
+    frags: SBF_FRAG_RE,
+    patch: sideBarFocusPatch,
+    // Before 2.1.348 the page sends no blur report.
+    inert: (native, read) => !sbfReports(native, read(INDEX_JS)),
   },
   {
     kind: "inline",

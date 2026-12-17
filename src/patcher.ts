@@ -21630,8 +21630,8 @@ export function uceWebview(js: string, on: boolean): string | null {
 //          box), so it can never be a containing block itself, and its
 //          `>:first-child{margin-top:0}` rule means a button placed inside it
 //          would steal that reset from the response's first paragraph.
-//   pre    a ternary at the head of the root span's children: raw mode renders
-//          <pre><code>{content}</code></pre> in place of the markdown element
+//   pre    a ternary on the root span's child that renders the markdown: raw
+//          mode renders <pre><code>{content}</code></pre> in place of it
 //   wrapB  the button inside its rail, then the host's closing bracket
 //   pin    a marked IIFE line appended to the file (the jumpMsg pattern) that
 //          measures the header stuck to the top of the chat, see below
@@ -21766,8 +21766,16 @@ const rawMdFrag = (marker: string, code: string): string =>
 // top-level because hooks must be), which the hook fragment's own useState
 // follows. ret: the returned root span, `return <multi>("span",{className:
 // X.root,children:[...]})`, which wrapA and wrapB wrap in the host div and
-// whose first child takes the pre ternary as its else branch (the markdown
-// element through 2.1.281, a map over memoized source chunks since 2.1.282).
+// whose child rendering the markdown takes the pre ternary as its else branch
+// (the markdown element through 2.1.281, a map over memoized source chunks
+// since 2.1.282). The span's other children render in either view: an element
+// shown on a condition (`x&&<f>(C,{...})`, such as a link's menu or a
+// diagram's early start), and from 2.1.347 an edge keeper ahead of the
+// markdown, a local bound to a call handed the span's ref first, which renders
+// nothing and holds the reply's top in place while its math draws. Exactly one
+// child may be left once those are set aside (see rawMdContentChild), so a
+// child of any other kind reads missing rather than leaving the rendered reply
+// beside its source.
 // The single-child jsx factory the pre and rail fragments call is read off the
 // component's other element calls, as the one callee besides the span's that
 // takes a props object. The content prop and that factory must mean at the
@@ -22056,7 +22064,8 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
     bindingSite(span, single, m) !== bindingSite(singleAt, single, m)
   )
     return null;
-  const first = propOf(span.arguments[1], "children")!.value.elements[0];
+  const md = rawMdContentChild(m, span);
+  if (!md) return null;
   const useState = idName(hooks[0].init.callee)!;
   const edits: Edit[] = [
     {
@@ -22074,7 +22083,7 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
       ),
     },
     {
-      pos: first.start,
+      pos: md.start,
       text: rawMdFrag(
         RAWMD_PRE_MARKER,
         `${RAWMD_ON}?${single}("pre",{className:"${RAWMD_PRE_CLASS}",` +
@@ -22112,6 +22121,41 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
   return call && out.startsWith(RAWMD_FRAG_END, call.end)
     ? out
     : applyEdits(c, edits);
+}
+
+// The root span's child that renders the markdown (see the sites above): the
+// one child left once those shown on a condition and the edge keepers are
+// set aside, or null where none or several are left.
+function rawMdContentChild(m: N, span: N): N | null {
+  const props = span.arguments[1];
+  const ref = idName(propOf(props, "ref")?.value);
+  // The component's top-level locals, each with its initializer.
+  const locals = new Map<string, N[]>();
+  walkOwn(m, (n) => {
+    const name = n.type === "VariableDeclarator" ? idName(n.id) : null;
+    if (name && n.parent?.parent === m.body)
+      locals.set(name, [...(locals.get(name) ?? []), n.init]);
+  });
+  const shown = (k: N): boolean =>
+    k.type === "LogicalExpression" &&
+    k.operator === "&&" &&
+    k.right.type === "CallExpression" &&
+    !!idName(k.right.callee) &&
+    k.right.arguments[1]?.type === "ObjectExpression";
+  const keeper = (k: N): boolean => {
+    const inits = k.type === "Identifier" ? locals.get(k.name) : [k];
+    const call = inits?.length === 1 ? inits[0] : null;
+    return (
+      !!ref &&
+      call?.type === "CallExpression" &&
+      idName(call.arguments[0]) === ref
+    );
+  };
+  const left = (
+    propOf(props, "children")!.value.elements as (N | null)[]
+  ).filter((k) => !k || k.type === "SpreadElement" || !(shown(k) || keeper(k)));
+  const md = left.length === 1 ? left[0] : null;
+  return md && md.type !== "SpreadElement" ? md : null;
 }
 
 function rawMdAnchorsPresent(c: string): boolean {
@@ -22168,6 +22212,12 @@ function rawMdSet(c: string, on: boolean): string {
   if (!rawMdAnchorsPresent(stripped)) return c; // can't build here
   const line = rawMdPinBuild(stripped);
   if (line === undefined) return c;
+  // A pin line already in this form keeps its place among the appended lines,
+  // so a pass that re-derives only the inline fragments moves no line.
+  if (cssMarkedLine(c, RAWMD_PIN_MARKER) === line) {
+    const kept = rawMdBuild(c.replace(RAWMD_FRAG_RE, ""));
+    if (kept !== null) return kept;
+  }
   return `${rawMdApplyInline(stripped)}\n${line}`;
 }
 

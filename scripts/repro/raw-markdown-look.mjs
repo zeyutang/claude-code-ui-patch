@@ -26,8 +26,9 @@
 //            in it and level with the row's other icons, hidden at rest with
 //            the row's other buttons and shown with them (at rest on the
 //            last reply, on hover elsewhere), with the look's tip naming it;
-//            a click shows the source in place and keeps the row's buttons
-//            shown, a second renders the reply again, and keys reach it
+//            a click shows the source in place of the rendered reply and
+//            keeps the row's buttons shown, a second renders the reply
+//            again, and keys reach it
 //   hold     (2.1.339 on) a click through the action row, by pointer or by
 //            key, leaves that row where it stood in the chat's view, the
 //            source opening upward from it, in each direction and at the
@@ -37,9 +38,10 @@
 //   pinned   under a folded prompt and under a short one, it pins the look's
 //            reach plus 6px below the top, as the look's copy button does, and
 //            below the whole prompt while that prompt is open
-//   raw      a click shows the source in place, in a code block's code font
-//            and size, the button stays at rest in raw mode, and a second
-//            click renders the reply again
+//   raw      a click shows the source in place of the rendered reply, none of
+//            which stays beside it, in a code block's code font and size,
+//            the button stays at rest in raw mode, and a second click
+//            renders the reply again
 //   keys     keyboard focus shows it
 //   sized    with the response at 1.25em of the chat (replyEm) and code at
 //            0.95em (replyCode), it still centers on each dot and on the
@@ -288,7 +290,8 @@ const TYPES = {
 // its own button (the one its response's host holds), the row's dot (the
 // row's ::before), the text column (the host) and the middle of its first
 // line, and the prompt the look marks pinned, with its turn's reach and its
-// own height.
+// own height, and how many of a reply's rendered blocks show text beside its
+// source.
 const HELPERS = (chat) => `(function(){
 var SC=${JSON.stringify(`.${chat}`)},BTN=":scope>.ccup-rawmd-host>.ccup-rawmd-rail>.ccup-rawmd-btn";
 window.__sc=function(){return document.querySelector(SC)};
@@ -296,6 +299,7 @@ window.__row=function(i){return document.querySelectorAll('[data-testid="assista
 window.__hdr=function(i){return __row(i).parentElement.firstElementChild};
 window.__btn=function(i){return __row(i).querySelector(BTN)};
 window.__to=function(el,at){var t=__sc();t.scrollTop+=el.getBoundingClientRect().top-t.getBoundingClientRect().top-at};
+window.__rendered=function(host){return[].filter.call(host.querySelector(":scope>span").children,function(e){return!e.matches("pre.ccup-rawmd")&&e.textContent.trim()!==""}).length};
 window.__geom=function(i){var s=__sc().getBoundingClientRect(),row=__row(i),rr=row.getBoundingClientRect(),
 b=__btn(i),br=b.getBoundingClientRect(),cs=getComputedStyle(b),d=getComputedStyle(row,"::before"),
 host=row.querySelector(":scope>.ccup-rawmd-host"),hr=host.getBoundingClientRect(),
@@ -310,6 +314,7 @@ line:r(blk.getBoundingClientRect().top+parseFloat(bc.paddingTop)+parseFloat(bc.b
 onTop:!!hit&&b.contains(hit),title:b.title||b.dataset.tip||"",label:b.getAttribute("aria-label"),raw:b.hasAttribute("data-ccup-raw"),
 says:row.hasAttribute("data-says"),
 source:(host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent,
+rendered:__rendered(host),
 pinnedIs:p?(p===__hdr(i)?"own":"other"):"none",tall:!!p&&p.hasAttribute("data-tall"),open:!!p&&p.hasAttribute("data-open"),
 reach:p?parseFloat(p.parentElement.style.getPropertyValue("--pinned-reach"))||0:null,
 height:p?parseFloat(p.style.getPropertyValue("--header-height"))||0:null}};
@@ -328,6 +333,7 @@ display:cs.display,opacity:cs.opacity,cls:a.className,onTop:!!hit&&a.contains(hi
 title:a.title||a.dataset.tip||"",label:a.getAttribute("aria-label"),raw:a.hasAttribute("data-ccup-raw"),
 rails:[...row.querySelectorAll(":scope>.ccup-rawmd-host>.ccup-rawmd-rail")].map(function(x){return getComputedStyle(x).display}),
 source:(host&&host.querySelector("pre.ccup-rawmd")||{textContent:null}).textContent,
+rendered:host?__rendered(host):null,
 src:(function(p){var pr=p&&p.getBoundingClientRect();return pr&&{top:r(pr.top),bottom:r(pr.bottom)}})(host&&host.querySelector("pre.ccup-rawmd")),
 view:(function(s){return{top:r(s.getBoundingClientRect().top),end:r(s.scrollHeight-s.scrollTop-s.clientHeight)}})(__sc()),
 height:r(row.getBoundingClientRect().height)}};
@@ -734,13 +740,14 @@ export async function run(ctx) {
     await click({ x: g.btn.cx, y: g.btn.cy });
     g = await json(`__geom(${FOLD})`);
     check(
-      "raw: a click shows the reply's source in place",
+      "raw: a click shows the reply's source in place of the rendered reply",
       g.raw &&
         typeof g.source === "string" &&
         g.source.startsWith(FOLD_SOURCE) &&
+        g.rendered === 0 &&
         g.title === LABEL_ON &&
         g.label === LABEL_ON,
-      `${g.title} / ${(g.source ?? "").slice(0, 40)}`,
+      `${g.title} / ${(g.source ?? "").slice(0, 40)} / ${g.rendered} rendered`,
     );
     // The look's own code size, .9em of the chat's 13px.
     await codeLike("raw", FOLD, 13 * 0.9);
@@ -759,8 +766,12 @@ export async function run(ctx) {
     g = await json(`__geom(${FOLD})`);
     check(
       "raw: a second click renders the reply again",
-      !g.raw && g.source === null && g.title === LABEL && g.opacity === "0",
-      `${g.title} ${g.opacity}`,
+      !g.raw &&
+        g.source === null &&
+        g.rendered > 0 &&
+        g.title === LABEL &&
+        g.opacity === "0",
+      `${g.title} ${g.opacity} ${g.rendered}`,
     );
 
     // A click leaves the button focused without a visible focus, which a
@@ -883,13 +894,14 @@ export async function run(ctx) {
       await click({ x: a.act.cx, y: a.act.cy });
       a = await json(`__actGeom(${IX.alpha})`);
       check(
-        "act: a click shows the reply's source in place",
+        "act: a click shows the reply's source in place of the rendered reply",
         a.raw &&
           typeof a.source === "string" &&
           a.source.startsWith(ALPHA_SOURCE) &&
+          a.rendered === 0 &&
           a.title === LABEL_ON &&
           a.label === LABEL_ON,
-        `${a.title} / ${(a.source ?? "").slice(0, 40)}`,
+        `${a.title} / ${(a.source ?? "").slice(0, 40)} / ${a.rendered} rendered`,
       );
       // The source is taller than the rendered reply, and its end stands
       // just above the row, its start out of view above.
@@ -935,10 +947,11 @@ export async function run(ctx) {
         "act: a second click renders the reply again",
         !a.raw &&
           a.source === null &&
+          a.rendered > 0 &&
           a.title === LABEL &&
           a.opacity === "0" &&
           a.first.opacity === "0",
-        `${a.title} ${a.opacity}`,
+        `${a.title} ${a.opacity} ${a.rendered}`,
       );
       await ctx.evaluate(
         `document.activeElement&&document.activeElement.blur()`,

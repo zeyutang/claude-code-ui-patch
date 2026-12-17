@@ -6,6 +6,8 @@
 - `newLook.chatToolGroupStatusChips` labels its chips Show Failed and Show Blocked.
 - In the new look, the find bar's block ruler (`newLook.chatFindBar`) sits just left of the conversation instead of running through its text.
 - `newLook.chatSuggestedTaskStartsInSideBar` starts a suggested task in the side bar chat when you press its Start session button there, instead of in a new editor tab.
+- Working again on Claude Code 2.1.347 and later:
+  - the Show raw Markdown button (`chatRawMarkdownButton`, `newLook.chatRawMarkdownButton`) replacing a response with its source, instead of adding the source above it
 
 ## 1.9.0
 

@@ -63,8 +63,8 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
    │                                   #   (in place of Claude Code's own Jump to bottom button)
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
-   ├── chatToolGroupStatusChips        # Focus view group row: Failed and Blocked chips that open
-   │                                   #   just those calls, in their order, if On
+   ├── chatToolGroupStatusChips        # Focus view group row: Show Failed and Show Blocked chips
+   │                                   #   that show just those calls, in their order, if On
    ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
    ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On
    └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches question cards and their
@@ -250,7 +250,7 @@ This extension works with that setup and can itself stay in the default host.
 - The find bar's Search Folded Content toggle counts a collapsed Focus view group's matches by what its steps hold, so the count can shift a little once the group opens.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
 - `newLook.chatPromptCacheTimeLeft` shows the minutes only when the model selector's tooltip has them, so not before a reply has used the cache, nor after a model, effort or fast mode change until the next reply.
-- `newLook.chatToolGroupStatusChips` opens the calls a group's counts are made of, so where a count includes a failure a background task reported later, its chip opens the whole group.
+- `newLook.chatToolGroupStatusChips` shows the calls a group's counts are made of, so where a count includes a failure a background task reported later, its chip shows the whole group.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
 - Last turn delete in the old look's prompt history works on the last turn only, within 30 seconds and before Claude uses a tool that can leave changes behind, such as editing a file or running a command.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.

@@ -23767,13 +23767,18 @@ function ccupFoldChipsWebview(cfg: {
     const BOX = "ccup-fold-chips";
     // How long a press waits for the group it opened to show open.
     const HOLD = 2000;
-    // Each chip: the status of its calls, its word, the mark of the count it
+    // Each chip: the status of its calls, its text, the mark of the count it
     // stands for in the row's label, and its pill's class.
     const KINDS = [
-      { kind: "failed", word: "Failed", mark: "data-failed", cls: cfg.failed },
+      {
+        kind: "failed",
+        text: "Show Failed",
+        mark: "data-failed",
+        cls: cfg.failed,
+      },
       {
         kind: "blocked",
-        word: "Blocked",
+        text: "Show Blocked",
         mark: "data-blocked",
         cls: cfg.warns,
       },
@@ -23828,7 +23833,7 @@ function ccupFoldChipsWebview(cfg: {
       return out;
     };
     const tip = (kind: string, on: boolean): string =>
-      `${on ? "Fold" : "Open"} the ${kind} calls`;
+      `${on ? "Fold" : "Show"} the ${kind} calls`;
     // A chip keeps Enter and Space from the row, whose own keydown would
     // fold the group, and lets the button's own press follow.
     const keys = (e: any): void => {
@@ -23880,7 +23885,7 @@ function ccupFoldChipsWebview(cfg: {
         b.setAttribute("data-kind", k.kind);
         b.setAttribute("aria-pressed", "false");
         b.title = tip(k.kind, false);
-        b.textContent = k.word;
+        b.textContent = k.text;
         b.addEventListener("click", press);
         b.addEventListener("keydown", keys);
         d.appendChild(b);
@@ -24420,7 +24425,7 @@ const TOGGLE_POINTS: TogglePoint[] = [
     id: "foldChips",
     section: "Behavior",
     label:
-      "Chips on a tool call group's row that open just its failed or blocked calls",
+      "Chips on a tool call group's row that show just its failed or blocked calls",
     key: "chatToolGroupStatusChips",
     defaultOn: false,
     file: "webview/index.js",

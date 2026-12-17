@@ -371,7 +371,7 @@
           "claudeCodeUiPatch.newLook.chatToolGroupStatusChips": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show Failed and Blocked chips at the end of a Focus view group's row when some of its tool calls failed or were blocked. A chip opens the group to just those calls in their order, and with both pressed both kinds show in sequence. Off = native."
+            "markdownDescription": "Add Show Failed and Show Blocked chips to the end of a Focus view group's row when some of its tool calls failed or were blocked. A chip shows just those calls in their order, and with both pressed both kinds show in sequence. Off = native."
           },
           "claudeCodeUiPatch.newLook.chatSessionCards": {
             "type": "boolean",

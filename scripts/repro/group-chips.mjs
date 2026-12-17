@@ -8,16 +8,17 @@
 // call (D). The checks:
 //   native    the native bundle draws no chips (the control)
 //   chips     each row carries a chip for its failed count and one for its
-//             blocked count, and B none: the look's outcome pill, floated
-//             right on the row's first line, inside the row and clear of
-//             its label
-//   failed    a press on A's Failed chip opens A to just its failed calls,
-//             in order, from the first frame it shows open, the chip pressed
-//   both      a press on Blocked adds the blocked calls in their places
-//   fold      a second press on Failed leaves the blocked calls, and one on
-//             Blocked folds the group and leaves nothing hidden
+//             blocked count, and B none, reading Show Failed and Show
+//             Blocked: the look's outcome pill, floated right on the row's
+//             first line, inside the row and clear of its label
+//   failed    a press on A's Show Failed chip opens A to just its failed
+//             calls, in order, from the first frame it shows open, the chip
+//             pressed
+//   both      a press on Show Blocked adds the blocked calls in their places
+//   fold      a second press on Show Failed leaves the blocked calls, and
+//             one on Show Blocked folds the group and leaves nothing hidden
 //   counts    on each group a chip shows as many calls as its count says,
-//             C's call cancelled by a failed parallel call under Failed
+//             C's call cancelled by a failed parallel call under Show Failed
 //   row       a press on the row opens every call; a chip then narrows the
 //             open group, the row folds it, and the row opens it whole again
 //   collapse  the group's Collapse row folds a narrowed group and lets go of
@@ -27,12 +28,13 @@
 //   hover     a chip's tip says what a press does, and the row's hover ink
 //             stays off while the pointer is on a chip
 //   live      the scenario plays the CLI on the session's channel: a group
-//             growing in a running turn gets its Failed chip, which opens
-//             it to its failed call; a call still running stays out and
-//             shows once it fails; a blocked call brings a Blocked chip,
-//             unpressed, whose press adds it in its place; the turn's end
-//             folds the group as the look folds one opened during a turn,
-//             letting go of the chips, and the chips open it again after
+//             growing in a running turn gets its Show Failed chip, which
+//             opens it to its failed call; a call still running stays out
+//             and shows once it fails; a blocked call brings a Show Blocked
+//             chip, unpressed, whose press adds it in its place; the turn's
+//             end folds the group as the look folds one opened during a
+//             turn, letting go of the chips, and the chips open it again
+//             after
 //   find      with the find bar on the page too, a call a chip folds is
 //             hidden until found with no height; Search Folded Content off
 //             finds nothing in it, on counts it; a typed landing there
@@ -386,6 +388,7 @@ const PROBES = `(() => {
     }),
     found: (i) => calls(row(i)).filter((s) => s.hasAttribute("data-ccup-fold-found")).map((s) => s.getAttribute("data-row-id")),
     kinds: (i) => chips(row(i)).map((b) => b.dataset.kind),
+    texts: (i) => chips(row(i)).map((b) => b.textContent),
     pressed: (i) => chips(row(i)).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.kind),
     // The number each count of the label gives, by its chip's kind.
     counted: (i, kind) => {
@@ -617,6 +620,12 @@ export async function run(ctx) {
         J(got),
       );
     }
+    const texts = await ev(`__gc.texts(0)`);
+    check(
+      "chips: group A's chips read Show Failed and Show Blocked",
+      same(texts, ["Show Failed", "Show Blocked"]),
+      J(texts),
+    );
     for (const i of [0, 2, 3]) {
       const p = await ev(`__gc.place(${i})`);
       check(
@@ -635,10 +644,13 @@ export async function run(ctx) {
     }
     await ctx.shot("chips");
 
-    // A: Failed, then Blocked, then each again.
+    // A: Show Failed, then Show Blocked, then each again.
     const A = 0;
     await ev(`__gc.arm(${A})`);
-    check("failed: the Failed chip takes a press", await click(A, "failed"));
+    check(
+      "failed: the Show Failed chip takes a press",
+      await click(A, "failed"),
+    );
     check(
       "failed: the group opens to just its failed calls, in order",
       (await ev(`__gc.open(${A})`)) === "true" &&
@@ -651,13 +663,13 @@ export async function run(ctx) {
       J(await ev(`__gc.first()`)),
     );
     check(
-      "failed: the Failed chip reads pressed",
+      "failed: the Show Failed chip reads pressed",
       same(await ev(`__gc.pressed(${A})`), ["failed"]),
     );
     await ctx.shot("failed");
     await click(A, "blocked");
     check(
-      "both: Blocked adds the blocked calls in their places",
+      "both: Show Blocked adds the blocked calls in their places",
       same(await ev(`__gc.shown(${A})`), ids("A", ["failed", "blocked"])),
       J(await ev(`__gc.shown(${A})`)),
     );
@@ -668,7 +680,7 @@ export async function run(ctx) {
     await ctx.shot("both");
     await click(A, "failed");
     check(
-      "fold: a second press on Failed leaves the blocked calls",
+      "fold: a second press on Show Failed leaves the blocked calls",
       (await ev(`__gc.open(${A})`)) === "true" &&
         same(await ev(`__gc.shown(${A})`), ids("A", ["blocked"])),
       J(await ev(`__gc.shown(${A})`)),
@@ -716,7 +728,7 @@ export async function run(ctx) {
     );
     await click(A, "failed");
     check(
-      "row: Failed narrows the open group",
+      "row: Show Failed narrows the open group",
       same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
       J(await ev(`__gc.shown(${A})`)),
     );
@@ -773,7 +785,7 @@ export async function run(ctx) {
     const tip = await ev(`__gc.tip(${A}, "failed")`);
     check(
       "hover: the chip's tip says what a press does",
-      tip === "Open the failed calls",
+      tip === "Show the failed calls",
       J(tip),
     );
     await ctx.cdp("Input.dispatchMouseEvent", {
@@ -843,7 +855,7 @@ export async function run(ctx) {
     await answer("toolu_L1", "Exit code 1", true);
     const L = 4;
     check(
-      "live: the live group's row carries a Failed chip",
+      "live: the live group's row carries a Show Failed chip",
       await until(
         `__gc.count() === 5 && __gc.kinds(${L}).join() === "failed"`,
         4000,
@@ -852,7 +864,7 @@ export async function run(ctx) {
     );
     await click(L, "failed");
     check(
-      "live: Failed opens the live group to its failed call",
+      "live: Show Failed opens the live group to its failed call",
       same(await ev(`__gc.shown(${L})`), ["toolu_L1"]),
       J(await ev(`__gc.shown(${L})`)),
     );
@@ -879,7 +891,7 @@ export async function run(ctx) {
     );
     await ctx.sleep(400);
     check(
-      "live: a Blocked chip joins, unpressed, and the blocked call stays out",
+      "live: a Show Blocked chip joins, unpressed, and the blocked call stays out",
       same(await ev(`__gc.kinds(${L})`), ["failed", "blocked"]) &&
         same(await ev(`__gc.pressed(${L})`), ["failed"]) &&
         same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2"]),
@@ -887,7 +899,7 @@ export async function run(ctx) {
     );
     await click(L, "blocked");
     check(
-      "live: Blocked adds it in its place",
+      "live: Show Blocked adds it in its place",
       same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2", "toolu_L3"]),
       J(await ev(`__gc.shown(${L})`)),
     );
@@ -1013,7 +1025,7 @@ export async function run(ctx) {
     await ctx.sleep(1300);
     let a = await active();
     check(
-      "find: once typing pauses the call opens, its match showing, and the Failed chip stays pressed",
+      "find: once typing pauses the call opens, its match showing, and the Show Failed chip stays pressed",
       same(await ev(`__gc.found(${A})`), [A0]) &&
         same(await ev(`__gc.shown(${A})`), [A0, ...ids("A", ["failed"])]) &&
         a.text === "zqlisted" &&

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Cmd+W (Ctrl+W on Windows and Linux) in the secondary side bar hides the side bar instead of closing an editor tab, from Claude Code's chat and from the views VS Code draws there (always applied).
+- `newLook.chatToolGroupStatusChips` labels its chips Show Failed and Show Blocked.
 
 ## 1.9.0
 

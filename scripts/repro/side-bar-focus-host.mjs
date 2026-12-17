@@ -14,9 +14,11 @@
 //   binding   package.json's Cmd+W binding names the key and the container
 //             that this build's package.json gives the chat in the secondary
 //             side bar, and its when clause, evaluated over workbench states,
-//             hides the bar where the chat or the bar holds focus and leaves
-//             Cmd+W alone wherever else focus is, and while the bar is
-//             maximized
+//             hides the bar where the chat holds focus, or the bar itself
+//             (its title, its tabs, a view VS Code draws in it) whichever
+//             container is active, and leaves Cmd+W alone wherever else focus
+//             is, another extension's webview view in the bar included, and
+//             while the bar is maximized
 //
 //   node scripts/repro/side-bar-focus-host.mjs
 //
@@ -428,12 +430,31 @@ const cases = [
     false,
   ],
   [
-    "another container's view holds the bar's focus",
+    "a view VS Code draws in another container of the bar holds focus",
     {
       ...chat,
       [KEY]: false,
       activeAuxiliary: "workbench.panel.chat",
       auxiliaryBarFocus: true,
+    },
+    true,
+  ],
+  [
+    "another extension's webview view in the bar holds focus",
+    {
+      ...chat,
+      [KEY]: false,
+      activeAuxiliary: "workbench.view.extension.other-webview-container",
+    },
+    false,
+  ],
+  [
+    "the bar's own view holds focus while the bar is maximized",
+    {
+      ...chat,
+      [KEY]: false,
+      auxiliaryBarFocus: true,
+      auxiliaryBarMaximized: true,
     },
     false,
   ],

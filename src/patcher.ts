@@ -7325,13 +7325,16 @@ export function revealIfOpenHost(host: string): string | null {
 // editor's binding.
 //
 // The binding that hides the bar is this extension's own contribution in
-// package.json, workbench.action.closeAuxiliaryBar on Cmd+W where Claude
-// Code's container is the visible secondary side bar's active one and the bar
-// is not maximized (VS Code's own Cmd+W restores a maximized bar), and where
-// either the bar itself holds focus (its title or tabs) or the context key
-// this point keeps says the chat does, with none of the editor area, the
-// primary side bar and the panel holding it, so a key that a lost report left
-// set never takes Cmd+W from them.
+// package.json, workbench.action.closeAuxiliaryBar on Cmd+W while the
+// secondary side bar is visible and not maximized (VS Code's own Cmd+W
+// restores a maximized bar), where either the bar itself holds focus (its
+// title, its tabs, or any view VS Code draws in it, whichever container is
+// active) or Claude Code's container is the bar's active one and the context
+// key this point keeps says the chat holds focus, with none of the editor
+// area, the primary side bar and the panel holding it, so a key that a lost
+// report left set never takes Cmd+W from them. Another extension's webview
+// view in the bar is an overlay like the chat, which reports its focus to
+// nothing VS Code reads, so Cmd+W there stays native.
 //
 // The page reports its focus to the host (2.1.348 on): the request
 // webview_focused as its window takes focus or a card in it is clicked, and
@@ -7345,6 +7348,8 @@ export function revealIfOpenHost(host: string): string | null {
 // and clears it as the view first resolves, so a key that a host restart left
 // set goes too. Builds before 2.1.348 send no blur report, so the point reads
 // inert there, and the binding acts only where the bar itself holds focus.
+// The binding's when clause and this key's name are checked together by
+// scripts/repro/side-bar-focus-host.mjs.
 //
 // Found by structure (src/derive.ts): the one class method named
 // resolveWebviewView, whose first parameter is the view whose webview's

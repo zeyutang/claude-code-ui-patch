@@ -48,7 +48,7 @@
         "command": "workbench.action.closeAuxiliaryBar",
         "key": "ctrl+w",
         "mac": "cmd+w",
-        "when": "activeAuxiliary == 'workbench.view.extension.claude-sidebar-secondary' && auxiliaryBarVisible && !auxiliaryBarMaximized && (auxiliaryBarFocus || claudeCodeUiPatch.sideBarChatFocus && !editorAreaFocus && !sideBarFocus && !panelFocus)"
+        "when": "auxiliaryBarVisible && !auxiliaryBarMaximized && (auxiliaryBarFocus || activeAuxiliary == 'workbench.view.extension.claude-sidebar-secondary' && claudeCodeUiPatch.sideBarChatFocus && !editorAreaFocus && !sideBarFocus && !panelFocus)"
       }
     ],
     "configuration": [

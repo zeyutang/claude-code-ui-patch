@@ -207,12 +207,16 @@ const PLAN = `<h1>Plan</h1><p>Rename the <code>readSizes</code> helper and keep 
 </code></pre><p>Then run the audit over every build.</p>`;
 
 // The page's own flow: a plan, the chat sizes, comments on, a selection, the
-// Add Comment button, then a comment sent, which leaves its badge.
+// Add Comment button, then a comment sent, which leaves its badge. The sizes
+// go in both of the host's forms, `setFontSizes` through Claude Code 2.1.348
+// and `setSizes` from 2.1.349 (with the transcript's width, at its default),
+// and each page reads only its own.
 const DRIVE = `(function(){
 var send=function(m){window.postMessage(m,"*")};
 send({type:"updateContent",html:${JSON.stringify(PLAN)}});
 send({type:"setCommentsEnabled",enabled:true});
 send({type:"setFontSizes",chatFontSize:${CHAT},editorFontSize:${EDITOR}});
+send({type:"setSizes",chatFontSize:${CHAT},editorFontSize:${EDITOR},transcriptWidth:1280});
 return "sent"})()`;
 const COMMENT = `(function(){
 var p=document.querySelectorAll("#content p")[1];if(!p)return "no paragraph";

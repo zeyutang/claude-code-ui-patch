@@ -147,6 +147,10 @@ if (process.argv[2] === "--read") {
     },
     isSessionLiveInOtherSurface: () => false,
     stampReplayedNarrationHints: true,
+    // The experiment gates the host keeps (a plain object read from its
+    // stored state), with the one the read consults on: from Claude Code
+    // 2.1.349 a transcript open reads the session's quick replies behind it.
+    experimentGates: { tengu_vscode_quick_replies: true },
     telemetryGate: () => undefined,
     emitDirectEvent() {},
     isOnBranch: async () => false,

@@ -20,6 +20,14 @@
 //   failed   files that can't be written: amber, "not applied yet" on the
 //            dots and in the tooltip, and a banner whose Try Again button
 //            writes them once they can be
+//   fault    a patch in effect that a chat's page reports as failing there,
+//            by the command activate() registers for it: red, the tooltip
+//            naming the setting with what went wrong, a red dot and a clay
+//            banner, in the next window too, until the setting is turned off
+//            or Claude Code updates; in the look Claude Code does not show it
+//            stays in the panel, and so does one of an always-applied fix,
+//            under the rows; and a page that has yet to load a write, or
+//            that names no point in use, is not heard
 //   auto     Claude Code picking its look: the tooltip names both
 //   none     a build whose bundles hold nothing to patch: red, the tooltip
 //            and the banner saying so
@@ -93,6 +101,7 @@ function standIn(root, extDir, settings) {
   const state = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const uri = (p) => ({ fsPath: p });
   const none = () => ({ dispose() {} });
+  const commands = {};
   const item = { tooltip: undefined, backgroundColor: undefined };
   const page = { html: "", syncs: [], toasts: [], send: () => {} };
   const toast = (m) => {
@@ -125,7 +134,13 @@ function standIn(root, extDir, settings) {
       showInformationMessage: toast,
       tabGroups: { all: [] },
     },
-    commands: { executeCommand: async () => {}, registerCommand: none },
+    commands: {
+      executeCommand: async () => {},
+      registerCommand: (id, f) => {
+        commands[id] = f;
+        return none();
+      },
+    },
     extensions: { getExtension: () => undefined, onDidChange: none, all: [] },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ViewColumn: { Active: -1 },
@@ -148,6 +163,7 @@ function standIn(root, extDir, settings) {
     },
   };
   const context = {
+    subscriptions: [],
     extensionUri: uri(extDir),
     globalStorageUri: uri(join(root, "User", "globalStorage", "ccup")),
     extension: { packageJSON: pkg },
@@ -159,15 +175,21 @@ function standIn(root, extDir, settings) {
       },
     },
   };
-  return { vscode, context, item, page };
+  return { vscode, context, item, page, commands };
 }
 
 // One window of a state: the extension activated over the root, its Try Again
 // pressed once the files can be written where asked, and what it shows after
-// each, as JSON on stdout.
-async function child(root, settings, retry) {
+// each, as JSON on stdout. With reports, the window is activate()'s own, each
+// report comes by the command it registers, and what it shows is taken after
+// each.
+async function child(root, settings, retry, reports) {
   const extDir = join(root, "exts", "ccup");
-  const { vscode, context, item, page } = standIn(root, extDir, settings);
+  const { vscode, context, item, page, commands } = standIn(
+    root,
+    extDir,
+    settings,
+  );
   const require = createRequire(import.meta.url);
   const Module = require("node:module");
   const load = Module._load;
@@ -176,11 +198,24 @@ async function child(root, settings, retry) {
   const P = require(join(extDir, "out", "patcher.js"));
   const { StatusBar } = require(join(extDir, "out", "statusBar.js"));
   const { PatchPanel } = require(join(extDir, "out", "panel.js"));
-  P.initMathAssets(extDir);
-  P.initFindKeys(join(root, "keybindings.json"));
-  const patcher = new P.Patcher(context);
-  new StatusBar(patcher);
-  PatchPanel.show(patcher, context.extensionUri);
+  let patcher;
+  if (reports) {
+    // The patcher activate() makes is its own, so the one the panel is shown
+    // with is taken off the way.
+    const show = PatchPanel.show;
+    PatchPanel.show = (p, uri) => {
+      patcher = p;
+      show.call(PatchPanel, p, uri);
+    };
+    await require(join(extDir, "out", "extension.js")).activate(context);
+    commands["claudeCodeUiPatch.panel"]();
+  } else {
+    P.initMathAssets(extDir);
+    P.initFindKeys(join(root, "keybindings.json"));
+    patcher = new P.Patcher(context);
+    new StatusBar(patcher);
+    PatchPanel.show(patcher, context.extensionUri);
+  }
   // What the panel shows: its last full page with the syncs since on it.
   const shown = () => {
     const sync = page.syncs.filter((m) => m.type === "sync").pop();
@@ -189,6 +224,7 @@ async function child(root, settings, retry) {
       .slice(1);
     const rows = {};
     const notes = {};
+    const fails = {};
     for (const pane of panes) {
       const look = pane.slice(0, 3);
       if (rows[look]) continue; // the preview's pane of the same look
@@ -197,10 +233,13 @@ async function child(root, settings, retry) {
         /data-id="(\w+)"[^>]*>\s*<span class="dot-slot"><span class="dot (dot-\w+)" title="([^"]*)"/g,
       ))
         rows[look][m[1]] = [m[2], m[3]];
-      notes[look] =
-        /class="lost-fixes">[\s\S]*?<\/span><\/span><span>([^<]*)</.exec(
-          pane,
-        )?.[1];
+      const said = [
+        ...pane.matchAll(
+          /class="lost-fixes">[\s\S]*?<\/span><\/span><span>([^<]*)</g,
+        ),
+      ].map((m) => m[1]);
+      notes[look] = said.find((t) => /unavailable/.test(t));
+      fails[look] = said.find((t) => /don't work/.test(t));
     }
     for (const k of sync?.knobs ?? [])
       if (rows[k.look]?.[k.id]) rows[k.look][k.id] = [k.dotClass, k.dotTitle];
@@ -213,6 +252,7 @@ async function child(root, settings, retry) {
         /class="header-status">([\s\S]*?)<\/div>/.exec(page.html)?.[1],
       rows,
       notes,
+      fails,
       hasNew: !!look?.new,
       // The always-applied fixes without an anchor, per look, read off the
       // files by the analyzer.
@@ -235,7 +275,12 @@ async function child(root, settings, retry) {
     page.send({ command: "retry" });
     out.push(shown());
   }
+  for (const r of reports ?? []) {
+    commands[P.FAULT_COMMAND](r);
+    out.push(shown());
+  }
   writeFileSync(join(root, "out.json"), JSON.stringify(out));
+  process.exit(0); // activate() leaves its file watchers running
 }
 
 const installOf = (root) => {
@@ -337,13 +382,20 @@ async function main() {
       if (unwritable) writable(root, false);
       return root;
     };
-    const run = async (root, over = {}, retry = false) => {
+    const run = async (root, over = {}, retry = false, reports = null) => {
       const settings = { ...SETTINGS, ...over };
       for (const k of Object.keys(settings))
         if (settings[k] === null) delete settings[k];
       const child = spawn(
         process.execPath,
-        [SELF, "--child", root, JSON.stringify(settings), retry ? "retry" : ""],
+        [
+          SELF,
+          "--child",
+          root,
+          JSON.stringify(settings),
+          retry ? "retry" : "",
+          JSON.stringify(reports),
+        ],
         { timeout: 120000 },
       );
       let err = "";
@@ -357,10 +409,35 @@ async function main() {
     // windows over one root in turn, each reading what the one before left.
     const windows = async (root, steps) => {
       const got = [];
-      for (const [over, retry] of steps) got.push(await run(root, over, retry));
+      for (const [over, retry, reports, before] of steps) {
+        before?.(root);
+        got.push(await run(root, over, retry, reports));
+      }
       return got;
     };
-    const [plain, lost, other, failed, none] = await Promise.all([
+    // What a page reports, the raw Markdown button standing for the settings.
+    const says = (look, point = "rawMd", code = "error") => ({
+      point,
+      code,
+      look,
+    });
+    const off = {
+      "claudeCodeUiPatch.chatRawMarkdownButton": null,
+      "claudeCodeUiPatch.newLook.chatRawMarkdownButton": null,
+    };
+    // The kept reports as another Claude Code version's.
+    const older = (root) => {
+      const f = join(root, "state.json");
+      const state = JSON.parse(readFileSync(f, "utf8"));
+      const kept = state["claudeCodeUiPatch.faults"];
+      if (!kept?.for.includes(version)) throw new Error("no reports kept");
+      kept.for = kept.for.replace(version, "1.0.0");
+      writeFileSync(f, JSON.stringify(state));
+    };
+    const looks = existsSync(join(native, "webview", "newLook.css"))
+      ? { shown: "new", other: "old" }
+      : { shown: "old", other: "old" };
+    const [plain, lost, other, failed, none, fault] = await Promise.all([
       windows(layout("plain", "none"), [
         [],
         [],
@@ -374,6 +451,28 @@ async function main() {
       ]),
       windows(layout("failed", "none", true), [[{}, true]]),
       windows(layout("unsupported", "unsupported"), [[], []]),
+      windows(layout("fault", "none"), [
+        // Everything just written, so no page speaks for it yet.
+        [{}, false, [says(looks.shown)]],
+        [
+          {},
+          false,
+          [
+            says(looks.shown, "nope"),
+            says(looks.shown, "rawMd", "constructor"),
+            says(looks.shown, "promptHist"),
+            says(looks.shown, "cardText"),
+            ...(looks.other === looks.shown ? [] : [says(looks.other)]),
+            says(looks.shown),
+          ],
+        ],
+        [],
+        [{}, false, null, older],
+        [{}, false, [says(looks.shown)]],
+        [off],
+        [],
+        [],
+      ]),
     ]);
     const S = {
       first: plain[0][0],
@@ -532,6 +631,74 @@ async function main() {
       );
     }
 
+    // --- a patch in effect that fails in the chat ------------------------------
+    {
+      const name = `${looks.shown === "new" ? "newLook." : ""}chatRawMarkdownButton`;
+      const [wrote, heard, next, updated, , , , again] = fault;
+      check(
+        "fault: a page that has yet to load a write is not heard",
+        wrote[1].color === AMBER &&
+          dot(wrote[1], looks.shown, "rawMd").startsWith("dot-warn reload"),
+        `${wrote[1].color} ${dot(wrote[1], looks.shown, "rawMd")}`,
+      );
+      const [before, point, code, unused, fix, ...rest] = heard;
+      check(
+        "fault: nor is one naming no point, no code, or a setting not in use",
+        [before, point, code, unused].every(
+          (w) => w.color === null && />All Settings Applied</.test(w.banner),
+        ),
+        [before, point, code, unused].map((w) => w.color).join(", "),
+      );
+      check(
+        "fault: one of an always-applied fix is listed under the look's rows and leaves the item plain",
+        fix.color === null &&
+          /permission text press guard \(it keeps failing/.test(
+            fix.fails[looks.shown] ?? "",
+          ) &&
+          />All Settings Applied</.test(fix.banner),
+        fix.fails[looks.shown] ?? "no note",
+      );
+      const red = rest.pop();
+      for (const o of rest)
+        check(
+          "fault: one in the other look leaves the item plain, and the panel names it",
+          o.color === null &&
+            dot(o, looks.other, "rawMd").startsWith("dot-lost") &&
+            /don't work as they should/.test(o.banner) &&
+            o.banner.includes('"chatRawMarkdownButton"'),
+          `${o.color} ${o.banner}`,
+        );
+      const shows = (w) =>
+        w.color === RED &&
+        line(w, /^\$\(error\)/) ===
+          `$(error) \`${name}\` doesn't work as it should in the chat: it keeps failing with an error` &&
+        dot(w, looks.shown, "rawMd") ===
+          "dot-lost doesn't work as it should in the chat: it keeps failing with an error" &&
+        /status-banner lost/.test(w.banner) &&
+        w.banner.includes(name);
+      check(
+        "fault: a setting's turns the item red, the tooltip, its dot and the banner naming it",
+        shows(red),
+        `${red.color} | ${line(red, /^\$\(error\)/)} | ${dot(red, looks.shown, "rawMd")} | ${red.banner}`,
+      );
+      check(
+        "fault: the next window still shows it",
+        shows(next[0]),
+        next[0].color ?? "none",
+      );
+      check(
+        "fault: one seen with another Claude Code version is dropped",
+        updated[0].color === null,
+        updated[0].color ?? "none",
+      );
+      check(
+        "fault: turning the setting off drops it, so it is in effect again once it is back",
+        again[0].color === null &&
+          dot(again[0], looks.shown, "rawMd") === "dot-ok in effect",
+        `${again[0].color ?? "none"} ${dot(again[0], looks.shown, "rawMd")}`,
+      );
+    }
+
     // --- files that can't be written -------------------------------------------
     const [x, y] = S.failed;
     check(
@@ -583,5 +750,6 @@ if (process.argv[2] === "--child")
     process.argv[3],
     JSON.parse(process.argv[4]),
     process.argv[5] === "retry",
+    JSON.parse(process.argv[6] || "null"),
   );
 else await main();

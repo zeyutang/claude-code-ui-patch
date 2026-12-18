@@ -10,6 +10,7 @@ import {
   SECTION_ORDER,
   HIDDEN_KNOBS,
   knobStanding,
+  FAULTS,
 } from "./patcher";
 
 // A webview panel that serves as the detailed control surface (opened by
@@ -199,10 +200,23 @@ export class PatchPanel {
   }
 
   // The always-applied fixes a look goes without on this Claude Code version,
-  // under its rows, since they have no setting and so no row.
+  // and those that fail in its chat, under its rows, since they have no
+  // setting and so no row.
   private lostFixesHtml(view: LookView): string {
-    if (!view.lostFixes.length) return "";
-    return `      <div class="lost-fixes"><span class="dot-slot"><span class="dot dot-lost">●</span></span><span>Always-applied fixes unavailable on this Claude Code version: ${view.lostFixes.join(", ")}</span></div>\n`;
+    const note = (says: string) =>
+      `      <div class="lost-fixes"><span class="dot-slot"><span class="dot dot-lost">●</span></span><span>${says}</span></div>\n`;
+    return (
+      (view.lostFixes.length
+        ? note(
+            `Always-applied fixes unavailable on this Claude Code version: ${view.lostFixes.join(", ")}`,
+          )
+        : "") +
+      (view.faultyFixes.length
+        ? note(
+            `Always-applied fixes that don't work as they should in the chat: ${view.faultyFixes.map(([name, what]) => `${name} (${what})`).join(", ")}`,
+          )
+        : "")
+    );
   }
 
   // One look's rows, by section, with a divider between sections (above every
@@ -585,7 +599,7 @@ function shapeOf(snap: Snapshot | undefined): string {
     snap.version,
     ...views.map(
       (v) =>
-        `${v.look}:${v.knobs.map((k) => `${k.id}:${k.label}`).join(",")}:${v.lostFixes.join(",")}`,
+        `${v.look}:${v.knobs.map((k) => `${k.id}:${k.label}`).join(",")}:${v.lostFixes.join(",")}:${v.faultyFixes.join(",")}`,
     ),
   ].join("|");
 }
@@ -617,8 +631,9 @@ function lookLine(snap: Snapshot, v: LookView): string {
 // the patch is in effect, yellow when a reload is due or the patch is not in
 // Claude Code's files yet, red when the setting is wanted but its anchor is
 // gone on this Claude Code version (so it can't apply until a build restores
-// it). Green again when the version does the job itself, since the behavior is
-// there either way and there is no edit left to be pending on.
+// it), or when the patch is in place and fails in the chat. Green again when
+// the version does the job itself, since the behavior is there either way and
+// there is no edit left to be pending on.
 function dotInfo(k: Knob): { cls: string; title: string } {
   switch (knobStanding(k)) {
     case "lost":
@@ -637,6 +652,11 @@ function dotInfo(k: Knob): { cls: string; title: string } {
       return { cls: "dot-warn", title: "reload window to take effect" };
     case "unapplied":
       return { cls: "dot-warn", title: "not applied yet" };
+    case "faulty":
+      return {
+        cls: "dot-lost",
+        title: `doesn't work as it should in the chat: ${FAULTS[k.fault ?? ""]}`,
+      };
     default:
       return { cls: "dot-ok", title: "in effect" };
   }
@@ -646,10 +666,11 @@ function dotInfo(k: Knob): { cls: string; title: string } {
 // as a real <button> (keyboard and focus come free) wired to its action, the
 // restart a written patch waits for or another try at one not in Claude Code's
 // files, so the cue and the action are one element. The amber ones come first,
-// since the clay one for what can't apply here has nothing to act on (its
-// title names those settings, which may have no row). Green speaks for the
-// settings alone: an always-applied fix this version has no place for is
-// listed under its look's rows.
+// since the clay ones, for what can't apply here and for what fails in the
+// chat, have nothing to act on (their title names those settings, which may
+// have no row). Green speaks for the settings alone: an always-applied fix
+// this version has no place for, or one that fails in the chat, is listed
+// under its look's rows.
 function statusInner(snap: Snapshot): string {
   if (!snap.supported)
     return `<span class="status-banner lost">Patch not supported on Claude Code v${snap.version}</span>`;
@@ -657,13 +678,16 @@ function statusInner(snap: Snapshot): string {
     return `<button class="status-banner warn status-action" data-cmd="reload" title="${snap.apply.detail}">&#8635; CLICK HERE to ${snap.apply.label} and Apply Changes</button>`;
   if (snap.actionable)
     return `<button class="status-banner warn status-action" data-cmd="retry" title="Write the patches to Claude Code's files again">&#8635; Patches Not Applied Yet, CLICK HERE to Try Again</button>`;
+  const views = snap.looks.new
+    ? [snap.looks.old, snap.looks.new]
+    : [snap.looks.old];
+  const faulty = views.flatMap((v) => v.faults.map(([key]) => key));
   if (snap.partialLoss) {
-    const views = snap.looks.new
-      ? [snap.looks.old, snap.looks.new]
-      : [snap.looks.old];
     const lost = views.flatMap((v) => (v.supported ? v.lost : []));
-    return `<span class="status-banner lost" title="${lost.join(", ")}">Some settings can't be applied on this version</span>`;
+    return `<span class="status-banner lost" title="${[...lost, ...faulty].join(", ")}">Some settings can't be applied on this version</span>`;
   }
+  if (faulty.length)
+    return `<span class="status-banner lost" title="${faulty.join(", ")}">Some settings don't work as they should in the chat</span>`;
   return `<span class="status-banner ok">All Settings Applied</span>`;
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The status bar item and the panel's dot turn red when a patch is in place but doesn't work as it should in the chat, and the tooltip says what went wrong.
+
 ## 1.9.1
 
 - Cmd+W (Ctrl+W on Windows and Linux) in the secondary side bar hides the side bar instead of closing an editor tab, from Claude Code's chat and from the views VS Code draws there (always applied).

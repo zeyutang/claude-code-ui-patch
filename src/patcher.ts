@@ -187,6 +187,8 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "bookmarkNoteHost",
   "revealIfOpen",
   "sideBarFocus",
+  "faultPage",
+  "faultHost",
   "heredoc",
   "heredocMonaco",
   "copyFitCss",
@@ -243,6 +245,11 @@ export type StockCapture = Record<string, string>;
 // be trusted.
 const ACTIVATION_SNAPSHOT_KEY = "claudeCodeUiPatch.activationSnapshot";
 const ACTIVATION_SNAPSHOT_FORMAT = 2;
+
+// The patches the chat's page reported as not doing their job (see
+// Patcher.noteFault), kept in globalState for the Claude Code version and the
+// build of this extension they were seen with.
+const FAULTS_KEY = "claudeCodeUiPatch.faults";
 
 export const MIN_PX = 6;
 export const MAX_PX = 48;
@@ -3955,6 +3962,7 @@ function ccupSessionDeleteWeb(
         });
     } catch {
       // a click never breaks the list
+      g.__ccupFault?.("sessionDelete", "error");
     }
   };
   return { click, off };
@@ -6752,6 +6760,7 @@ function ccupBookmarkNoteWeb(
       box.select();
     } catch {
       // an edit never breaks the pane
+      g.__ccupFault?.("bookmarkNote", "error");
     }
   };
   return { edit };
@@ -7539,6 +7548,222 @@ export function sideBarFocusInert(host: string, web: string): boolean {
 }
 // The context key, for the scenario's check against package.json.
 export const sideBarFocusKey = SBF_KEY;
+
+// ---------------------------------------------------------------------------
+// Patch fault reports (always on, two halves): a patch can sit in Claude
+// Code's files exactly as this build writes it and still not do its job in
+// the chat, where a release moved something it relies on or a conversation
+// holds what it did not expect, and nothing read off the files can tell. So
+// the chat's page reports a patch that fails there, and the status bar item,
+// its tooltip and the panel say so beside what the files say (see
+// Patcher.noteFault).
+//
+// The page half is one fragment, /*ccup:fault:page*/.../*ccup:faultEnd*/,
+// after the page's one acquireVsCodeApi() call, as one more declarator of the
+// statement that keeps it. It puts `globalThis.__ccupFault(point, code)` on
+// the page, which a script of this extension calls with its point's id and one
+// of the codes in FAULTS once it has seen its own work go wrong for good, and
+// which posts each pair to the host once per page, with the look whose script
+// the page runs. A script that catches its own errors, so that they never
+// break the chat, reports them here, and one whose callback lets an error out
+// is reported by the page's error event: each script this extension appends
+// sets a global as it starts (FAULT_FLAGS), and the fragment, which runs ahead
+// of them, takes the lines each one spans off the stack of that write. An
+// error counts from its third time on, since a script that failed once may
+// work on.
+//
+// The host half is one fragment, /*ccup:fault:host*/.../*ccup:faultEnd*/, at
+// the head of fromClient in the base class of the comms, through which every
+// page's message goes. It takes the report out and hands it to this extension
+// with the command FAULT_COMMAND, which reaches it in whichever extension host
+// it runs. package.json lists the command's activation event, so a report that
+// comes before the extension has started starts it.
+//
+// Their sites: the one declarator initialized to acquireVsCodeApi(), and the
+// one method named fromClient whose body hands its parameter to
+// this.fromClientStream.enqueue (src/derive.ts).
+// ---------------------------------------------------------------------------
+const FAULT_PAGE = "/*ccup:fault:page*/";
+const FAULT_HOST = "/*ccup:fault:host*/";
+const FAULT_END = "/*ccup:faultEnd*/";
+const FAULT_FRAG_RE =
+  /\/\*ccup:fault:(?:page|host)\*\/[\s\S]*?\/\*ccup:faultEnd\*\//g;
+const FAULT_MSG = "ccup_fault";
+export const FAULT_COMMAND = `${CONFIG_NS}.fault`;
+// What each code says of its patch, for the panel and the tooltip.
+export const FAULTS: Readonly<Record<string, string>> = {
+  error: "it keeps failing with an error",
+  dead: "it failed as it started",
+};
+// The global each appended script sets as it starts, and the script's point.
+const FAULT_FLAGS: [string, string][] = [
+  ["__ccupScrollDot", "scrollDot"],
+  ["__ccupJumpMsg", "jumpMsg"],
+  ["__ccupPromptHist", "promptHist"],
+  ["__ccupRawMdPin", "rawMd"],
+  ["__ccupFindBar", "findBar"],
+  ["__ccupFoldChips", "foldChips"],
+  ["__ccupCardText", "cardText"],
+  ["__ccupExpandedView", "expandedView"],
+  ["__ccupHiddenCursor", "hiddenCursorWatch"],
+  ["__ccupSelectionColors", "selectionColors"],
+  ["__ccupCopyFit", "copyFit"],
+  ["__ccupBanners", "bannerStore"],
+];
+
+// The page's reporter, compiled into the webview bundle by toString, so it may
+// use only its parameters and the page's globals.
+function ccupFaultWeb(
+  api: any,
+  cfg: { msg: string; look: string; flags: [string, string][] },
+): void {
+  try {
+    const g = globalThis as any;
+    const seen = new Map<string, number>();
+    g.__ccupFault = (point: string, code: string): void => {
+      try {
+        const key = `${point} ${code}`;
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        if (n === (code === "error" ? 3 : 1))
+          api.postMessage({ type: cfg.msg, point, code, look: cfg.look });
+      } catch {}
+    };
+    // The script and line of each frame of a stack, this function's own left
+    // out.
+    const frames = (): [string, number][] =>
+      String(new Error().stack)
+        .split("\n")
+        .slice(3)
+        .flatMap((l): [string, number][] => {
+          const m = /\(?([^\s(]+):(\d+):\d+\)?$/.exec(l);
+          return m ? [[m[1], Number(m[2])]] : [];
+        });
+    const spans: [string, number, number, string][] = [];
+    for (const [flag, point] of cfg.flags) {
+      let value = g[flag];
+      Object.defineProperty(g, flag, {
+        configurable: true,
+        enumerable: true,
+        get: () => value,
+        set: (v: any) => {
+          value = v;
+          const at = frames();
+          const lines = at.map(([, line]) => line);
+          if (at.length)
+            spans.push([
+              at[0][0],
+              Math.min(...lines),
+              Math.max(...lines),
+              point,
+            ]);
+        },
+      });
+    }
+    g.addEventListener("error", (e: any) => {
+      const own = spans.find(
+        ([file, from, to]) =>
+          e.filename === file && e.lineno >= from && e.lineno <= to,
+      );
+      if (own) g.__ccupFault(own[3], "error");
+    });
+  } catch {}
+}
+
+// Hands a page's report to this extension. Compiled into Claude Code's
+// extension host by toString, so it may use only its parameters, Node's
+// globals and require.
+function ccupFaultHost(m: any, command: string): void {
+  try {
+    require("vscode")
+      .commands.executeCommand(command, {
+        point: m.point,
+        code: m.code,
+        look: m.look,
+      })
+      .then(undefined, () => {});
+  } catch {}
+}
+
+// The page's half for a look's script, or null when the page's one call does
+// not initialize a plain local of a declaration.
+const FAULT_CALL = "=acquireVsCodeApi()";
+function faultPagePatch(
+  native: string,
+  _read: BundleReader,
+  look: Look,
+): string | null {
+  const at = native.indexOf(FAULT_CALL);
+  const name = FAULT_CALL.slice(1, -2);
+  if (at < 0 || native.indexOf(name) !== at + 1) return null;
+  const pos = at + FAULT_CALL.length;
+  if (native.indexOf(name, pos) >= 0 || !",;".includes(native[pos]))
+    return null;
+  const api = /(?:\b(?:let|const|var) |,)([A-Za-z_$][\w$]*)$/.exec(
+    native.slice(Math.max(0, at - 40), at),
+  )?.[1];
+  if (!api) return null;
+  const cfg = JSON.stringify({ msg: FAULT_MSG, look, flags: FAULT_FLAGS });
+  return (
+    native.slice(0, pos) +
+    `${FAULT_PAGE},ccupFaultPage=(${ccupFaultWeb.toString()})(${api},${cfg})${FAULT_END}` +
+    native.slice(pos)
+  );
+}
+
+// The host's half, or null when its method is not the one it should be. The
+// method is parsed as a function of its own, since its class runs to hundreds
+// of kilobytes.
+const FAULT_METHOD = /(?<![\w$.])fromClient(?=\([\w$]+\)\{)/g;
+const FAULT_METHOD_REACH = 4000;
+const faultHostBuild = sdelMemo((native) => {
+  const head = "async function f";
+  const method = (c: string, at: number): N | null =>
+    parseUnitAt(head + c.slice(at, at + FAULT_METHOD_REACH), 0, isFn);
+  const sites: { at: number; pos: number; m: string }[] = [];
+  for (const call of native.matchAll(FAULT_METHOD)) {
+    const at = (call.index ?? 0) + call[0].length;
+    const fn = method(native, at);
+    const m = fn ? idName(fn.params[0]) : null;
+    if (!fn || !m) continue;
+    let hands = false;
+    walkOwn(fn, (n) => {
+      if (
+        n.type === "CallExpression" &&
+        memberProp(n.callee) === "enqueue" &&
+        bannerThisProp(n.callee.object) === "fromClientStream" &&
+        idName(n.arguments[0]) === m
+      )
+        hands = true;
+    });
+    if (hands) sites.push({ at, pos: at + fn.body.start + 1 - head.length, m });
+  }
+  if (sites.length !== 1) return null;
+  const [{ at, pos, m }] = sites;
+  const out = applyEdits(native, [
+    {
+      pos,
+      text:
+        `${FAULT_HOST}if(${m}?.type==="${FAULT_MSG}"){` +
+        `(${ccupFaultHost.toString()})(${m},${JSON.stringify(FAULT_COMMAND)});return}${FAULT_END}`,
+    },
+  ]);
+  return method(out, at) ? out : null;
+});
+function faultHostPatch(native: string): string | null {
+  return faultHostBuild(native);
+}
+
+// A look's webview script and the host bundle, patched or not, as an apply
+// writes this point into them, or null when a site is gone. scripts/repro's
+// fault-report.mjs runs both, so it checks exactly what the patcher writes
+// and doubles as the drift canary.
+export function faultPageWebview(js: string, look: Look): string | null {
+  return faultPagePatch(js.replace(FAULT_FRAG_RE, ""), () => undefined, look);
+}
+export function faultHostBundle(host: string): string | null {
+  return faultHostBuild(host.replace(FAULT_FRAG_RE, ""));
+}
 
 // ---------------------------------------------------------------------------
 // Input box selection redraw (always on): the input box's mention and
@@ -16931,6 +17156,7 @@ function ccupSessionCardsWeb(
       beat();
     } catch {
       // a render never breaks the chat
+      g.__ccupFault?.("sessionCards", "error");
     }
   };
   const schedule = (): void => {
@@ -20687,6 +20913,7 @@ function ccupFindBarWebview(): void {
           }
         } catch {
           // never break the chat's key handling
+          g.__ccupFault?.("findBar", "error");
         }
       },
       true,
@@ -20700,6 +20927,7 @@ function ccupFindBarWebview(): void {
     });
   } catch {
     // never break the webview
+    g.__ccupFault?.("findBar", "dead");
   }
 }
 
@@ -25566,6 +25794,22 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
   },
   {
     kind: "inline",
+    id: "faultPage",
+    label: "patch fault reports",
+    file: INDEX_JS,
+    frags: FAULT_FRAG_RE,
+    patch: faultPagePatch,
+  },
+  {
+    kind: "inline",
+    id: "faultHost",
+    label: "patch fault reports to the status bar",
+    file: HOST_FILE,
+    frags: FAULT_FRAG_RE,
+    patch: faultHostPatch,
+  },
+  {
+    kind: "inline",
     id: "heredoc",
     label: "shell here-documents",
     file: HEREDOC_FILE,
@@ -28728,6 +28972,9 @@ export interface Knob {
   state: "current" | "stock" | "custom" | "missing" | "native" | "inert";
   pendingReload: boolean; // this row's bundle was written but window not reloaded
   lost: boolean; // wanted (non-native) but its anchor is absent on this version
+  // In its file as it should be, and reported by the chat's page as not doing
+  // its job: the report's code (see FAULTS).
+  fault?: string;
   nativeKey?: string;
   // The native size the look's em knobs count in (see NativeKnob.base).
   base?: boolean;
@@ -28746,6 +28993,11 @@ export interface LookView {
   // The always-applied fixes whose anchor is gone here, by name, since they
   // have no row of their own.
   lostFixes: string[];
+  // The settings in use and the always-applied fixes that are in the look's
+  // files and that its page reported as not doing their job, by key and by
+  // name, each with what went wrong (see FAULTS).
+  faults: [string, string][];
+  faultyFixes: [string, string][];
   preview: PreviewModel; // effective font / size / spacing values for the live preview
   // Whether the look's own script can reach it: the new look loads its copy
   // through the host's switch (lookScript), and a build without the switch's
@@ -28790,17 +29042,17 @@ export function shownViews(snap: Snapshot): LookView[] {
 
 // Where a row stands, for the panel's dot and the tooltip's note alike: live
 // (a native setting), native (the build does it), in effect, written and
-// waiting for its reload, not in its file's wanted form yet, or wanted with no
-// place on this build.
+// waiting for its reload, not in its file's wanted form yet, wanted with no
+// place on this build, or in effect without doing its job in the chat.
 export type KnobStanding =
-  "live" | "native" | "ok" | "pending" | "unapplied" | "lost";
+  "live" | "native" | "ok" | "pending" | "unapplied" | "lost" | "faulty";
 export function knobStanding(k: Knob): KnobStanding {
   if (k.lost) return "lost";
   if (k.state === "native") return "native";
   if (k.native) return "live";
   if (k.pendingReload) return "pending";
   if (k.state === "stock" || k.state === "custom") return "unapplied";
-  return "ok";
+  return k.fault ? "faulty" : "ok";
 }
 
 // VS Code settings outside this extension's own that a patch bakes a value
@@ -28896,6 +29148,10 @@ export class Patcher {
   // Point IDs whose files were written after this host started, pending until
   // a restart whatever they read (see lateWrites).
   private lateIds = new Set<string>();
+  // Point IDs a chat's page reported as not doing their job, with the code of
+  // what went wrong (see noteFault).
+  private faults = new Map<string, string>();
+  private faultsOf = ""; // the version and build they speak for (faultsFor)
   // The install the last toast asked to load (see notifyOtherInstall).
   private toldInstall: string | undefined;
   // The install found at activation: the copy this window loaded, for the
@@ -28911,6 +29167,7 @@ export class Patcher {
       this.context.globalState.get<string>(STOCK_VERSION_KEY);
     const ext = findLatestClaudeExt(this.context);
     this.loadedDir = loadedInstall(ext);
+    if (ext) this.loadFaults(ext);
     // Take the analysis the last pass kept when nothing it depends on has
     // changed since, else analyze the install now.
     if (!ext || !this.loadActivationSnapshot(ext))
@@ -29123,6 +29380,30 @@ export class Patcher {
     ].map((key) => lookKey(key, look));
     const partialLoss = anyPresent && lost.length > 0;
 
+    // What a chat's page reported of a point that is in its file and loaded:
+    // one written since, or whose setting is at its native value, has nothing
+    // to answer for.
+    const faultOf = (id: string, status?: string): string | undefined =>
+      status === "current" && !pending(id)
+        ? this.faults.get(lookId(id, look))
+        : undefined;
+    const faults = new Map<string, string>();
+    const noteKey = (key: string, code?: string) => {
+      if (code) faults.set(lookKey(key, look), FAULTS[code]);
+    };
+    for (const p of PATCH_POINTS)
+      if (sizeWanted(p)) noteKey(p.key, faultOf(p.id, statusById.get(p.id)));
+    for (const t of TOGGLE_POINTS)
+      if (toggleWanted(t))
+        noteKey(t.key, faultOf(t.id, toggleStatusById.get(t.id)));
+    for (const ip of INJECT_POINTS)
+      if (injectWanted(ip))
+        noteKey(ip.key, faultOf(ip.id, injectStatusById.get(ip.id)));
+    const faultyFixes = alwaysStates.flatMap((s): [string, string][] => {
+      const code = faultOf(s.id, s.status);
+      return code ? [[s.label, FAULTS[code]]] : [];
+    });
+
     // Panel knobs: every present point, plus any lost point (rendered with a red
     // dot). A lost knob shows its wanted value and keeps live controls, so the
     // preference is retained and re-applies if a later build restores the anchor.
@@ -29205,6 +29486,7 @@ export class Patcher {
         state: injectStatusById.get(ip.id) ?? "stock",
         pendingReload: pending(ip.id),
         lost: injectStatusById.get(ip.id) === "missing",
+        fault: faultOf(ip.id, injectStatusById.get(ip.id)),
       };
     });
     const patch: Knob[] = PATCH_POINTS.filter(
@@ -29227,6 +29509,7 @@ export class Patcher {
       state: statusById.get(p.id) ?? "stock",
       pendingReload: pending(p.id),
       lost: statusById.get(p.id) === "missing",
+      fault: faultOf(p.id, statusById.get(p.id)),
     }));
     const toggleKnobs: Knob[] = TOGGLE_POINTS.filter(
       (t) =>
@@ -29249,6 +29532,9 @@ export class Patcher {
       state: toggleStatusById.get(t.id) ?? "stock",
       pendingReload: pending(t.id),
       lost: toggleStatusById.get(t.id) === "missing",
+      fault: toggleWanted(t)
+        ? faultOf(t.id, toggleStatusById.get(t.id))
+        : undefined,
     }));
     const allCurrent =
       presentSizes.every((s) => s.status === "current") &&
@@ -29299,6 +29585,8 @@ export class Patcher {
       partialLoss,
       lost,
       lostFixes,
+      faults: [...faults],
+      faultyFixes,
       preview: previewModel(effSizes, look, this.promptCode),
       loads,
     };
@@ -29333,12 +29621,87 @@ export class Patcher {
         this.activationPx = new Map(disk);
       }
       if (disk) this.saveActivationSnapshot(this.ext, pass, disk);
+      this.pruneFaults(this.ext);
     } else {
       this.newLook = false;
       this.promptCode = false;
       this.looks = { old: NO_STATES, new: NO_STATES };
     }
     this.emitter.fire();
+  }
+
+  // A patch that a chat's page reports as not doing its job (see the patch
+  // fault reports section), off the command FAULT_COMMAND. A page speaks for
+  // what it loaded, so one that still runs an earlier write of the patch, or
+  // another install, tells nothing of the patch in the files. What is kept
+  // shows on the patch's row, in the tooltip and by the status bar item's
+  // color, in the next windows too, until Claude Code or this extension
+  // updates or the setting is turned off.
+  noteFault(report: unknown): void {
+    const r = (report ?? {}) as Record<string, unknown>;
+    const look: Look = r.look === "new" ? "new" : "old";
+    const point = String(r.point);
+    const code = String(r.code);
+    const id = lookId(point, look);
+    if (
+      !this.ext ||
+      !Object.prototype.hasOwnProperty.call(FAULTS, code) ||
+      !POINT_FILES.has(point) ||
+      !inLook(point, look) ||
+      this.runsOtherInstall() ||
+      this.pendingReload.has(id) ||
+      this.faults.has(id)
+    )
+      return;
+    this.faults.set(id, code);
+    this.saveFaults();
+    this.emitter.fire();
+  }
+
+  // The version and build the kept reports speak for.
+  private faultsFor(ext: ClaudeExt): string {
+    return JSON.stringify([
+      ext.version,
+      this.context.extension?.packageJSON?.version ?? null,
+      ...ownBuildStamps(),
+    ]);
+  }
+
+  private loadFaults(ext: ClaudeExt): void {
+    this.faultsOf = this.faultsFor(ext);
+    const kept = this.context.globalState.get<{
+      for: string;
+      faults: [string, string][];
+    }>(FAULTS_KEY);
+    if (kept?.for !== this.faultsOf || !Array.isArray(kept.faults)) return;
+    this.faults = new Map(
+      kept.faults.filter(([, code]) =>
+        Object.prototype.hasOwnProperty.call(FAULTS, code),
+      ),
+    );
+  }
+
+  private saveFaults(): void {
+    void this.context.globalState.update(FAULTS_KEY, {
+      for: this.faultsOf,
+      faults: [...this.faults],
+    });
+  }
+
+  // Drop the reports of a setting turned off since, and every report once
+  // another Claude Code version is the one patched.
+  private pruneFaults(ext: ClaudeExt): void {
+    const before = this.faults.size;
+    const now = this.faultsFor(ext);
+    if (this.faultsOf !== now) this.faults.clear();
+    this.faultsOf = now;
+    for (const id of [...this.faults.keys()]) {
+      const { look, id: point } = splitLookId(id);
+      const toggle = TOGGLE_POINTS.find((t) => t.id === point);
+      if (toggle && !withLook(look, () => readToggles())[point])
+        this.faults.delete(id);
+    }
+    if (this.faults.size !== before) this.saveFaults();
   }
 
   // One look's analysis, against that look's settings.
@@ -29898,10 +30261,10 @@ function cmdLink(label: string, command: string, args?: unknown[]): string {
 
 // Read-only summary for the status-bar hover, of the look or looks the window
 // shows (see shownViews): their size and font knobs, a note beside each value
-// that is not in effect, and the settings this Claude Code version has no
-// place for, by key. Requires a trusted, theme-icon MarkdownString. Click the
-// status-bar item to open the webview panel for interactive controls; click
-// the gear to jump to settings.
+// that is not in effect, and by key the settings this Claude Code version has
+// no place for and those the chat reported as not doing their job. Requires a
+// trusted, theme-icon MarkdownString. Click the status-bar item to open the
+// webview panel for interactive controls; click the gear to jump to settings.
 export function tooltipLines(snap: Snapshot | undefined): string[] {
   if (!snap || !snap.available) return [];
   const views = shownViews(snap);
@@ -29938,6 +30301,11 @@ export function tooltipLines(snap: Snapshot | undefined): string[] {
       "",
       `$(error) Unavailable on this Claude Code version: ${lost.map((k) => `\`${k}\``).join(", ")}`,
     );
+  for (const [key, what] of views.flatMap((v) => v.faults))
+    out.push(
+      "",
+      `$(error) \`${key}\` doesn't work as it should in the chat: ${what}`,
+    );
 
   // Right-align the px in a monospace column. A status-bar tooltip is a
   // MarkdownString, whose text size VS Code controls (extensions can't set it);
@@ -29960,6 +30328,8 @@ export function tooltipLines(snap: Snapshot | undefined): string[] {
         return "  not applied yet";
       case "pending":
         return "  after reload";
+      case "faulty":
+        return "  not working";
       default:
         return "";
     }

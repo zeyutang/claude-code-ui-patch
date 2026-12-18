@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   APPLY_COMMAND,
+  FAULT_COMMAND,
   Patcher,
   initFindKeys,
   initMathAssets,
@@ -89,6 +90,14 @@ export async function activate(
       if (action.scope !== "webview") PatchPanel.closeIfOpen();
       await patcher.runApplyAction(action);
     }),
+    // What Claude Code's host sends on from a chat whose patch fails there
+    // (see the patch fault reports section of patcher.ts). package.json
+    // contributes no such command, so the Command Palette doesn't list it,
+    // only the activation event by which an early report starts this
+    // extension.
+    vscode.commands.registerCommand(FAULT_COMMAND, (report: unknown) =>
+      patcher.noteFault(report),
+    ),
   );
 }
 

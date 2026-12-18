@@ -126,6 +126,7 @@ function writePanelPage(work, version, { P, panel }) {
     pendingReload: new Set(),
     activationPx: new Map(),
     lateIds: new Set(),
+    faults: new Map(),
     stockCapture: {},
     emitter: { fire() {} },
   });

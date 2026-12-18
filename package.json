@@ -34,7 +34,8 @@
   ],
   "main": "./out/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:claudeCodeUiPatch.fault"
   ],
   "contributes": {
     "commands": [

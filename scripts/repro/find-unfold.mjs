@@ -337,7 +337,7 @@ window.acquireVsCodeApi = () => ({
         resp = { type: "get_session_groups_response", groups: [] };
         break;
       case "get_code_colors":
-        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false, thumbColors: {} };
+        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false, thumbColors: {}, ownColors: {} };
         break;
       case "engine_ui_state":
         resp = { available: false };

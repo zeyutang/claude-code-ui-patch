@@ -96,7 +96,7 @@ const answer = (r, msg) => {
     case "list_remote_sessions": return { sessions: [] };
     case "get_session_groups": return { groups: [] };
     case "get_session_request": return { type: "get_session_response", messages: S.transcripts[r.sessionId] || [], sessionDiffs: [] };
-    case "get_code_colors": return { colors: ${J(CODE_COLORS)}, boldKeywords: false, thumbColors: {} };
+    case "get_code_colors": return { colors: ${J(CODE_COLORS)}, boldKeywords: false, thumbColors: {}, ownColors: {} };
     case "get_session_bookmarks": return { bookmarks: (S.bookmarks || {})[r.sessionId] || [] };
     case "get_bookmarked_responses": return { texts: Object.fromEntries(r.uuids.map((u) => [u,
       Object.values(S.transcripts).flat().find((m) => m.uuid === u)?.message.content.map((b) => b.text || "").join("") ?? null])) };

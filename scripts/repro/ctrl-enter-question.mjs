@@ -213,7 +213,7 @@ window.acquireVsCodeApi = () => ({
         // The new look follows the theme's code colors; none keeps the
         // page's own (an empty answer threw there).
         resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false,
-          thumbColors: {} };
+          thumbColors: {}, ownColors: {} };
         break;
     }
     deliver({ type: "response", requestId: msg.requestId, response: resp });
@@ -431,13 +431,15 @@ async function suite(ctx, P, dir, look, files) {
       HEADER,
     ));
   // The question card, raised while the transcript's "more lines" button
-  // (the folded Bash output) has focus.
+  // (the folded Bash output) has focus. Since 2.1.353 that output starts out
+  // of sight, hidden until found, where the button takes no focus.
   const UNFOLD = "[data-unfold]";
   const askFolded = async (questions) =>
     (await boot("patched", true, true)) &&
     !!(await until(`!!document.querySelector(${JSON.stringify(UNFOLD)})`)) &&
     (await ctx.evaluate(
       `(function(){var e=document.querySelector(${JSON.stringify(UNFOLD)});` +
+        `var h=e.closest("[hidden]");if(h)h.removeAttribute("hidden");` +
         `e.focus();return document.activeElement===e})()`,
     )) &&
     (await raise("AskUserQuestion", { questions }, OPTION));

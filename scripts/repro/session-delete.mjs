@@ -158,7 +158,7 @@ window.acquireVsCodeApi = () => ({
       // The new look's theme follower.
       case "get_code_colors":
         resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false,
-          thumbColors: {} };
+          thumbColors: {}, ownColors: {} };
         break;
       case "show_notification":
         window.__notes.push([r.message, r.severity]);

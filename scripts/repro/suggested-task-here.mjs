@@ -230,7 +230,7 @@ window.acquireVsCodeApi = () => ({
         break;
       case "get_code_colors":
         resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false,
-          thumbColors: {} };
+          thumbColors: {}, ownColors: {} };
         break;
       case "new_conversation_tab":
         resp = { type: "new_conversation_tab_response" };

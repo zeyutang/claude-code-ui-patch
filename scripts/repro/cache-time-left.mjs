@@ -189,7 +189,7 @@ window.acquireVsCodeApi = () => ({
         break;
       case "get_code_colors":
         resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false,
-          thumbColors: {} };
+          thumbColors: {}, ownColors: {} };
         break;
     }
     deliver({ type: "response", requestId: msg.requestId, response: resp });

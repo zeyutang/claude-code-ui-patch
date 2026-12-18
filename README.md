@@ -36,10 +36,10 @@ Settings omit their `claudeCodeUiPatch.newLook.` prefix.
 | ![The numbered list of sent messages above the input box](assets/img/gallery/prompt-history.png) | ![A group of tool calls with Show Failed and Show Blocked chips, and the same group showing its failed calls alone](assets/img/gallery/status-chips.png) |
 |                                    `chatPromptHistoryButton`                                     |                                                                `chatToolGroupStatusChips`                                                                |
 
-|                                                  Buttons Above the Input Box                                                   |                                                      Session Cards                                                      |
-| :----------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------: |
-| ![Buttons above the input box: prompt history, previous message, next message, latest message](assets/img/gallery/buttons.png) | ![Recent sessions as cards below the input box, each with a circle for its state](assets/img/gallery/session-cards.png) |
-|                         `chatPromptHistoryButton`, `chatJumpToMessageButtons`, `chatScrollToBottomDot`                         |                                                   `chatSessionCards`                                                    |
+|                                                  Buttons Above the Input Box                                                   |                                                     Session Cards                                                     |
+| :----------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------: |
+| ![Buttons above the input box: prompt history, previous message, next message, latest message](assets/img/gallery/buttons.png) | ![Recent sessions as cards below the input box, each with a mark for its state](assets/img/gallery/session-cards.png) |
+|                         `chatPromptHistoryButton`, `chatJumpToMessageButtons`, `chatScrollToBottomDot`                         |                                                  `chatSessionCards`                                                   |
 
 |                                                       Suggested Task in the Side Bar                                                        |
 | :-----------------------------------------------------------------------------------------------------------------------------------------: |

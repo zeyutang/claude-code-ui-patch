@@ -382,7 +382,7 @@
           "claudeCodeUiPatch.newLook.chatSessionCards": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show your local sessions as cards along the bottom of the sidebar chat, below its input box; clicking one opens it, and a scroll you leave without opening one springs back. A card's circle shows an unsent message, a working session, a prompt waiting on you, or a finished turn unseen."
+            "markdownDescription": "Show your local sessions as cards along the bottom of the sidebar chat, below its input box; clicking one opens it, and a scroll you leave without opening one springs back. A card's mark shows an unsent message, a working session, a prompt waiting on you, or a finished turn unseen."
           },
           "claudeCodeUiPatch.newLook.chatRawMarkdownButton": {
             "type": "boolean",

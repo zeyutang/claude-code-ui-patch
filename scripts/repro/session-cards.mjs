@@ -166,7 +166,11 @@
 //             box 8px above the strip, and the cards' corners, the card on
 //             screen's shoulders included, take the radius VS Code gives the
 //             secondary side bar's card, else its large radius, else 8px,
-//             rather than the input box's
+//             rather than the input box's; and the marks are the look's own,
+//             its three dots, as a running session's row in Session history
+//             draws them, breathing in place of the working dot, and around
+//             the amber dot the halo of a running call's dot in the
+//             transcript, no title moving with its card's state
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -981,7 +985,7 @@ export async function run(ctx) {
     );
     const re = await json(
       `(function(){var b=${cardEl("E")},d=b.firstChild,s=getComputedStyle(d),c=getComputedStyle(b);` +
-        `return{bg:s.backgroundColor,edge:s.borderTopColor,ink:c.color,aria:b.getAttribute("aria-label")}})()`,
+        `return{bg:s.backgroundColor,edge:s.borderTopColor,w:s.width,mask:s.maskImage,ink:c.color,aria:b.getAttribute("aria-label")}})()`,
     );
     // A color as the live stylesheet resolves a variable, on a probe.
     const resolve = (v) =>
@@ -992,11 +996,13 @@ export async function run(ctx) {
     const pie = PIE_VAR ? await resolve(PIE_VAR) : null;
     const warn = await resolve("--app-warning-accent");
     check(
-      "circle: filled in the orange of Claude Code's context gauge while the session is at work, its label saying so",
+      "circle: a plain dot in the orange of Claude Code's context gauge while the session is at work, its label saying so",
       !!pie &&
         re.bg === pie &&
         re.edge === pie &&
         pie === RUN &&
+        re.w === "8px" &&
+        re.mask === "none" &&
         re.ink === "rgb(157, 157, 157)" &&
         re.aria === `${TITLES.E} — running`,
       JSON.stringify({ re, PIE_VAR, pie }),
@@ -1006,7 +1012,7 @@ export async function run(ctx) {
     const ring = (k) =>
       json(
         `(function(){var b=${cardEl(k)},d=b.firstChild,s=getComputedStyle(d),c=getComputedStyle(b);` +
-          `return{w:s.width,bg:s.backgroundColor,edge:s.borderTopColor,ink:c.color,first:d.className}})()`,
+          `return{w:s.width,bg:s.backgroundColor,edge:s.borderTopColor,halo:s.boxShadow,ink:c.color,first:d.className}})()`,
       );
     const [rc, ra, rb, rd] = [
       await ring("C"),
@@ -1057,6 +1063,7 @@ export async function run(ctx) {
       "circle: solid amber, Claude Code's warning accent, still, under a title breathing in the circle's time down to .55 while a turn waits on you",
       rb.bg === warn &&
         rb.edge === warn &&
+        rb.halo === "none" &&
         warn === AMBER &&
         db.name === "none" &&
         tb.name === TITLE_BREATH &&
@@ -3795,6 +3802,119 @@ export async function run(ctx) {
           rLarge === "6px 6px 6px 0px" &&
           rNone === "8px 8px 8px 0px",
         JSON.stringify({ rBar, rLarge, rNone }),
+      );
+      // The marks, B waiting on you, E at work, D finished unseen, C idle,
+      // beside Claude Code's own on probes: a running session's dot as a row
+      // of its Session history has it, and the dot of a running call in the
+      // transcript, which has a halo from 2.1.339. Builds before 2.1.337 mark
+      // a running session with a spark, so there the dots are the patch's.
+      await ctx.evaluate(
+        `window.__push({type:"session_states_update",sessions:[{sessionId:"${S.B}",state:"waiting_input",title:"${TITLES.B}"},` +
+          `{sessionId:"${S.E}",state:"running",title:"${TITLES.E}"}],activeSessionId:"${S.A}",openSessionIds:["${S.B}"],unreadSessionKeys:["${S.D}"]})`,
+      );
+      await ctx.sleep(200);
+      const sheet = readFileSync(join(dir, "newLook.css"), "utf8");
+      const CALL = sheet.match(
+        /\.(timelineMessage_[-\w]+)\.(dotProgress_[-\w]+):before\{[^}]*box-shadow:0 0 0 /,
+      );
+      const ROW = native.match(
+        /statusDot:"(statusDot_[-\w]+)",statusDotRunning:"(statusDotRunning_[-\w]+)"/,
+      );
+      const m = await json(
+        `(function(){var look=function(e,p){var s=getComputedStyle(e,p);return{bg:s.backgroundColor,mask:s.maskImage,halo:s.boxShadow}};` +
+          `var card=function(b){var d=b.firstChild.getBoundingClientRect(),x=b.getBoundingClientRect().x;` +
+          `return Object.assign(look(b.firstChild),{w:d.width,mid:d.x+d.width/2-x,title:b.lastChild.getBoundingClientRect().x-x})};` +
+          `var probe=function(c,state,p){var e=document.createElement("span");e.className=c;if(state)e.dataset.statusDot=state;` +
+          `document.body.appendChild(e);var v=look(e,p);e.remove();return v};` +
+          `return{A:card(${cardEl("A")}),B:card(${cardEl("B")}),C:card(${cardEl("C")}),D:card(${cardEl("D")}),E:card(${cardEl("E")}),` +
+          `dots:getComputedStyle(document.body).getPropertyValue("--app-working-dots-mask")!=="",` +
+          `row:probe(${JSON.stringify(ROW?.slice(1).join(" ") ?? "")},"running"),` +
+          `call:${CALL ? `probe(${JSON.stringify(CALL.slice(1).join(" "))},"","::before")` : "null"}}})()`,
+      );
+      const bL = await breath("E");
+      const circles = (mask) =>
+        (decodeURIComponent(mask).match(/<circle /g) ?? []).length;
+      check(
+        "look: a session at work shows the look's own three dots in its working color, breathing as the circle does",
+        (!m.dots || m.E.mask === m.row.mask) &&
+          circles(m.E.mask) === 3 &&
+          m.E.bg === m.row.bg &&
+          m.E.halo === "none" &&
+          bL.name === BREATH &&
+          bL.dur === label.dur &&
+          bL.ease === label.ease &&
+          JSON.stringify(bL.values) === '[[0,"1"],[0.5,"0.4"],[1,"1"]]' &&
+          bL.start === 0,
+        JSON.stringify({ E: m.E, row: m.row, dots: m.dots, breath: bL }),
+      );
+      check(
+        "look: the three dots are half again as wide as the circle, in its place, and every title sits where an idle card's does",
+        m.C.w === 8 &&
+          m.E.w === 12 &&
+          [m.A, m.B, m.D, m.E].every(
+            (v) =>
+              Math.abs(v.mid - m.C.mid) < 0.01 &&
+              Math.abs(v.title - m.C.title) < 0.01,
+          ),
+        JSON.stringify(m),
+      );
+      // A halo's color, its share of it, and its shape.
+      const halo = (v) => {
+        const [, r, g, b, a, shape] =
+          v.match(
+            /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+) \/ ([\d.]+)\) (.+)$/,
+          ) ?? [];
+        const rgb = [r, g, b].map((x) => Math.round(x * 255)).join(", ");
+        return { color: `rgb(${rgb})`, share: +a, shape };
+      };
+      const [hB, hCall] = [halo(m.B.halo), m.call && halo(m.call.halo)];
+      check(
+        "look: the amber dot wears a running call's halo, in amber, and no other card's mark has one",
+        m.B.bg === AMBER &&
+          m.B.w === 8 &&
+          hB.color === AMBER &&
+          hB.share === (hCall?.share ?? 0.35) &&
+          hB.shape === (hCall?.shape ?? "0px 0px 0px 2.5px") &&
+          m.D.bg === GREEN &&
+          [m.A, m.C, m.D].every((v) => v.halo === "none" && v.mask === "none"),
+        JSON.stringify({ B: m.B, call: m.call, hB, hCall }),
+      );
+      // On the screen's pixels, the breath held at its start: three dots with
+      // the strip between them, and the halo between the amber and the strip.
+      await showCard("E");
+      await ctx.evaluate(
+        `${cardEl("E")}.firstChild.getAnimations().forEach(function(a){a.pause();a.currentTime=0}),true`,
+      );
+      await ctx.sleep(100);
+      const eDot = await box(`${cardEl("E")}.firstChild`);
+      const dotsPx = await colorsAt(
+        [1.3, 3, 6, 9, 10.7].map((x) => [eDot.x + x, eDot.y + eDot.h / 2]),
+      );
+      await showCard("B");
+      await ctx.sleep(100);
+      const bDot = await box(`${cardEl("B")}.firstChild`);
+      const haloPx = await colorsAt(
+        [-3.5, -1.25, 4].map((x) => [bDot.x + x, bDot.y + bDot.h / 2]),
+      );
+      const nums = (v) => v.match(/[\d.]+/g).map(Number);
+      const near = (v, want) =>
+        nums(v).every((n, i) => Math.abs(n - want[i]) <= 2);
+      const workPx = nums(m.E.bg).slice(0, 3);
+      const workRgb = m.E.bg.startsWith("color(")
+        ? workPx.map((x) => x * 255)
+        : workPx;
+      const over = nums(AMBER).map(
+        (x, i) => nums(STRIP)[i] + (x - nums(STRIP)[i]) * hB.share,
+      );
+      check(
+        "look: on the screen, three dots with the strip between them, and a ring of the amber over the strip around the dot",
+        [0, 2, 4].every((i) => near(dotsPx[i], workRgb)) &&
+          dotsPx[1] === STRIP &&
+          dotsPx[3] === STRIP &&
+          haloPx[0] === STRIP &&
+          near(haloPx[1], over) &&
+          haloPx[2] === AMBER,
+        JSON.stringify({ dotsPx, workRgb, haloPx, over }),
       );
       await ctx.shot("session-cards-look");
       await fetch(base + "__look/line");

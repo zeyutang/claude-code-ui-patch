@@ -7,6 +7,7 @@
   - the chips filter a group you opened yourself, which shows every call again once you release them, while a group a chip opened folds again
   - a group you open stays open as a response goes on, instead of folding at the end of the turn or after a message you send meanwhile
   - the chat stays where it is while a group you opened is in view, instead of scrolling along with the response
+- With `newLook.chatSessionCards` on, a working session's card shows the new look's own three dots instead of a single dot, and the amber dot of one waiting on you has a halo.
 - The status bar item and the panel's dot turn red when a patch is in place but doesn't work as it should in the chat, and the tooltip says what went wrong.
 
 ## 1.9.1

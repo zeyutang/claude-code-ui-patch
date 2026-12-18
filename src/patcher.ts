@@ -16090,7 +16090,8 @@ export const stitchFrames = ccupStitchHost;
 // session is idle, a still dot while its input box holds a draft, a dot
 // breathing in the orange of Claude Code's context gauge while it works, an
 // amber one under a breathing title while it needs you, and a green one
-// while a turn that ended is unseen.
+// while a turn that ended is unseen. The new look draws the working dot as
+// its own three dots and rings the amber one with a halo (see scardCss).
 //
 // One fragment, /*ccup:scard*/.../*ccup:scardEnd*/, at the end of the webview
 // session manager's constructor (the class with doListSessions, one per
@@ -17512,7 +17513,9 @@ function scardLook(): ScardLook {
 // Scrolled out of view, the card on screen has no shoulders, which would
 // reach into the end card. A card sliding ahead of others to a new place
 // goes over them, in the strip's own color unless it is the card on screen,
-// so their titles never show through it. The text takes SCARD_TEXT.
+// so their titles never show through it. The text takes SCARD_TEXT. In the
+// new look three dots stand in for the working dot, and the amber one has a
+// halo (see work and halo).
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
@@ -17521,6 +17524,26 @@ function scardCss(chat: string, look: ScardLook): string {
   const run = "var(--app-claude-clay-button-orange,#c6613f)";
   const amber = "var(--app-warning-accent,#e5a54b)";
   const green = "#74c991"; // the transcript's dot for a tool call that succeeded
+  // The working dot, and what rings the amber one. The new look takes both
+  // from Claude Code's own marks there. A session at work shows the three
+  // dots that lead the look's working line ("Percolating…") and a running
+  // session's row in Session history: the look's mask (drawn here the same
+  // for a build without it, such as 2.1.334) over its working color, which
+  // the context gauge takes there too, half again as wide as the circle, as
+  // on that row, but within the circle's own room, so no title moves as a
+  // session starts or stops. Forced colors would blank a masked fill, so it
+  // keeps its own. The halo is the one around a running call's dot in the
+  // transcript, in amber.
+  const dots =
+    "var(--app-working-dots-mask,url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='1.3' cy='6' r='1.2'/%3E%3Ccircle cx='6' cy='6' r='2.5'/%3E%3Ccircle cx='10.7' cy='6' r='1.2'/%3E%3C/svg%3E\") center/contain no-repeat)";
+  const work: Record<Look, string> = {
+    old: `border-color:${run};background:${run}`,
+    new: `width:12px;height:12px;margin:0 -2px;border:none;border-radius:0;background:var(--app-working-mark,${run});mask:${dots};forced-color-adjust:none`,
+  };
+  const halo: Record<Look, string> = {
+    old: "",
+    new: `;box-shadow:0 0 0 2.5px color-mix(in srgb,${amber} 35%,transparent)`,
+  };
   const grey = tab("inactiveForeground", "var(--app-secondary-foreground)");
   const hover = `background:var(--app-ghost-button-hover-background);color:${tab("hoverForeground", "var(--app-primary-foreground)")}`;
   // The band's height: a card's, and the scroll line below it.
@@ -17551,8 +17574,8 @@ function scardCss(chat: string, look: ScardLook): string {
     ".ccup-card[data-ongoing] .ccup-card-dot,.ccup-card[data-draft] .ccup-card-dot{background:currentColor}" +
     "@keyframes ccup-card-breathe{0%,to{opacity:1}50%{opacity:.4}}" +
     "@keyframes ccup-card-breathe-title{0%,to{opacity:1}50%{opacity:.55}}" +
-    `.ccup-card[data-working] .ccup-card-dot{border-color:${run};background:${run};animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe}` +
-    `.ccup-card[data-pending=input] .ccup-card-dot{border-color:${amber};background:${amber}}` +
+    `.ccup-card[data-working] .ccup-card-dot{${work[settingsLook]};animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe}` +
+    `.ccup-card[data-pending=input] .ccup-card-dot{border-color:${amber};background:${amber}${halo[settingsLook]}}` +
     `.ccup-card[data-pending=input] .ccup-card-label{animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe-title}` +
     `.ccup-card[data-pending=done] .ccup-card-dot{border-color:${green};background:${green}}` +
     `.ccup-card:not([data-active])${HOVER}{${hover}}` +

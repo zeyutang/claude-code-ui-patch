@@ -578,15 +578,19 @@ export const FIGURES = {
       on: true,
       pointer,
     });
-    // The circles' colors, as the cards draw them.
-    const dot = (color, text) =>
-      `<span><i style="background:${color}"></i>${text}</span>`;
+    // What the marks say, each one styled as the card that shows it.
+    const mark = async (state, text) => {
+      const style = await k.ev(
+        `(()=>{const s=getComputedStyle(document.querySelector(".ccup-card[${state}] .ccup-card-dot"));return ["width","height","margin","border-radius","background-color","mask","box-shadow"].map(p=>p+":"+s.getPropertyValue(p)).join(";")})()`,
+      );
+      return `<span><i style="${style.replaceAll('"', "&quot;")}"></i>${text}</span>`;
+    };
     return {
       panels: [rest, on],
       note:
-        dot("#c6613f", "at work") +
-        dot("#e5a54b", "waiting on you") +
-        dot("#74c991", "finished, not seen yet"),
+        (await mark("data-working", "at work")) +
+        (await mark("data-pending=input", "waiting on you")) +
+        (await mark("data-pending=done", "finished, not seen yet")),
     };
   },
 

@@ -1,14 +1,14 @@
 // Scenario for scripts/cdp-driver.mjs: the status chips on a Focus view
 // group's row (newLook.chatToolGroupStatusChips), on the REAL webview bundle
 // booted against a stub host in the new look with Focus view on. The session
-// holds six groups of tool calls between replies: one with failed and
-// blocked calls among others (A), one with none (B), one whose failures
-// include a call cancelled by a failed parallel call and whose other calls
-// were declined, auto-blocked or interrupted (C), one of a single failed
-// call (D), one whose failures came back without an error (E: a test run that
-// hid its failure, a web page answered with HTTP 404, a web search that
-// failed), and one with a background command a later notification reports
-// failed (F). The checks:
+// holds groups of tool calls between replies: one with failed and blocked
+// calls among others (A), one with none (B), one whose failures include a
+// call cancelled by a failed parallel call and whose other calls were
+// declined, auto-blocked or interrupted (C), one of a single failed call (D),
+// one whose failures came back without an error (E: a test run that hid its
+// failure, a web page answered with HTTP 404, a web search that failed), one
+// with a background command a later notification reports failed (F), and one
+// with agents' reports before and between its calls (G). The checks:
 //   native    the native bundle draws no chips (the control)
 //   chips     each row carries a chip for its failed count and one for its
 //             blocked count, and B none, reading Show Failed and Show
@@ -22,25 +22,30 @@
 //             one on Show Blocked folds the group and leaves nothing hidden
 //   counts    on each group a chip shows as many calls as its count says,
 //             C's call cancelled by a failed parallel call and the failures
-//             of E and F under Show Failed, so none opens its group whole
-//   row       a press on the row opens every call; a chip then narrows the
-//             open group, the row folds it, and the row opens it whole again
+//             of E and F under Show Failed, and nothing else the group draws,
+//             the agents' reports in G included, so none opens its group
+//             whole
+//   row       a press on the row opens every call; the chips then filter the
+//             open group, and the last one released gives back every call,
+//             the group still open; the row folds a filtered group and lets
+//             go of its chips, and opens it whole again
 //   collapse  the group's Collapse row folds a narrowed group and lets go of
 //             its chip
 //   keys      Enter on a focused chip opens the group narrowed without the
 //             row's own keydown folding it, and Space folds it again
-//   hover     a chip's tip says what a press does, and the row's hover ink
-//             stays off while the pointer is on a chip
+//   hover     a chip's tip says what a press does, by how the group stands,
+//             and the row's hover ink stays off while the pointer is on a
+//             chip
 //   live      the scenario plays the CLI on the session's channel: a group
 //             growing in a running turn gets its Show Failed chip, which
 //             opens it to its failed call; a call still running stays out
 //             and shows once it fails; a blocked call brings a Show Blocked
 //             chip, unpressed, whose press adds it in its place; the turn's
-//             end folds the group as the look folds one opened during a
-//             turn, letting go of the chips, and the chips open it again
-//             after; in a next turn a background command that fails while
-//             its group runs on brings a Show Failed chip, which opens the
-//             group to just that command
+//             end leaves the group open and filtered, where the look itself
+//             folds one opened during a turn (group-stays.mjs covers that at
+//             length); in a next turn a background command that fails while
+//             its group runs on, with nothing after it, brings a Show Failed
+//             chip, which opens the group to just that command
 //   find      with the find bar on the page too, a call a chip folds is
 //             hidden until found with no height; Search Folded Content off
 //             finds nothing in it, on counts it; a typed landing there
@@ -51,13 +56,13 @@
 //             stays open among a chip's calls while it holds the match;
 //             a landing or step elsewhere, or the option turned off, folds
 //             the call back into the chips' fold
-//   errors    nothing threw
+//   errors    nothing threw, and the page reported no fault of the chips
 //
 //   node scripts/cdp-driver.mjs scripts/repro/group-chips.mjs 760 1000
 //
 // The patched bundle is the compiled patcher's own output for the install
-// (foldChipsWebview, out/, so compile first), so the scenario runs exactly
-// what an apply writes. The bundle is the newest Claude Code install under
+// (foldChipsWebview with faultPageWebview, out/, so compile first), so the
+// scenario runs exactly what an apply writes. The bundle is the newest Claude Code install under
 // ~/.vscode/extensions or $CCUP_BUNDLE (the webview directory); the new
 // look's script is CCUP's copy (ccup-new-look.js) where an apply has derived
 // one, else index.js.
@@ -99,7 +104,9 @@ function liveBundleDir() {
 
 // The point's pieces in an installed copy, for the native pass, and the find
 // bar's, which the find pass builds afresh.
-const FRAG_RE = /\/\*ccup:foldChipsOf\*\/[\s\S]*?\/\*ccup:foldChipsOfEnd\*\//g;
+const FRAG_RE =
+  /\/\*ccup:foldChips(?:Of|Stay|Hold|Let)\*\/[\s\S]*?\/\*ccup:foldChipsOfEnd\*\//g;
+const FAULT_RE = /\/\*ccup:fault:page\*\/[\s\S]*?\/\*ccup:faultEnd\*\//g;
 const BLOCK_RE =
   /\n?\/\*ccup:foldChipsStart\*\/[\s\S]*?\/\*ccup:foldChipsEnd\*\//g;
 const FIND_CFG_RE = /\n?\/\*ccup:findBarCfg\*\/[^\n]*/g;
@@ -366,6 +373,31 @@ function transcript() {
 </task-notification>`,
     { origin: { kind: "task-notification" } },
   );
+  // Reports of agents that ended while Claude went on, which the look draws
+  // among the group's calls, the first ahead of them all.
+  say("Sixth zqsixth.");
+  open("G");
+  const report = (from) =>
+    user(
+      `Another Claude session sent a message:\n<agent-message from="${from}">\nReport of ${from} zqreport.\n</agent-message>`,
+      {
+        is_meta: true,
+        origin: { kind: "peer", from, senderTaskId: from },
+      },
+    );
+  report("a1");
+  call("", "Bash", { command: "pwd", description: "Where" }, ok("/repo"));
+  call("", "Read", { file_path: "/repo/src/e.ts" }, ok("     1\te"));
+  report("a2");
+  call("", "Bash", { command: "ls", description: "List" }, ok("e.ts"));
+  call(
+    "failed",
+    "Bash",
+    { command: "npm run e2e", description: "Again" },
+    err("Exit code 1\ne2e failed"),
+  );
+  report("a3");
+  call("", "Bash", { command: "git status", description: "Status" }, ok("ok"));
   say("Final zqfinal, zqboth.");
   return { msgs, groups };
 }
@@ -409,6 +441,7 @@ window.acquireVsCodeApi = () => ({
   getState() { return undefined; },
   setState() {},
   postMessage(msg) {
+    if (msg && msg.type === "ccup_fault") (window.__faults ??= []).push(msg);
     if (msg && msg.type === "launch_claude" && msg.resume === R) window.__chan = msg.channelId;
     if (!msg || msg.type !== "request") return;
     const r = msg.request;
@@ -474,6 +507,13 @@ const PROBES = `(() => {
   // A call shows unless folded: hidden until found, and of no height.
   const shown = (r) => calls(r).filter((s) => !s.hasAttribute("hidden") && s.getBoundingClientRect().height > 0)
     .map((s) => s.getAttribute("data-row-id"));
+  // All that shows in an open group, its calls and what is not marked as one.
+  const drawn = (r) => {
+    let n = 0;
+    for (let s = r.nextElementSibling; s && !s.matches(END) && !s.matches(ROW); s = s.nextElementSibling)
+      if (!s.hasAttribute("hidden") && s.getBoundingClientRect().height > 0) n++;
+    return n;
+  };
   const chips = (r) => [...r.querySelectorAll(":scope>.ccup-fold-chips>button")];
   const chip = (r, kind) => chips(r).find((b) => b.dataset.kind === kind);
   const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
@@ -482,6 +522,7 @@ const PROBES = `(() => {
     open: (i) => row(i).getAttribute("aria-expanded"),
     calls: (i) => calls(row(i)).length,
     shown: (i) => shown(row(i)),
+    drawn: (i) => drawn(row(i)),
     hidden: () => document.querySelectorAll("[data-ccup-fold-off]").length,
     // A folded call: hidden until found, of no height, between its group's
     // calls on either side.
@@ -563,6 +604,7 @@ export async function run(ctx) {
   const nativeJs = readFileSync(join(dir, jsFile), "utf8")
     .replace(BLOCK_RE, "")
     .replace(FRAG_RE, "")
+    .replace(FAULT_RE, "")
     .replace(FIND_CFG_RE, "")
     .replace(FIND_BLOCK_RE, "");
   const nativeCss = readFileSync(join(dir, "newLook.css"), "utf8").replace(
@@ -576,7 +618,8 @@ export async function run(ctx) {
       return undefined;
     }
   };
-  const patched = P.foldChipsWebview(nativeJs);
+  const chips = P.foldChipsWebview(nativeJs);
+  const patched = chips ? P.faultPageWebview(chips, "new") : null;
   // The chips with the find bar, for the find pass.
   const found = patched ? P.findBarWebview(patched, nativeCss, bytes) : null;
   const files = {
@@ -646,7 +689,11 @@ export async function run(ctx) {
     }
     return !!(await ev(expr));
   };
+  // What each page reported of the chips, read before the next one loads.
+  const faults = [];
+  const heard = async () => faults.push(...(await ev(`window.__faults ?? []`)));
   const boot = async () => {
+    await heard();
     await ctx.navigate(`${base}?mode=${mode}`);
     if (!(await until(`document.body.innerText.includes("zqfinal")`)))
       return false;
@@ -719,6 +766,7 @@ export async function run(ctx) {
       ["failed", "blocked"],
       [],
       ["failed", "blocked"],
+      ["failed"],
       ["failed"],
       ["failed"],
       ["failed"],
@@ -811,10 +859,13 @@ export async function run(ctx) {
         await click(i, kind);
         const shown = await ev(`__gc.shown(${i})`);
         const counted = await ev(`__gc.counted(${i}, ${J(kind)})`);
+        const drawn = await ev(`__gc.drawn(${i})`);
         check(
-          `counts: group ${g}'s ${kind} chip shows its ${counted} counted calls`,
-          shown.length === counted && same(shown, ids(g, [kind])),
-          J(shown),
+          `counts: group ${g}'s ${kind} chip shows its ${counted} counted calls alone`,
+          shown.length === counted &&
+            drawn === counted &&
+            same(shown, ids(g, [kind])),
+          `${J(shown)}, ${drawn} rows in all`,
         );
         await click(i, kind);
         check(
@@ -833,15 +884,46 @@ export async function run(ctx) {
         (await ev(`__gc.pressed(${A})`)).length === 0,
       J(await ev(`__gc.shown(${A})`)),
     );
+    const tips = async () => [
+      await ev(`__gc.tip(${A}, "failed")`),
+      await ev(`__gc.tip(${A}, "blocked")`),
+    ];
     await click(A, "failed");
     check(
-      "row: Show Failed narrows the open group",
+      "row: Show Failed filters the open group",
       same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    check(
+      "hover: over a group its row opened, the pressed chip's tip offers every call, the other's its own",
+      same(await tips(), ["Show every call", "Show the blocked calls too"]),
+      J(await tips()),
+    );
+    await click(A, "blocked");
+    check(
+      "hover: with both pressed, each tip offers to hide its calls",
+      same(await tips(), ["Hide the failed calls", "Hide the blocked calls"]),
+      J(await tips()),
+    );
+    await click(A, "failed");
+    await click(A, "blocked");
+    check(
+      "row: the last chip released gives back every call, the group still open",
+      (await ev(`__gc.open(${A})`)) === "true" &&
+        (await ev(`__gc.shown(${A})`)).length === groups.A.length &&
+        (await ev(`__gc.hidden()`)) === 0 &&
+        (await ev(`__gc.pressed(${A})`)).length === 0,
+      J(await ev(`__gc.shown(${A})`)),
+    );
+    await click(A, "blocked");
+    check(
+      "row: Show Blocked filters it as well",
+      same(await ev(`__gc.shown(${A})`), ids("A", ["blocked"])),
       J(await ev(`__gc.shown(${A})`)),
     );
     await click(A, "row");
     check(
-      "row: the row folds the narrowed group and lets go of the chip",
+      "row: the row folds the filtered group and lets go of the chip",
       (await ev(`__gc.open(${A})`)) === "false" &&
         (await ev(`__gc.pressed(${A})`)).length === 0,
     );
@@ -857,9 +939,14 @@ export async function run(ctx) {
 
     // The Collapse row.
     await click(A, "blocked");
+    check(
+      "hover: over a group the chip opened, its tip offers to fold it",
+      (await tips())[1] === "Fold the blocked calls",
+      J(await tips()),
+    );
     const end = await click(A, "end");
     check(
-      "collapse: the Collapse row folds the narrowed group and lets go of its chip",
+      "collapse: the Collapse row folds the filtered group and lets go of its chip",
       end &&
         (await ev(`__gc.open(${A})`)) === "false" &&
         (await ev(`__gc.pressed(${A})`)).length === 0,
@@ -870,7 +957,7 @@ export async function run(ctx) {
     check("keys: a chip takes focus", await ev(`__gc.focus(${A}, "failed")`));
     await key("Enter");
     check(
-      "keys: Enter opens the group narrowed",
+      "keys: Enter opens the group filtered",
       (await ev(`__gc.open(${A})`)) === "true" &&
         same(await ev(`__gc.shown(${A})`), ids("A", ["failed"])),
       `open ${await ev(`__gc.open(${A})`)}, ${J(await ev(`__gc.shown(${A})`))}`,
@@ -892,7 +979,7 @@ export async function run(ctx) {
     const tip = await ev(`__gc.tip(${A}, "failed")`);
     check(
       "hover: the chip's tip says what a press does",
-      tip === "Show the failed calls",
+      tip === "Show only the failed calls",
       J(tip),
     );
     await ctx.cdp("Input.dispatchMouseEvent", {
@@ -1023,20 +1110,17 @@ export async function run(ctx) {
       ...stamp(),
     });
     await ctx.sleep(500);
-    // The look folds a group opened during a turn once the turn ends.
+    // The look itself folds a group opened during a turn once the turn ends.
     check(
-      "live: the group folds at the turn's end, as natively, and lets go of its chips",
-      (await ev(`__gc.open(${L})`)) === "false" &&
-        (await ev(`__gc.pressed(${L})`)).length === 0 &&
-        (await ev(`__gc.hidden()`)) === 0,
-      `open ${await ev(`__gc.open(${L})`)}, pressed ${J(await ev(`__gc.pressed(${L})`))}`,
-    );
-    await click(L, "blocked");
-    await click(L, "failed");
-    check(
-      "live: the finished group opens to its failed and blocked calls",
-      same(await ev(`__gc.shown(${L})`), ["toolu_L1", "toolu_L2", "toolu_L3"]),
-      J(await ev(`__gc.shown(${L})`)),
+      "live: the turn's end leaves the group open and filtered",
+      (await ev(`__gc.open(${L})`)) === "true" &&
+        same(await ev(`__gc.pressed(${L})`), ["failed", "blocked"]) &&
+        same(await ev(`__gc.shown(${L})`), [
+          "toolu_L1",
+          "toolu_L2",
+          "toolu_L3",
+        ]),
+      `open ${await ev(`__gc.open(${L})`)}, pressed ${J(await ev(`__gc.pressed(${L})`))}, ${J(await ev(`__gc.shown(${L})`))}`,
     );
     await ctx.shot("live");
 
@@ -1105,6 +1189,9 @@ export async function run(ctx) {
     });
     await ask("toolu_M2", "Bash", { command: "pwd", description: "Where" });
     await answer("toolu_M2", "/repo", false);
+    await tasks([]);
+    await ctx.sleep(300);
+    // The last the page hears, so the group is drawn once more and no oftener.
     await io({
       type: "system",
       subtype: "task_notification",
@@ -1115,7 +1202,6 @@ export async function run(ctx) {
       output_file: bg.out,
       summary: 'Background command "Watch" failed with exit code 1',
     });
-    await tasks([]);
     check(
       "live: a background command that fails brings its group a Show Failed chip",
       await until(
@@ -1134,6 +1220,7 @@ export async function run(ctx) {
 
     // Find: Search Folded Content takes a folded call for folded content.
     mode = "find";
+    await heard();
     await ctx.navigate(`${base}?mode=find`);
     await ev(`localStorage.setItem("ccup-find-options", "{}")`);
     check("find: the session boots with the find bar", await boot());
@@ -1300,7 +1387,12 @@ export async function run(ctx) {
     );
 
     const errors = await ev(`window.__errors`);
-    check("errors: nothing threw", errors.length === 0, J(errors));
+    await heard();
+    check(
+      "errors: nothing threw, and no page reported a fault",
+      errors.length === 0 && faults.length === 0,
+      J([errors, faults]),
+    );
   } finally {
     server.close();
   }

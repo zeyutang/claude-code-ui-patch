@@ -132,7 +132,8 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatSuggestedTaskStartsInSideBar  # side bar: a suggested task's Start session starts it
    │                                   #   there, not in a new editor tab, if On
    ├── chatToolGroupStatusChips        # Focus view group row: Show Failed and Show Blocked chips
-   │                                   #   that show just those calls, in their order, if On
+   │                                   #   that filter it to just those calls, and a group you open
+   │                                   #   stays open and in view as a response streams in, if On
    ├── effortSyncFix                   # push persisted effort level to a reloaded session if On
    ├── planPreviewCommentInputCtrlEnterToSend  # Cmd/Ctrl+Enter sends, plain Enter newlines if On
    └── useCtrlEnterToSendEverywhere    # native useCtrlEnterToSend reaches question cards and their
@@ -204,6 +205,8 @@ This extension works with that setup and can itself stay in the default host.
   Matches count from the latest message, so `Enter` steps back toward the start of the conversation and `Shift`+`Enter` forward.
 - The find bar's Search Folded Content toggle counts a collapsed Focus view group's matches by what its steps hold, so the count can shift a little once the group opens.
 - `chatSessionCards` shows local sessions in the sidebar chat only, those you left with an unsent message first, then the rest by the message you last sent or prompt you last answered.
+- With `newLook.chatToolGroupStatusChips` on, the chat doesn't scroll along with a response while a group you opened is in view.
+  Fold the group, scroll past it, press a button that goes to the latest message, or send a message, and it does again.
 - `newLook.chatPromptCacheTimeLeft` shows the minutes only when the model selector's tooltip has them, so not before a reply has used the cache, nor after a model, effort or fast mode change until the next reply.
 - A reopened conversation shows its turns from before each compaction, within the chat's own limit of about 600 rows, past which the oldest tool calls drop first.
 - Bookmark notes are stored with Claude Code's own bookmarks, and without this patch the next bookmark change in that conversation drops them.

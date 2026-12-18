@@ -9,7 +9,8 @@
 // marked data-says), so there the replies after thinking take the gutter's
 // checks and the others the action row's. The native and patched bundles are
 // measured with the same scrolls, a third with the response sized as the
-// patched one at rest, and the checks assert:
+// patched one at rest, a fourth with the swap broken on purpose, and the
+// checks assert:
 //   native   no button, and the look marks the prompt pinned over a reply
 //            scrolled under it and gives its turn a reach (the canary of what
 //            the pin line reads)
@@ -47,19 +48,27 @@
 //            0.95em (replyCode), it still centers on each dot and on the
 //            first line after a thinking fold, and the source takes the code
 //            size a code block takes
+//   check    the button looks at its own work a second after a press that
+//            shows a source, and not at rest or after the press back. A
+//            source in its reply's place gets no other look. With the source
+//            put beside the reply, as 2.1.347 left it, the look finds every
+//            kind of reply, and a second one a second later reports a reply
+//            still there ("beside"), once for the page, and none whose
+//            source is gone by then
 //   errors   nothing threw
 //
 //   node scripts/cdp-driver.mjs scripts/repro/raw-markdown-look.mjs 600 760
 //
 // The patched files served are the compiled patcher's own output for the live
-// install (rawMdLookWebview, and replyTypeCss for the sized pass; out/, so
-// compile first), so the scenario runs exactly what an apply writes and
-// doubles as the drift canary. The native ones are the live ones with the
-// point taken out. Every pass leaves out the live sheet's own response type
-// lines, so only the sized pass sets them. The live bundle is found
-// under ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE
-// (the webview directory); the new look's script is CCUP's copy
-// (ccup-new-look.js) where an apply has derived one, else index.js.
+// install (rawMdLookWebview, with faultPageWebview for the reports, and
+// replyTypeCss for the sized pass; out/, so compile first), so the scenario
+// runs exactly what an apply writes and doubles as the drift canary. The
+// native ones are the live ones with the point taken out. Every pass leaves
+// out the live sheet's own response type lines, so only the sized pass sets
+// them. The live bundle is found under ~/.vscode/extensions (newest Claude
+// Code install) or via $CCUP_BUNDLE (the webview directory); the new look's
+// script is CCUP's copy (ccup-new-look.js) where an apply has derived one,
+// else index.js.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -186,6 +195,8 @@ const GAP = 6; // RAWMD_GAP, the look's own --copy-top
 const EM = 1.25;
 const CODE_EM = 0.95;
 const REPLY_LINE_RE = /\n?\/\*ccup:reply(?:Em|Family|Code)\*\/[^\n]*/g;
+// The swap's fragment, `<raw>?<source>:` ahead of the child it stands in for.
+const PRE_RE = /(\/\*ccup:rawMdPre\*\/[^;]*?):(\/\*ccup:rawMdEnd\*\/)/;
 
 // The stub host: just enough of the init state for the chat to mount (see the
 // real-webview-mock notes), one session with the transcript above, no
@@ -208,6 +219,14 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 <script>
 window.IS_SIDEBAR = true; window.IS_FULL_EDITOR = false; window.IS_SESSION_LIST_ONLY = false;
 window.__errors = [];
+// What the patches report, and how many looks at their own work they have
+// set, each a timer that asks whether the work went wrong.
+window.__faults = []; window.__looks = 0;
+const timer = window.setTimeout;
+window.setTimeout = (f, ...rest) => {
+  if (String(f).includes("wrong()")) window.__looks++;
+  return timer(f, ...rest);
+};
 // Chromium's notice for a ResizeObserver whose callback resizes what it
 // watches is no exception, and the new look's boot raises it natively.
 addEventListener("error", (e) => /^ResizeObserver loop/.test(e.message) ||
@@ -236,6 +255,7 @@ window.acquireVsCodeApi = () => ({
   getState() { return undefined; },
   setState() {},
   postMessage(msg) {
+    if (msg && msg.type === "ccup_fault") __faults.push(msg);
     if (!msg || msg.type !== "request") return;
     const r = msg.request;
     let resp = {};
@@ -388,9 +408,15 @@ export async function run(ctx) {
   };
   const native = P.rawMdLookWebview(live.js, live.css, false);
   const patched = P.rawMdLookWebview(live.js, live.css, true);
+  if (patched) patched.js = P.faultPageWebview(patched.js, "new");
   const sized = patched && {
     js: patched.js,
     css: P.replyTypeCss(patched.css, EM, undefined, CODE_EM),
+  };
+  // The swap broken: the source beside the child that renders the reply.
+  const beside = patched?.js && {
+    js: patched.js.replace(PRE_RE, (_, pre, end) => `${pre}:null,${end}`),
+    css: patched.css,
   };
   const chat = native.js.match(
     /messagesContainer:"(messagesContainer_[-\w]+)"/,
@@ -421,6 +447,13 @@ export async function run(ctx) {
     return false;
   if (
     !check(
+      "the patcher builds the reports, and the swap breaks for the check's pass",
+      !!patched.js && beside.js !== patched.js,
+    )
+  )
+    return false;
+  if (
+    !check(
       `the patcher sizes the response at ${EM}em and its code at ${CODE_EM}em with the point on`,
       !!sized?.css,
     )
@@ -430,7 +463,7 @@ export async function run(ctx) {
   const server = createServer((req, res) => {
     const [rel, qs] = req.url.split("?");
     const mode = new URLSearchParams(qs ?? "").get("mode") ?? "native";
-    const B = { patched, sized }[mode] ?? native;
+    const B = { patched, sized, beside }[mode] ?? native;
     const head = (type) => ({
       "content-type": type,
       "cache-control": "no-store",
@@ -548,6 +581,17 @@ export async function run(ctx) {
       `${mode}: nothing threw`,
       !thrown.length && !sink,
       [...thrown, sink].filter(Boolean).join(" | ") || undefined,
+    );
+  };
+  // What a sound page's own checks made of the pass's presses, past the last
+  // look one of them could still have coming.
+  const quiet = async (mode) => {
+    await ctx.sleep(2200);
+    const [looks, faults] = await json(`[__looks, __faults]`);
+    check(
+      `${mode}: the button finds its own work right, and reports nothing`,
+      looks > 0 && !faults.length,
+      `${looks} looks, ${JSON.stringify(faults)}`,
     );
   };
   // Each reply scrolled into view, its button at rest in the reply's flow:
@@ -1063,6 +1107,7 @@ export async function run(ctx) {
       );
     }
     await errors("patched");
+    await quiet("patched");
 
     // --- sized -------------------------------------------------------------
     if (
@@ -1088,6 +1133,84 @@ export async function run(ctx) {
     await click({ x: g.btn.cx, y: g.btn.cy });
     await codeLike("sized", FOLD, 13 * CODE_EM);
     await errors("sized");
+    await quiet("sized");
+
+    // --- the check ---------------------------------------------------------
+    // Every reply's source shown at once, then every reply rendered again as
+    // soon as the looks are through. Gives whether each reply showed its
+    // source and itself, the looks set at rest, by the first press, by what
+    // the looks found and by the press back, and what was reported.
+    const n = REPLIES.length;
+    const rounds = async () => {
+      const looks = () => ctx.evaluate(`__looks`);
+      const press = () =>
+        ctx.evaluate(`void __sc().querySelectorAll('[data-testid="assistant-message"]')
+          .forEach(function(_,i){__btn(i).click()})`);
+      await ctx.sleep(1200);
+      const rest = await looks();
+      await press();
+      const set = (await looks()) - rest;
+      const swap = await json(`[...Array(${n}).keys()].map(function(i){
+        var g=__geom(i);return [g.source!==null,g.rendered>0]})`);
+      await until(`__looks>=${rest + 2 * n}`, 1500);
+      const found = (await looks()) - rest - set;
+      await press();
+      await ctx.sleep(1500);
+      const back = (await looks()) - rest - set - found;
+      return { rest, set, found, back, swap, faults: await json(`__faults`) };
+    };
+    if (!check("check: the transcript renders anew", await boot("patched")))
+      return false;
+    const sound = await rounds();
+    check(
+      "check: a source in its reply's place gets one look, and nothing at rest or the press back gets any",
+      sound.swap.every(([source, rendered]) => source && !rendered) &&
+        sound.rest === 0 &&
+        sound.set === n &&
+        sound.found === 0 &&
+        sound.back === 0 &&
+        !sound.faults.length,
+      JSON.stringify(sound),
+    );
+    if (
+      !check(
+        "check: the transcript renders with the swap broken on purpose",
+        await boot("beside"),
+      )
+    )
+      return false;
+    const broken = await rounds();
+    check(
+      "check: every kind of reply left beside its source is found, and not reported once the source is gone by the second look",
+      broken.swap.every(([source, rendered]) => source && rendered) &&
+        broken.rest === 0 &&
+        broken.set === n &&
+        broken.found === n &&
+        broken.back === 0 &&
+        !broken.faults.length,
+      JSON.stringify(broken),
+    );
+    // As a reader presses it, and then on another reply.
+    await scrollTo(`__row(${FOLD})`, 200);
+    await hoverText(FOLD);
+    g = await json(`__geom(${FOLD})`);
+    await click({ x: g.btn.cx, y: g.btn.cy });
+    await until(`__faults.length`);
+    const first = await json(`__faults`);
+    await ctx.evaluate(`__btn(${SHORT}).click()`);
+    await ctx.sleep(2500);
+    const faults = await json(`__faults`);
+    check(
+      "check: a reply found beside its source twice is reported, once for the page",
+      JSON.stringify(first) ===
+        JSON.stringify([
+          { type: "ccup_fault", point: "rawMd", code: "beside", look: "new" },
+        ]) &&
+        faults.length === 1 &&
+        !!P.FAULTS.beside,
+      `${JSON.stringify(faults)}, "${P.FAULTS.beside}"`,
+    );
+    await errors("beside");
   } finally {
     server.close();
   }

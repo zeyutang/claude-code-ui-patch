@@ -3691,7 +3691,10 @@ export function hiddenCursorWebview(
 // listener wiring getConnection would add to a row that is about to go, and
 // dims the row until the list drops it. A host still running its pre-patch
 // code answers "Unknown request type.", which the click turns into a native
-// notification asking for the reload that loads the handler.
+// notification asking for the reload that loads the handler. Each button drawn
+// also has its row looked at for another one that deletes (see drawn in
+// ccupSessionDeleteWeb), since a row finder that reads current can't tell that
+// a release drew one of its own somewhere it doesn't look.
 //
 // The host half (sessionDeleteHost) is three fragments in extension.js:
 //   wire    at the head of the webview provider's wireLiveRegistry(comms),
@@ -3890,11 +3893,13 @@ function sdelCss(
 // click(session, button) arms a button, or sends one delete_session from an
 // armed one, and the host deletes and refreshes every list without asking
 // again; off(button) disarms. A session whose request is still out takes no
-// further click.
+// further click. drawn(button), each button's ref, has the row looked at (see
+// the patch fault reports section) for another button that deletes: one named
+// so, or drawn with this one's icon. The rows drawn until that look share it.
 function ccupSessionDeleteWeb(
   css: string,
   reloadNote: string,
-): { click(s: any, el: any): void; off(el: any): void } {
+): { click(s: any, el: any): void; off(el: any): void; drawn(el: any): void } {
   const g = globalThis as Record<string, any>;
   try {
     const sheet = g.document.createElement("style");
@@ -3965,7 +3970,45 @@ function ccupSessionDeleteWeb(
       g.__ccupFault?.("sessionDelete", "error");
     }
   };
-  return { click, off };
+  const iconOf = (b: any): string =>
+    Array.from<any>(b.querySelectorAll("path"))
+      .map((p) => p.getAttribute("d"))
+      .join();
+  const hasTwin = (el: any): boolean => {
+    const row = el.closest("button") ?? el.parentElement;
+    if (!el.isConnected || !row) return false;
+    const icon = iconOf(el);
+    return Array.from<any>(row.querySelectorAll('button,[role="button"]')).some(
+      (b) => {
+        if (b === el) return false;
+        // The new look's tip moves a hovered button's title into data-tip.
+        const name =
+          b.getAttribute("aria-label") ||
+          b.title ||
+          b.dataset.tip ||
+          b.textContent;
+        const deletes =
+          /^(delete|trash)\b/i.test(name.trim()) ||
+          (!!icon && iconOf(b) === icon);
+        return deletes && b.checkVisibility();
+      },
+    );
+  };
+  let fresh: any[] = [];
+  const drawn = (el: any): void => {
+    // React hands the ref null as the button goes.
+    if (!el || !g.__ccupCheck || fresh.push(el) > 1) return;
+    let rows: any[] | undefined;
+    g.__ccupCheck("sessionDelete", "twins", () => {
+      if (!rows) {
+        rows = fresh;
+        fresh = [];
+      }
+      rows = rows.filter(hasTwin);
+      return rows.length > 0;
+    });
+  };
+  return { click, off, drawn };
 }
 
 // Whether `fn`'s own body calls `arg` alone through a callee `callee` takes.
@@ -4197,7 +4240,7 @@ function sdelRowFind(c: string): { unit: N; edits: Edit[] } | null {
     `onClick:(${ev})=>{${ev}.stopPropagation(),${fire}},` +
     `onKeyDown:(${ev})=>{if(${ev}.key==="Enter"||${ev}.key===" "){${ev}.preventDefault(),${ev}.stopPropagation();` +
     `if(!${ev}.repeat)${fire}}},` +
-    `onMouseLeave:${disarm},onBlur:${disarm},` +
+    `onMouseLeave:${disarm},onBlur:${disarm},ref:${del}.drawn,` +
     `title:"Delete session",${mark}children:${svg}})`;
   const helper =
     `(${ccupSessionDeleteWeb.toString()})` +
@@ -7573,6 +7616,17 @@ export const sideBarFocusKey = SBF_KEY;
 // work on, and so does a group that folds by itself, since a session read
 // anew folds its groups once.
 //
+// A patch can also do the wrong thing without an error, such as leave the
+// rendered response beside its source, so the fragment puts
+// `globalThis.__ccupCheck(point, code, wrong)` on the page as well, by which
+// a patch that has just acted reads its outcome back off the page: `wrong` is
+// asked a second later whether it went wrong, and only where it did once more
+// a second after that, and what is wrong both times is reported. Nothing runs
+// but what an act asks for, so a page at rest pays nothing. The raw Markdown
+// button (rawMd) and the session list's delete button (sessionDelete) check
+// themselves so. The status chips (foldChips) keep a check of their own, since
+// a group they filter can go wrong for as long as it stays filtered.
+//
 // The host half is one fragment, /*ccup:fault:host*/.../*ccup:faultEnd*/, at
 // the head of fromClient in the base class of the comms, through which every
 // page's message goes. It takes the report out and hands it to this extension
@@ -7597,6 +7651,8 @@ export const FAULTS: Readonly<Record<string, string>> = {
   calls: "it couldn't tell which calls the row counts",
   opens: "a chip's press didn't open the group",
   folds: "open groups keep folding by themselves",
+  beside: "the response stayed beside its source",
+  twins: "a row showed two delete buttons",
   error: "it keeps failing with an error",
   dead: "it failed as it started",
 };
@@ -7633,6 +7689,23 @@ function ccupFaultWeb(
         if (n === (code === "error" || code === "folds" ? 3 : 1))
           api.postMessage({ type: cfg.msg, point, code, look: cfg.look });
       } catch {}
+    };
+    g.__ccupCheck = (
+      point: string,
+      code: string,
+      wrong: () => boolean,
+    ): void => {
+      const ask = (again: boolean): void =>
+        g.setTimeout(() => {
+          try {
+            if (!wrong()) return;
+            if (again) g.__ccupFault(point, code);
+            else ask(true);
+          } catch {
+            g.__ccupFault(point, "error");
+          }
+        }, 1000);
+      ask(false);
     };
     // The script and line of each frame of a stack, this function's own left
     // out.
@@ -21939,7 +22012,9 @@ export function uceWebview(js: string, on: boolean): string | null {
 //          would steal that reset from the response's first paragraph.
 //   pre    a ternary on the root span's child that renders the markdown: raw
 //          mode renders <pre><code>{content}</code></pre> in place of it
-//   wrapB  the button inside its rail, then the host's closing bracket
+//   wrapB  the button inside its rail, then the host's closing bracket; the
+//          press that shows the source also begins the button's check of its
+//          own work (see ccupRawMdCheckWeb)
 //   pin    a marked IIFE line appended to the file (the jumpMsg pattern) that
 //          measures the header stuck to the top of the chat, see below
 //
@@ -22307,6 +22382,35 @@ function rawMdActEdit(c: string): Edit | null {
   };
 }
 
+// The button's check of its own work (see the patch fault reports section),
+// begun by the press that shows a response's source. While the source shows,
+// no other text that it holds may show in the button's host: that would be the
+// rendered response, left beside its source by a ternary standing on another
+// child than the one that renders it. The check goes by what the page shows
+// and not by where the source was put, and passes over text the source doesn't
+// hold, such as a link's menu. Compiled into the webview bundle by toString,
+// so it may use only its parameters and the page's globals.
+const RAWMD_CHECK = "__ccupRawMdCheck";
+function ccupRawMdCheckWeb(btn: any, hostSel: string, sourceSel: string): void {
+  const g = globalThis as Record<string, any>;
+  const host = btn.closest(hostSel);
+  const shows = (e: any): boolean =>
+    !!e?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  g.__ccupCheck?.("rawMd", "beside", () => {
+    const pre = host.querySelector(sourceSel);
+    if (!shows(pre)) return false;
+    const source = pre.textContent;
+    const texts = g.document.createTreeWalker(host, 4); // text nodes alone
+    while (texts.nextNode()) {
+      const n = texts.currentNode;
+      const says = n.data.trim();
+      if (says && !pre.contains(n) && source.includes(says))
+        if (shows(n.parentElement)) return true;
+    }
+    return false;
+  });
+}
+
 // The bundle with the four inline fragments in, or null when a site is
 // missing, ambiguous, or the edit would not parse. Each look's fragments
 // differ (see RAWMD_LABEL), so each keeps its own answers. The new look's
@@ -22374,6 +22478,13 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
   const md = rawMdContentChild(m, span);
   if (!md) return null;
   const useState = idName(hooks[0].init.callee)!;
+  // A press swaps the response and its source, and the one that shows the
+  // source also begins the button's check.
+  const ev = "ccupEv";
+  const press =
+    `function(${ev}){${RAWMD_SET}(!${RAWMD_ON});${RAWMD_ON}||` +
+    `(globalThis.${RAWMD_CHECK}??=(${ccupRawMdCheckWeb.toString()}))` +
+    `(${ev}.currentTarget,".${RAWMD_HOST_CLASS}","pre.${RAWMD_PRE_CLASS}")}`;
   const edits: Edit[] = [
     {
       pos: hooks[0].end,
@@ -22407,12 +22518,12 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
             ? `title:${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
               `"aria-label":${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
               `"${RAWMD_RAW_ATTR}":${RAWMD_ON}?"":void 0,` +
-              `onClick:function(){${RAWMD_SET}(!${RAWMD_ON})},` +
+              `onClick:${press},` +
               `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})})]})`
             : `title:${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
               `"aria-label":${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
               `"aria-pressed":${RAWMD_ON},` +
-              `onClick:function(){${RAWMD_SET}(!${RAWMD_ON})},` +
+              `onClick:${press},` +
               `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})})]})`),
       ),
     },

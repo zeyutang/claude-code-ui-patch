@@ -26,15 +26,24 @@
 // on), a native pass shows it in a row, the control for the patched rows each
 // keeping one delete button, the patch's.
 //
+// Last it checks that the button looks at its own work: at the rows drawn,
+// once, a second later, and not at a list that stands. On pages broken on
+// purpose so that a row draws another button that deletes, a second look a
+// second later reports a row still showing one ("twins"), once for the page,
+// and none whose row is gone by then. The breaks put back Claude Code's own
+// button beside the patch's, as 2.1.347 drew it (own), put it back under
+// another name, so only its icon tells (icon), and name the archive button a
+// delete, so only its name does (name).
+//
 //   node scripts/cdp-driver.mjs scripts/repro/session-delete.mjs 760 620
 //
 // The bundle served is the compiled patcher's own output for the live install
-// (sessionDeleteWebview, out/, so compile first), so the scenario runs exactly
-// what an apply writes and doubles as the drift canary for both halves. The
-// live bundle is found under ~/.vscode/extensions (newest Claude Code install)
-// or via $CCUP_BUNDLE (the webview directory, with extension.js beside it).
-// The new look's pass takes the copy of the script an apply derives for that
-// look where there is one.
+// (sessionDeleteWebview, with faultPageWebview for the reports, out/, so
+// compile first), so the scenario runs exactly what an apply writes and
+// doubles as the drift canary for both halves. The live bundle is found under
+// ~/.vscode/extensions (newest Claude Code install) or via $CCUP_BUNDLE (the
+// webview directory, with extension.js beside it). The new look's pass takes
+// the copy of the script an apply derives for that look where there is one.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -87,10 +96,7 @@ const RED = "rgb(244, 135, 113)";
 // get_claude_state. The new look's page links the look's stylesheet, marks
 // the body, and runs as an editor tab, whose header keeps the history button
 // (in the sidebar the look moves it to VS Code's view title).
-const page = (
-  look,
-  native,
-) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (look, mode) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/${look === "new" ? "newLook.css" : "index.css"}">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
@@ -110,6 +116,14 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 window.IS_SIDEBAR = ${look !== "new"}; window.IS_FULL_EDITOR = ${look === "new"}; window.IS_SESSION_LIST_ONLY = false;
 window.__reqs = []; window.__notes = []; window.__deleteMode = "ok"; window.__deleteDelay = 0;
 window.__errors = [];
+// What the patches report, and how many looks at their own work they have
+// set, each a timer that asks whether the work went wrong.
+window.__faults = []; window.__looks = 0;
+const timer = window.setTimeout;
+window.setTimeout = (f, ...rest) => {
+  if (String(f).includes("wrong()")) window.__looks++;
+  return timer(f, ...rest);
+};
 // Chromium's notice for a ResizeObserver whose callback resizes what it
 // observes, which the new look's boot raises natively, is no error.
 addEventListener("error", (e) => /^ResizeObserver loop/.test(e.message) ||
@@ -134,6 +148,7 @@ window.acquireVsCodeApi = () => ({
   getState() { return undefined; },
   setState() {},
   postMessage(msg) {
+    if (msg && msg.type === "ccup_fault") window.__faults.push(msg);
     if (!msg || msg.type !== "request") return;
     const r = msg.request;
     window.__reqs.push(r.type === "delete_session" ? r : r.type);
@@ -180,12 +195,28 @@ window.acquireVsCodeApi = () => ({
   },
 });
 </script>
-<script type="module" src="/wv/index.js?look=${look}${native ? "&native=1" : ""}"></script>
+<script type="module" src="/wv/index.js?look=${look}&mode=${mode}"></script>
 </body></html>`;
 
 // The patch's fragments (SDEL_FRAG_RE in the patcher), which the native pass
 // takes off.
 const FRAG_RE = /\/\*ccup:sdel:[-\w]+\*\/[\s\S]*?\/\*ccup:sdelEnd\*\//g;
+
+// The breaks of the last part, each taking a patched script and giving one
+// whose rows draw another button that deletes, or the same script where the
+// build has nothing to break so. The patch keeps Claude Code's own button out
+// with a false ahead of it, in two fragments around it.
+const OWN_RE =
+  /\/\*ccup:sdel:row\*\/!1&&\(\/\*ccup:sdelEnd\*\/([\s\S]*?)\/\*ccup:sdel:row\*\/\)\/\*ccup:sdelEnd\*\//;
+const BREAKS = {
+  own: (s) => s.replace(OWN_RE, "$1"),
+  icon: (s) =>
+    s.replace(OWN_RE, (_, own) =>
+      own.replace('title:"Delete session"', 'title:"Clear session"'),
+    ),
+  name: (s) =>
+    s.replace('title:"Archive session"', 'title:"Delete conversation"'),
+};
 
 const TYPES = {
   ".css": "text/css",
@@ -213,7 +244,8 @@ export async function run(ctx) {
         ? "ccup-new-look.js"
         : "index.js";
     const text = readFileSync(join(dir, base), "utf8");
-    js[look] = P.sessionDeleteWebview(text, host, look);
+    const built = P.sessionDeleteWebview(text, host, look);
+    js[look] = built && P.faultPageWebview(built, look);
     if (look === "new") nativeNew = text.replace(FRAG_RE, "");
   }
   console.log(`live bundle: ${dir}`);
@@ -236,11 +268,15 @@ export async function run(ctx) {
     const [rel, query = ""] = req.url.split("?");
     const params = new URLSearchParams(query);
     const look = params.get("look") === "new" ? "new" : "old";
-    const native = params.get("native") === "1";
+    const mode = params.get("mode") ?? "patched";
     if (rel === "/wv/index.js") {
       res
         .writeHead(200, { "content-type": TYPES[".js"] })
-        .end(native ? nativeNew : js[look]);
+        .end(
+          mode === "native"
+            ? nativeNew
+            : (BREAKS[mode]?.(js[look]) ?? js[look]),
+        );
     } else if (rel.startsWith("/wv/")) {
       try {
         const file = join(dir, rel.slice(4));
@@ -253,9 +289,7 @@ export async function run(ctx) {
         res.writeHead(404).end();
       }
     } else
-      res
-        .writeHead(200, { "content-type": "text/html" })
-        .end(page(look, native));
+      res.writeHead(200, { "content-type": "text/html" }).end(page(look, mode));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
@@ -446,11 +480,10 @@ export async function run(ctx) {
   const near = (a, b) => Math.abs(a - b) <= 0.5;
   const CLEAR = "rgba(0, 0, 0, 0)";
 
-  // Open a look's history dropdown with its archived sessions shown, on the
-  // patched script or the native one, each row hovered once.
-  const openHistory = async (look, tag, native = false) => {
+  // Boot a look's chat on the patched script, the native one or a broken one.
+  const mount = async (look, tag, mode) => {
     await ctx.navigate(
-      `http://127.0.0.1:${server.address().port}/?look=${look}${native ? "&native=1" : ""}`,
+      `http://127.0.0.1:${server.address().port}/?look=${look}&mode=${mode}`,
     );
     const mounted = await until(
       `!!document.querySelector('[aria-label="Session history"]')`,
@@ -464,14 +497,34 @@ export async function run(ctx) {
         `${tag}the page runs the new look`,
         (await ctx.evaluate("document.body.dataset.look")) === "new",
       );
+    return true;
+  };
+  // The history dropdown opened by its button, and closed again.
+  const openList = async () => {
     await ctx.evaluate(
-      `document.querySelector('[aria-label="Session history"]').click()`,
+      `document.querySelector('button[aria-label="Session history"]').click()`,
     );
-    const open = await until(`(() => {
+    return until(`(() => {
       const d = document.querySelector('[role=dialog]:is([aria-label="Past conversations"],[aria-label="Session history"])');
       return d && d.textContent.includes("Archived sessions");
     })()`);
-    if (!check(`${tag}history dropdown open`, !!open)) return false;
+  };
+  const closeList = async () => {
+    for (const type of ["keyDown", "keyUp"])
+      await ctx.cdp("Input.dispatchKeyEvent", {
+        type,
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+    return until(`!document.querySelector("[role=dialog]")`);
+  };
+  // Open a look's history dropdown with its archived sessions shown, each row
+  // hovered once.
+  const openHistory = async (look, tag, mode = "patched") => {
+    if (!(await mount(look, tag, mode))) return false;
+    if (!check(`${tag}history dropdown open`, !!(await openList())))
+      return false;
     await ctx.evaluate(`[...document.querySelectorAll("[role=dialog] button")]
       .find((b) => b.textContent.includes("Archived sessions")).click()`);
     await until(
@@ -490,7 +543,7 @@ export async function run(ctx) {
     if (looks.includes("new")) {
       const own = nativeNew.includes('title:"Delete session"');
       const tag = "new look, native: ";
-      if (!(await openHistory("new", tag, true))) return false;
+      if (!(await openHistory("new", tag, "native"))) return false;
       const dels = await deletesOf("Katex 0.19.0 upgrade");
       check(
         `${tag}a row draws ${own ? "Claude Code's own delete" : "no delete on this build"}`,
@@ -858,6 +911,60 @@ export async function run(ctx) {
         (await ctx.evaluate("window.__errors.length")) === 0,
         await ctx.evaluate(`window.__errors.join("; ")`),
       );
+
+      // The button's looks at its own work: past the last one this pass could
+      // have coming, the list stands and no other is set.
+      const told = () => ctx.evaluate(`[window.__looks, window.__faults]`);
+      await ctx.sleep(2200);
+      const [looked, sound] = await told();
+      await ctx.sleep(1200);
+      const [after] = await told();
+      check(
+        `${tag}the rows drawn are looked at and found right, a list that stands is not, and nothing is reported`,
+        looked > 0 && after === looked && !sound.length,
+        JSON.stringify({ looked, after, sound }),
+      );
+      for (const brk of Object.keys(BREAKS)) {
+        if (BREAKS[brk](js[look]) === js[look]) continue;
+        const lead = `${tag}broken, ${brk}: `;
+        if (!(await mount(look, lead, brk))) return false;
+        // A row drawn, and the list closed once the first look found it wrong.
+        const T = "Katex 0.19.0 upgrade";
+        const drawn = !!(await openList());
+        const { row } = await rowInfo(T);
+        await mouse("mouseMoved", row.x + row.w / 2, row.y + row.h / 2);
+        const found = !!(await until(`window.__looks >= 2`, 3000));
+        const buttons = await ctx.evaluate(
+          `[...${ROW(T)}.querySelectorAll('[role="button"]')].map((b) => b.title || b.dataset.tip)`,
+        );
+        const closed = !!(await closeList());
+        await ctx.sleep(1500);
+        const [, early] = await told();
+        check(
+          `${lead}a row that went before the second look is not reported`,
+          drawn && found && closed && !early.length,
+          JSON.stringify({ buttons, found, closed, early }),
+        );
+        // The list opened again, and left to stand.
+        await openList();
+        await hoverRows();
+        await until(`window.__faults.length`, 4000);
+        await ctx.sleep(1200);
+        const [, faults] = await told();
+        check(
+          `${lead}a row found with another delete button twice is reported, once for the page`,
+          JSON.stringify(faults) ===
+            JSON.stringify([
+              {
+                type: "ccup_fault",
+                point: "sessionDelete",
+                code: "twins",
+                look,
+              },
+            ]) && !!P.FAULTS.twins,
+          `${JSON.stringify(faults)}, "${P.FAULTS.twins}"`,
+        );
+      }
     }
   } finally {
     server.close();

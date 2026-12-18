@@ -27,6 +27,10 @@
 //           not
 //   error   a script of this extension that throws is reported by its point
 //           from the third time on, and the page's own errors are not
+//   check   a patch's check of its own work is asked once where it finds it
+//           right, twice where it finds it wrong, a second apart, and reported
+//           only where it is wrong both times, and one that throws counts as
+//           an error
 //   old     the old look's script carries the report as its own look
 //
 //   node scripts/cdp-driver.mjs scripts/repro/fault-report.mjs 760 1000
@@ -628,6 +632,36 @@ export async function run(ctx) {
       "error: one of many lines is told from the one ahead of it",
       many.includes('"foldChips","code":"error"'),
       many,
+    );
+
+    // Asked how often, by what they answer: right, wrong the first time
+    // alone, wrong every time, and three that throw.
+    await boot("sound");
+    const asked = `window.__asked = {};
+      const ask = (code, wrong) => __ccupCheck("jumpMsg", code, () => {
+        (__asked[code] ??= []).push(Math.round(performance.now() - from));
+        return wrong(__asked[code].length);
+      });
+      const from = performance.now();
+      ask("rows", () => false);
+      ask("calls", (n) => n === 1);
+      ask("opens", () => true);
+      for (let k = 0; k < 3; k++) ask("error", () => null.zq);`;
+    await ev(`(() => { ${asked} })()`);
+    await until(`window.__faults.length > 1`, 4000);
+    await ctx.sleep(1200);
+    const looks = await ev(`window.__asked`);
+    const told = (await ev(`window.__faults`)).map((f) => f.code).sort();
+    check(
+      "check: what is found wrong a second apart is reported, and nothing is asked more than that takes",
+      looks.rows.length === 1 &&
+        looks.calls.length === 2 &&
+        looks.opens.length === 2 &&
+        looks.error.length === 3 &&
+        looks.rows[0] >= 990 &&
+        looks.opens[1] - looks.opens[0] >= 990 &&
+        J(told) === J(["error", "opens"]),
+      `${J(looks)}, ${J(told)}`,
     );
   } finally {
     server.close();

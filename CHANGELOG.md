@@ -9,6 +9,7 @@
   - the chat stays where it is while a group you opened is in view, instead of scrolling along with the response
 - With `newLook.chatSessionCards` on, a working session's card shows the new look's own three dots instead of a single dot, and the amber dot of one waiting on you has a halo.
 - The status bar item and the panel's dot turn red when a patch is in place but doesn't work as it should in the chat, and the tooltip says what went wrong.
+- The status bar item and the panel's dot also turn red when the Show raw Markdown button (`chatRawMarkdownButton`, `newLook.chatRawMarkdownButton`) leaves the response beside its source, and the panel notes a session list row with two delete buttons.
 
 ## 1.9.1
 

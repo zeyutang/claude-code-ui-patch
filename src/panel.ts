@@ -199,24 +199,27 @@ export class PatchPanel {
       </div>`;
   }
 
-  // The always-applied fixes a look goes without on this Claude Code version,
-  // and those that fail in its chat, under its rows, since they have no
-  // setting and so no row.
+  // The always-applied fixes of a look have no setting and so no row: a note
+  // names those that fail in its chat, above its rows, where it says why the
+  // status bar item can be red over rows that are all in effect, and another
+  // those this Claude Code version has no place for, under them.
+  private fixesNote(says: string): string {
+    return `      <div class="fixes-note"><span class="dot-slot"><span class="dot dot-lost">●</span></span><span>${says}</span></div>\n`;
+  }
+  private faultyFixesHtml(view: LookView): string {
+    const fixes = view.faultyFixes.map(([name, what]) => `${name} (${what})`);
+    return fixes.length
+      ? this.fixesNote(
+          `Always-applied fixes that don't work as they should in the chat: ${fixes.join(", ")}. They have no setting, so the status bar item can be red with every dot below green.`,
+        )
+      : "";
+  }
   private lostFixesHtml(view: LookView): string {
-    const note = (says: string) =>
-      `      <div class="lost-fixes"><span class="dot-slot"><span class="dot dot-lost">●</span></span><span>${says}</span></div>\n`;
-    return (
-      (view.lostFixes.length
-        ? note(
-            `Always-applied fixes unavailable on this Claude Code version: ${view.lostFixes.join(", ")}`,
-          )
-        : "") +
-      (view.faultyFixes.length
-        ? note(
-            `Always-applied fixes that don't work as they should in the chat: ${view.faultyFixes.map(([name, what]) => `${name} (${what})`).join(", ")}`,
-          )
-        : "")
-    );
+    return view.lostFixes.length
+      ? this.fixesNote(
+          `Always-applied fixes unavailable on this Claude Code version: ${view.lostFixes.join(", ")}`,
+        )
+      : "";
   }
 
   // One look's rows, by section, with a divider between sections (above every
@@ -265,7 +268,7 @@ ${csp}
     const panes = views
       .map(
         (v) => `      <div class="look-pane" data-look="${v.look}">
-${snap.looks.new ? `      <div class="look-line" data-look="${v.look}">${lookLine(snap, v)}</div>\n      <hr class="divider">\n` : ""}${this.sectionsHtml(v)}
+${snap.looks.new ? `      <div class="look-line" data-look="${v.look}">${lookLine(snap, v)}</div>\n      <hr class="divider">\n` : ""}${this.faultyFixesHtml(v)}${this.sectionsHtml(v)}
 ${this.lostFixesHtml(v)}      <hr class="divider">
       <div class="actions">
         <button class="btn btn-green${v.needsReload ? "" : " quiet"}" data-cmd="discard" title="Revert this look's settings to the values the running Claude Code UI is currently showing">Restore Last Applied</button>
@@ -668,9 +671,9 @@ function dotInfo(k: Knob): { cls: string; title: string } {
 // files, so the cue and the action are one element. The amber ones come first,
 // since the clay ones, for what can't apply here and for what fails in the
 // chat, have nothing to act on (their title names those settings, which may
-// have no row). Green speaks for the settings alone: an always-applied fix
-// this version has no place for, or one that fails in the chat, is listed
-// under its look's rows.
+// have no row, and those always-applied fixes with their look). An
+// always-applied fix this version has no place for leaves the banner green, as
+// it leaves the status bar item plain, and is listed under its look's rows.
 function statusInner(snap: Snapshot): string {
   if (!snap.supported)
     return `<span class="status-banner lost">Patch not supported on Claude Code v${snap.version}</span>`;
@@ -682,12 +685,23 @@ function statusInner(snap: Snapshot): string {
     ? [snap.looks.old, snap.looks.new]
     : [snap.looks.old];
   const faulty = views.flatMap((v) => v.faults.map(([key]) => key));
+  const fixes = views.flatMap((v) =>
+    v.faultyFixes.map(([name]) => `${name} (${v.look} look)`),
+  );
+  const named = [...faulty, ...fixes];
   if (snap.partialLoss) {
     const lost = views.flatMap((v) => (v.supported ? v.lost : []));
-    return `<span class="status-banner lost" title="${[...lost, ...faulty].join(", ")}">Some settings can't be applied on this version</span>`;
+    return `<span class="status-banner lost" title="${[...lost, ...named].join(", ")}">Some settings can't be applied on this version</span>`;
   }
-  if (faulty.length)
-    return `<span class="status-banner lost" title="${faulty.join(", ")}">Some settings don't work as they should in the chat</span>`;
+  if (named.length) {
+    // Both kinds go by one word, which keeps the banner to a line.
+    const what = !fixes.length
+      ? "settings"
+      : !faulty.length
+        ? "fixes"
+        : "patches";
+    return `<span class="status-banner lost" title="${named.join(", ")}">Some ${what} don't work as they should in the chat</span>`;
+  }
   return `<span class="status-banner ok">All Settings Applied</span>`;
 }
 
@@ -964,9 +978,10 @@ const baseCss = `
   .look-state.on { color: var(--vscode-gitDecoration-addedResourceForeground); font-weight: 600; }
   .btn-look { padding: 3px 14px; }
   .look-warn { margin-top: 6px; font-size: .9em; color: var(--vscode-editorWarning-foreground); }
-  /* A look's always-applied fixes this version has no place for, set as one
-     more row under its rows. */
-  .lost-fixes { display: flex; align-items: baseline; margin-top: 12px; font-size: .9em; line-height: 1.4; color: var(--vscode-descriptionForeground); }
+  /* A note on a look's always-applied fixes, set as one more row: above its
+     rows for those that fail in the chat, under them for those this version
+     has no place for. */
+  .fixes-note { display: flex; align-items: baseline; margin-top: 12px; font-size: .9em; line-height: 1.4; color: var(--vscode-descriptionForeground); }
   /* The new look's preview, drawn in that look's shapes with Claude Code's own
      sizes: the script sets the chat and code sizes, the families stay native. */
   .pv-new { display: flex; flex-direction: column; gap: 10px; font-family: var(--vscode-font-family); line-height: 1.5; }

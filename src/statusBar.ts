@@ -7,10 +7,11 @@ import { Patcher, shownViews, tooltipLines } from "./patcher";
 // for interactive controls. Its background follows the panel's dots: amber
 // while something there waits, a written patch for its reload or one not in
 // Claude Code's files yet, and red while a setting in use has no place on
-// this Claude Code version, or is in place and fails in the chat (see
-// Patcher.noteFault). Amber wins, since only it has something to act on. A
-// fix applied always has no setting, so one without a place, or one that
-// fails in the chat, shows only in the panel.
+// this Claude Code version, or while a patch in place fails in the chat (see
+// Patcher.noteFault), an always-applied fix's as much as a setting's. Amber
+// wins, since only it has something to act on. An always-applied fix this
+// version has no place for shows only in the panel, since some have had none
+// for many versions and would keep the item red.
 export class StatusBar {
   private readonly item: vscode.StatusBarItem;
   private readonly sub: vscode.Disposable;
@@ -45,7 +46,12 @@ export class StatusBar {
     const views = snap ? shownViews(snap) : [];
     const color = views.some((v) => v.needsReload || v.actionable)
       ? "statusBarItem.warningBackground"
-      : views.some((v) => v.lost.length > 0 || v.faults.length > 0)
+      : views.some(
+            (v) =>
+              v.lost.length > 0 ||
+              v.faults.length > 0 ||
+              v.faultyFixes.length > 0,
+          )
         ? "statusBarItem.errorBackground"
         : undefined;
     this.item.backgroundColor = color

@@ -24,10 +24,13 @@
 //            by the command activate() registers for it: red, the tooltip
 //            naming the setting with what went wrong, a red dot and a clay
 //            banner, in the next window too, until the setting is turned off
-//            or Claude Code updates; in the look Claude Code does not show it
-//            stays in the panel, and so does one of an always-applied fix,
-//            under the rows; and a page that has yet to load a write, or
-//            that names no point in use, is not heard
+//            or Claude Code updates; one of an always-applied fix the same,
+//            but for the dot, since it has no setting and so no row, which
+//            the tooltip and a note above the rows say, with every dot green;
+//            and a page that has yet to load a write, or that names no point
+//            in use, is not heard
+//   aside    either in the look Claude Code does not show: the status bar
+//            stays plain, and the panel names it with its look
 //   auto     Claude Code picking its look: the tooltip names both
 //   none     a build whose bundles hold nothing to patch: red, the tooltip
 //            and the banner saying so
@@ -233,13 +236,15 @@ async function child(root, settings, retry, reports) {
         /data-id="(\w+)"[^>]*>\s*<span class="dot-slot"><span class="dot (dot-\w+)" title="([^"]*)"/g,
       ))
         rows[look][m[1]] = [m[2], m[3]];
-      const said = [
-        ...pane.matchAll(
-          /class="lost-fixes">[\s\S]*?<\/span><\/span><span>([^<]*)</g,
-        ),
-      ].map((m) => m[1]);
-      notes[look] = said.find((t) => /unavailable/.test(t));
-      fails[look] = said.find((t) => /don't work/.test(t));
+      const top = pane.indexOf('class="knob');
+      const said = (html) =>
+        [
+          ...html.matchAll(
+            /class="fixes-note">[\s\S]*?<\/span><\/span><span>([^<]*)</g,
+          ),
+        ].map((m) => m[1]);
+      notes[look] = said(pane.slice(top)).find((t) => /unavailable/.test(t));
+      fails[look] = said(pane.slice(0, top)).find((t) => /don't work/.test(t));
     }
     for (const k of sync?.knobs ?? [])
       if (rows[k.look]?.[k.id]) rows[k.look][k.id] = [k.dotClass, k.dotTitle];
@@ -415,12 +420,14 @@ async function main() {
       }
       return got;
     };
-    // What a page reports, the raw Markdown button standing for the settings.
+    // What a page reports, the raw Markdown button standing for the settings
+    // and the session list's delete button for the always-applied fixes.
     const says = (look, point = "rawMd", code = "error") => ({
       point,
       code,
       look,
     });
+    const FIX = ["sessionDelete", "twins"];
     const off = {
       "claudeCodeUiPatch.chatRawMarkdownButton": null,
       "claudeCodeUiPatch.newLook.chatRawMarkdownButton": null,
@@ -437,7 +444,7 @@ async function main() {
     const looks = existsSync(join(native, "webview", "newLook.css"))
       ? { shown: "new", other: "old" }
       : { shown: "old", other: "old" };
-    const [plain, lost, other, failed, none, fault] = await Promise.all([
+    const [plain, lost, other, failed, none, fault, aside] = await Promise.all([
       windows(layout("plain", "none"), [
         [],
         [],
@@ -461,8 +468,7 @@ async function main() {
             says(looks.shown, "nope"),
             says(looks.shown, "rawMd", "constructor"),
             says(looks.shown, "promptHist"),
-            says(looks.shown, "cardText"),
-            ...(looks.other === looks.shown ? [] : [says(looks.other)]),
+            says(looks.shown, ...FIX),
             says(looks.shown),
           ],
         ],
@@ -473,6 +479,12 @@ async function main() {
         [],
         [],
       ]),
+      looks.other === looks.shown
+        ? null
+        : windows(layout("aside", "none"), [
+            [],
+            [{}, false, [says(looks.other), says(looks.other, ...FIX)]],
+          ]),
     ]);
     const S = {
       first: plain[0][0],
@@ -641,7 +653,7 @@ async function main() {
           dot(wrote[1], looks.shown, "rawMd").startsWith("dot-warn reload"),
         `${wrote[1].color} ${dot(wrote[1], looks.shown, "rawMd")}`,
       );
-      const [before, point, code, unused, fix, ...rest] = heard;
+      const [before, point, code, unused, fix, red] = heard;
       check(
         "fault: nor is one naming no point, no code, or a setting not in use",
         [before, point, code, unused].every(
@@ -649,35 +661,48 @@ async function main() {
         ),
         [before, point, code, unused].map((w) => w.color).join(", "),
       );
+      const dots = Object.values(fix.rows).flatMap((r) => Object.values(r));
       check(
-        "fault: one of an always-applied fix is listed under the look's rows and leaves the item plain",
-        fix.color === null &&
-          /permission text press guard \(it keeps failing/.test(
-            fix.fails[looks.shown] ?? "",
-          ) &&
-          />All Settings Applied</.test(fix.banner),
+        "fault: one of an always-applied fix turns the item red with every dot green",
+        fix.color === RED &&
+          dots.length > 0 &&
+          dots.every(([cls]) => cls === "dot-ok"),
+        `${fix.color}, ${dots.filter(([cls]) => cls === "dot-ok").length} of ${dots.length} dots green`,
+      );
+      check(
+        "fault: the tooltip names the fix and says it has no setting",
+        line(fix, /^\$\(error\)/) ===
+          "$(error) Session list delete button (always applied, no setting) doesn't work as it should in the chat: a row showed two delete buttons",
+        line(fix, /^\$\(error\)/),
+      );
+      check(
+        "fault: a note above the rows names it and says why the dots are green",
+        /: session list delete button \(a row showed two delete buttons\)\. They have no setting, so the status bar item can be red with every dot below green\.$/.test(
+          fix.fails[looks.shown] ?? "",
+        ),
         fix.fails[looks.shown] ?? "no note",
       );
-      const red = rest.pop();
-      for (const o of rest)
-        check(
-          "fault: one in the other look leaves the item plain, and the panel names it",
-          o.color === null &&
-            dot(o, looks.other, "rawMd").startsWith("dot-lost") &&
-            /don't work as they should/.test(o.banner) &&
-            o.banner.includes('"chatRawMarkdownButton"'),
-          `${o.color} ${o.banner}`,
-        );
+      check(
+        "fault: the banner says it is a fix, and names it with its look",
+        />Some fixes don't work as they should in the chat</.test(fix.banner) &&
+          fix.banner.includes(
+            `"session list delete button (${looks.shown} look)"`,
+          ),
+        fix.banner,
+      );
+      // The setting's on top of the fix's, so both are told.
       const shows = (w) =>
         w.color === RED &&
         line(w, /^\$\(error\)/) ===
           `$(error) \`${name}\` doesn't work as it should in the chat: it keeps failing with an error` &&
+        /^\$\(error\) Session list delete button /m.test(w.tooltip) &&
         dot(w, looks.shown, "rawMd") ===
           "dot-lost doesn't work as it should in the chat: it keeps failing with an error" &&
         /status-banner lost/.test(w.banner) &&
+        />Some patches don't work as they should in the chat</.test(w.banner) &&
         w.banner.includes(name);
       check(
-        "fault: a setting's turns the item red, the tooltip, its dot and the banner naming it",
+        "fault: a setting's turns the item red, the tooltip, its dot and the banner naming it beside the fix",
         shows(red),
         `${red.color} | ${line(red, /^\$\(error\)/)} | ${dot(red, looks.shown, "rawMd")} | ${red.banner}`,
       );
@@ -687,8 +712,8 @@ async function main() {
         next[0].color ?? "none",
       );
       check(
-        "fault: one seen with another Claude Code version is dropped",
-        updated[0].color === null,
+        "fault: those seen with another Claude Code version are dropped",
+        updated[0].color === null && !updated[0].fails[looks.shown],
         updated[0].color ?? "none",
       );
       check(
@@ -696,6 +721,30 @@ async function main() {
         again[0].color === null &&
           dot(again[0], looks.shown, "rawMd") === "dot-ok in effect",
         `${again[0].color ?? "none"} ${dot(again[0], looks.shown, "rawMd")}`,
+      );
+    }
+
+    // --- one in the look Claude Code does not show ------------------------------
+    if (aside) {
+      const [, setting, fix] = aside[1];
+      check(
+        "aside: a setting's in the other look leaves the item plain, and the panel names it",
+        setting.color === null &&
+          dot(setting, looks.other, "rawMd").startsWith("dot-lost") &&
+          />Some settings don't work as they should/.test(setting.banner) &&
+          setting.banner.includes('"chatRawMarkdownButton"'),
+        `${setting.color} ${setting.banner}`,
+      );
+      check(
+        "aside: so does an always-applied fix's",
+        fix.color === null &&
+          !/^\$\(error\)/m.test(fix.tooltip) &&
+          /session list delete button/.test(fix.fails[looks.other] ?? "") &&
+          !fix.fails[looks.shown] &&
+          fix.banner.includes(
+            `session list delete button (${looks.other} look)`,
+          ),
+        `${fix.color} ${fix.banner}`,
       );
     }
 

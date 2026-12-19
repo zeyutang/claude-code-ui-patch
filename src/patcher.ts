@@ -30218,9 +30218,10 @@ export class Patcher {
   // fault reports section), off the command FAULT_COMMAND. A page speaks for
   // what it loaded, so one that still runs an earlier write of the patch, or
   // another install, tells nothing of the patch in the files. What is kept
-  // shows on the patch's row, in the tooltip and by the status bar item's
-  // color, in the next windows too, until Claude Code or this extension
-  // updates or the setting is turned off.
+  // shows on the patch's row, or in a note above the rows for an
+  // always-applied fix, which has none, in the tooltip and by the status bar
+  // item's color, in the next windows too, until Claude Code or this
+  // extension updates or the setting is turned off.
   noteFault(report: unknown): void {
     const r = (report ?? {}) as Record<string, unknown>;
     const look: Look = r.look === "new" ? "new" : "old";
@@ -30845,10 +30846,11 @@ function cmdLink(label: string, command: string, args?: unknown[]): string {
 
 // Read-only summary for the status-bar hover, of the look or looks the window
 // shows (see shownViews): their size and font knobs, a note beside each value
-// that is not in effect, and by key the settings this Claude Code version has
-// no place for and those the chat reported as not doing their job. Requires a
-// trusted, theme-icon MarkdownString. Click the status-bar item to open the
-// webview panel for interactive controls; click the gear to jump to settings.
+// that is not in effect, by key the settings this Claude Code version has no
+// place for, and by key or by name the settings and the always-applied fixes
+// the chat reported as not doing their job. Requires a trusted, theme-icon
+// MarkdownString. Click the status-bar item to open the webview panel for
+// interactive controls; click the gear to jump to settings.
 export function tooltipLines(snap: Snapshot | undefined): string[] {
   if (!snap || !snap.available) return [];
   const views = shownViews(snap);
@@ -30890,6 +30892,15 @@ export function tooltipLines(snap: Snapshot | undefined): string[] {
       "",
       `$(error) \`${key}\` doesn't work as it should in the chat: ${what}`,
     );
+  // An always-applied fix goes by its name, once for both looks, and the line
+  // says it has no setting, since every value below can then read in effect.
+  const fixes = views.flatMap((v) =>
+    v.faultyFixes.map(
+      ([name, what]) =>
+        `$(error) ${name[0].toUpperCase()}${name.slice(1)} (always applied, no setting) doesn't work as it should in the chat: ${what}`,
+    ),
+  );
+  for (const says of new Set(fixes)) out.push("", says);
 
   // Right-align the px in a monospace column. A status-bar tooltip is a
   // MarkdownString, whose text size VS Code controls (extensions can't set it);

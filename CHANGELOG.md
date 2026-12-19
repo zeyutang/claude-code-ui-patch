@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.2
 
 - With `newLook.chatToolGroupStatusChips` on:
   - Show Failed and Show Blocked show just those calls in a group that also holds background agents' reports, instead of opening the whole group

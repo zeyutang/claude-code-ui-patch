@@ -241,7 +241,7 @@ const row = (title) =>
 const NO_BUTTONS =
   ".ccup-hist-btn,.ccup-nav-btn,.ccup-scroll-btn{visibility:hidden!important}";
 const NO_CARDS = ".ccup-cards{visibility:hidden!important}";
-const NO_RAW = ".ccup-rawmd-rail,.ccup-rawmd-act{visibility:hidden!important}";
+const NO_RAW = ".ccup-rawmd-act{visibility:hidden!important}";
 const NO_MASCOT = '[class*="perch_"],[data-perch]{visibility:hidden!important}';
 const BARE = NO_BUTTONS + NO_CARDS + NO_RAW + NO_MASCOT;
 

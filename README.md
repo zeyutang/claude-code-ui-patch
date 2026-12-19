@@ -124,8 +124,8 @@ Behavior                               # settings under newLook.*, e.g. newLook.
    ├── chatPromptCacheTimeLeft         # input box: minutes left on a warm prompt cache, if On
    │                                   #   (Claude Code 2.1.347+ does this itself)
    ├── chatPromptHistoryButton         # button left of prev/next: pick a message to jump to, if On
-   ├── chatRawMarkdownButton           # response hover button: show its Markdown source, if On
-   │                                   #   (Claude Code 2.1.339+: in a text reply's button row)
+   ├── chatRawMarkdownButton           # button after a response's copy and bookmark buttons: show
+   │                                   #   its Markdown source, if On
    ├── chatScrollToBottomDot           # button above the input box: scroll to newest, if On
    │                                   #   (in place of Claude Code's own Jump to bottom button)
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On

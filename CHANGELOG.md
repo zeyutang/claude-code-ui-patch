@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) sits after the copy and bookmark buttons of every response that has them, and no longer in the left gutter beside some responses.
+
 ## 1.9.2
 
 - With `newLook.chatToolGroupStatusChips` on:

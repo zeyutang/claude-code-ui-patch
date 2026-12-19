@@ -21975,7 +21975,16 @@ export function uceWebview(js: string, on: boolean): string | null {
 // (table pipes, link targets, list markers, a fence's language tag, the literal
 // TeX behind a formula) is only ever visible as rendered output. When ON each
 // response grows a button, on hover, that swaps the rendered tree for the
-// markdown source and back. The button rides the turn's own timeline GUTTER,
+// markdown source and back. The state is per block, so one response can read
+// as source while the rest of the transcript stays rendered, and it resets to
+// rendered when the webview reloads.
+//
+// The new look's button sits in the response's own action row, after the copy
+// and bookmark buttons, and turns every block of the response at once (see
+// rawMdActEdit). So a response shows it where the look draws that row, and one
+// without the row (still being written, or in an agent's transcript) has none.
+//
+// The old look's, one per block, rides the turn's own timeline GUTTER,
 // centered on the thread line that runs down through the message dots: it sits
 // level with the block's top while that is in view, and once the block scrolls
 // past it pins just under the turn header stuck to the top of the chat, so a
@@ -21990,33 +21999,36 @@ export function uceWebview(js: string, on: boolean): string | null {
 // the one column that carries no text and no control of its own, so the button
 // covers nothing but the message dot it lands on and a 26px slice of the
 // thread line, which is also why raw mode keeps it there translucent.
-// It matches the jump pair's 26px square. The new look's takes the same place
-// at that look's own measures (see rawMdLookCssBuild). The state is per block, so one
-// response can read as source while the rest of the transcript stays rendered,
-// and it resets to rendered when the webview reloads.
+// It matches the jump pair's 26px square.
 //
 // The source needs no reconstruction: the component takes
 // `{content,context,isPartialText}` (`streaming` in place of the flag since
-// 2.1.301), and `content` is the markdown string as it arrived. Four inline
-// fragments and one EOF line do the work, the fragments all React-rendered so
-// React keeps owning the DOM it produced (the discipline the math patch follows
-// too: no post-hoc mutation of a rendered tree, which React can crash on):
+// 2.1.301), and `content` is the markdown string as it arrived. Inline
+// fragments do the work, with one EOF line in the old look, the fragments all
+// React-rendered so React keeps owning the DOM it produced (the discipline the
+// math patch follows too: no post-hoc mutation of a rendered tree, which React
+// can crash on):
 //
 //   hook   a useState pair appended to the component's own hook chain, holding
 //          this block's raw/rendered flag (appending keeps hook order stable)
-//   wrapA  opens a position:relative <div> host around the component's root
-//          <span>. The host is what the rail anchors to: the root span is
+//   wrapA  opens a <div> host around the component's root <span>, which holds
+//          the block's button beside that root. In the old look it is
+//          position:relative, for the rail to anchor to: the root span is
 //          inline (its width and overflow-x declarations are inert on an inline
 //          box), so it can never be a containing block itself, and its
 //          `>:first-child{margin-top:0}` rule means a button placed inside it
 //          would steal that reset from the response's first paragraph.
 //   pre    a ternary on the root span's child that renders the markdown: raw
 //          mode renders <pre><code>{content}</code></pre> in place of it
-//   wrapB  the button inside its rail, then the host's closing bracket; the
-//          press that shows the source also begins the button's check of its
-//          own work (see ccupRawMdCheckWeb)
-//   pin    a marked IIFE line appended to the file (the jumpMsg pattern) that
-//          measures the header stuck to the top of the chat, see below
+//   wrapB  the block's button, then the host's closing bracket: the old look's
+//          inside its rail, and the new look's one the page never shows, which
+//          the action row's button presses. The press that shows the source
+//          also begins the button's check of its own work (see
+//          ccupRawMdCheckWeb)
+//   act    (new look) the action row's button, see rawMdActEdit
+//   pin    (old look) a marked IIFE line appended to the file (the jumpMsg
+//          pattern) that measures the header stuck to the top of the chat, see
+//          below
 //
 // The rail is what lets the button ride: a layout-inert position:absolute strip
 // (top:0;bottom:0, pointer-events:none, a negative `left` measured off the
@@ -22032,7 +22044,7 @@ export function uceWebview(js: string, on: boolean): string | null {
 // scroll, resize, or DOM change, coalesced to one rAF, it finds the header
 // stuck to the top of each chat scroller and hands that header's border-box
 // height to the buttons inside as --ccup-rawmd-top, through one rule per
-// scroller in a <style> of its own (see rawMdOldPinBuild), with the CSS
+// scroller in a <style> of its own (see rawMdPinBuild), with the CSS
 // adding a 6px gap. Headers pin at top:0 and pile, and their natural
 // positions only grow in document order, so the stuck ones are a
 // document-order prefix and a binary search on rect.top finds the last of
@@ -22058,17 +22070,19 @@ export function uceWebview(js: string, on: boolean): string | null {
 // wrap. The new look sizes a code block's code by a variable of its own
 // instead, so there the raw view's code takes it too (see rawMdLookCssBuild).
 //
-// Scope: the rail is CSS-gated to responses, via
-// `[data-testid="assistant-message"]>.ccup-rawmd-host>.ccup-rawmd-rail`.
-// Thinking blocks, tool-result text, compact summaries, banner copy and
-// slash-command output all render through the same component but sit deeper in
-// the tree, so the selector passes them over and their flag never leaves
-// "rendered". That testid joins the anchor set: without it the button can never
-// paint, so the point reports missing rather than writing in a feature nothing
-// can reach. The messagesContainer and stickyHeader class-map hashes join it
-// for the same reason: with no way to find the header stuck to the top, the
-// button would pin over it, so a build that renames either key reports missing
-// too.
+// Scope: the old look's rail is CSS-gated to responses, via
+// `[data-testid="assistant-message"]>.ccup-rawmd-host>.ccup-rawmd-rail`, and
+// the new look's action row presses the buttons of its own response's hosts,
+// found at that same place. Thinking blocks, tool-result text, compact
+// summaries, banner copy and slash-command output all render through the same
+// component but sit deeper in the tree, so both pass them over and their flag
+// never leaves "rendered". That testid joins the anchor set: without it the
+// button can never paint, or never find its response, so the point reports
+// missing rather than writing in a feature nothing can reach. The old look's
+// takes the messagesContainer and stickyHeader class-map hashes for the same
+// reason (with no way to find the header stuck to the top, the button would
+// pin over it), and the new look's the action row, so a build that drops any
+// of them reports missing too.
 // ---------------------------------------------------------------------------
 
 const RAWMD_HOOK_MARKER = "/*ccup:rawMdHook*/";
@@ -22083,26 +22097,25 @@ const RAWMD_CSS_MARKER = "/*ccup:rawMdCss*/";
 const RAWMD_PIN_MARKER = "/*ccup:rawMdPin*/";
 const RAWMD_PIN_LINE_RE = /\n?\/\*ccup:rawMdPin\*\/[^\n]*/g;
 
-// The assistant turn's own div: the scope gate for the rail, and the box whose
-// hover reveals the button (it stretches the chat's full width, so its hover is
-// a band at the response's height rather than a target to aim at).
+// The assistant turn's own div: the scope gate for the button, and the box whose
+// hover reveals it (it stretches the chat's full width, so its hover is a band
+// at the response's height rather than a target to aim at).
 const RAWMD_ROW_SEL = '[data-testid="assistant-message"]';
 const RAWMD_HOST_CLASS = "ccup-rawmd-host";
 const RAWMD_RAIL_CLASS = "ccup-rawmd-rail";
 const RAWMD_BTN_CLASS = "ccup-rawmd-btn";
 const RAWMD_PRE_CLASS = "ccup-rawmd";
-// The stuck header's height (in the new look, the pinned prompt's reach), set
-// on the buttons by the pin line's rule.
+// The stuck header's height, set on the old look's buttons by the pin line's
+// rule.
 const RAWMD_TOP_VAR = "--ccup-rawmd-top";
-// Gap between that header's bottom edge and the pinned button, which is also
-// the new look's own for its copy button (its --copy-top).
+// Gap between that header's bottom edge and the pinned button.
 const RAWMD_GAP = 6;
 // The jump pair's square, so the two read as one family.
 const RAWMD_BTN_SIZE = 26;
 const RAWMD_ICON_SIZE = 16;
 // Opacity of the old look's button in raw mode with nothing hovered, the one
 // state where it stays visible, faint enough to let the dot and thread line
-// under it show. The new look's stays at rest there (see rawMdLookCssBuild).
+// under it show.
 const RAWMD_DIM = 0.4;
 // The turn's timeline gutter in webview/index.css: an assistant message's own
 // padding-left, and the thread line its :after draws down through the dots
@@ -22112,25 +22125,6 @@ const RAWMD_DIM = 0.4;
 const RAWMD_TL_RE = /(?:^|\})\.timelineMessage_([-\w]+)\{([^}]*)\}/;
 const RAWMD_TL_AFTER_RE = (h: string): RegExp =>
   new RegExp(`\\.timelineMessage_${h}:after\\{([^}]*)\\}`);
-// The new look's gutter, in newLook.css: that look's own rule for a message
-// (a narrower padding-left) and for its dot (the dot's left), the dot keeping
-// the classic :before's width, while its thread line runs through the dot's
-// middle. The row carries both modules' classes, so the classic rule is the
-// one a rule of its own selects (see rawMdLookRailLeft).
-const RAWMD_LOOK_TL_RE =
-  /\[data-look=new\] \.timelineMessage_([-\w]+)\{([^}]*)\}/;
-const RAWMD_LOOK_BEFORE_RE = (h: string): RegExp =>
-  new RegExp(`\\[data-look=new\\] \\.timelineMessage_${h}:before\\{([^}]*)\\}`);
-const RAWMD_TL_BEFORE_RE = (h: string): RegExp =>
-  new RegExp(`(?:^|\\})\\.timelineMessage_${h}:before\\{([^}]*)\\}`);
-// Where the new look's dot sits down its row: the look's variable for the
-// dot's middle, which that look's rule for a message declares from the row's
-// top padding (see rawMdLookRailTop), and the dot's top, that middle less
-// half the dot.
-const RAWMD_DOT_VAR = "--dot-middle";
-const RAWMD_PAD_VAR = "--message-padding-top";
-const RAWMD_DOT_MIDDLE_RE = /(?:^|;)--dot-middle:([^;]*)/;
-const RAWMD_DOT_TOP_RE = /(?:^|;)top:calc\(var\(--dot-middle\) - ([\d.]+)px\)/;
 // The pin line's once-only guard on window, and the attribute numbering each
 // chat scroller for its rule.
 const RAWMD_PIN_FLAG = "__ccupRawMdPin";
@@ -22158,7 +22152,7 @@ const rawMdFrag = (marker: string, code: string): string =>
 // child may be left once those are set aside (see rawMdContentChild), so a
 // child of any other kind reads missing rather than leaving the rendered reply
 // beside its source.
-// The single-child jsx factory the pre and rail fragments call is read off the
+// The single-child jsx factory the pre and wrapB fragments call is read off the
 // component's other element calls, as the one callee besides the span's that
 // takes a props object. The content prop and that factory must mean at the
 // root span what they mean where they were read.
@@ -22190,30 +22184,12 @@ const RAWMD_TIP_ON = "Show rendered response";
 const RAWMD_LABEL = "Show raw Markdown";
 const RAWMD_LABEL_ON = "Show rendered Markdown";
 const RAWMD_RAW_ATTR = "data-ccup-raw";
-// The new look's square, which its narrower gutter holds centered on the
-// thread line with a few px to spare before the text (the old look's 26px
-// would touch it), and the air the square keeps before the text where that
-// gutter cannot be read.
-const RAWMD_LOOK_SIZE = 22;
-const RAWMD_LOOK_AIR = 4;
-// What the new look's pin line needs off the look's own pinned prompt: the
-// look marks the prompt pinned at the top of a chat (data-pinned) and keeps
-// the reach of a turn's pinned prompt on the turn (--pinned-reach). A build
-// that drops either reports the point missing, as the old look's does when
-// its header class goes. An open prompt's height is read the way the look
-// reads it for its copy button, which scripts/repro/raw-markdown-look.mjs
-// checks.
-const RAWMD_LOOK_PIN_KEYS = ['"data-pinned"', '"--pinned-reach"'];
 
-// The pin line for this bundle, or undefined when an anchor it reads is gone.
-// Deterministic given the bundle content, so equality against the on-disk line
-// doubles as the staleness check (see rawMdCurrentOn). Each look's measures
-// the prompt stuck to the top of the chat, which its button pins under: the
-// old look's by its height, the new look's by the reach the look gives it.
+// The old look's pin line for this bundle, or undefined when an anchor it reads
+// is gone. Deterministic given the bundle content, so equality against the
+// on-disk line doubles as the staleness check (see rawMdCurrentOn). The new
+// look's button stays in its action row, so there is none there.
 function rawMdPinBuild(c: string): string | undefined {
-  return settingsLook === "new" ? rawMdLookPinBuild(c) : rawMdOldPinBuild(c);
-}
-function rawMdOldPinBuild(c: string): string | undefined {
   const chat = c.match(RAWMD_CHAT_HASH_RE)?.[1];
   const sticky = c.match(RAWMD_STICKY_HASH_RE)?.[1];
   if (!chat || !sticky) return undefined;
@@ -22253,56 +22229,19 @@ function rawMdOldPinBuild(c: string): string | undefined {
     `}catch(e){}})();`;
   return `${RAWMD_PIN_MARKER}${js}`;
 }
-// The new look's: that look folds a long prompt to a line or two once it is
-// pinned to the top, pinning it with its box mostly above the view, so a
-// prompt's height is not what it covers there. The look measures that itself
-// for its own copy button, and the line reads what the look reads for it: per
-// chat scroller, the prompt the look marks pinned, and its turn's reach, or
-// the prompt's whole height while it is open (Show more). 0 with none pinned.
-// It reads no layout, only what the look has written.
-function rawMdLookPinBuild(c: string): string | undefined {
-  const chat = c.match(RAWMD_CHAT_HASH_RE)?.[1];
-  if (!chat || !RAWMD_LOOK_PIN_KEYS.every((k) => c.includes(k)))
-    return undefined;
-  const js =
-    `(function(){try{` +
-    `if(window.${RAWMD_PIN_FLAG})return;window.${RAWMD_PIN_FLAG}=1;` +
-    `var raf=0,st=null,txt="";` +
-    `function upd(){raf=0;var cs=document.querySelectorAll(".messagesContainer_${chat}"),css="";` +
-    `for(var k=0;k<cs.length;k++){var t=cs[k],h=t.querySelector("[data-pinned]"),u=h&&h.parentElement,v=0;` +
-    `if(u)v=parseFloat(h.matches("[data-open]:not([data-unpinned])")?` +
-    `h.style.getPropertyValue("--header-height"):u.style.getPropertyValue("--pinned-reach"))||0;` +
-    // One rule per scroller in a <style> of our own, as the old look's line
-    // does, so a change restyles only the buttons.
-    `if(t.getAttribute("${RAWMD_PIN_ATTR}")!==""+k)t.setAttribute("${RAWMD_PIN_ATTR}",k);` +
-    `css+='[${RAWMD_PIN_ATTR}="'+k+'"] .${RAWMD_BTN_CLASS}{${RAWMD_TOP_VAR}:'+v+'px}'}` +
-    `if(!st||!st.isConnected){st=document.createElement("style");` +
-    `(document.head||document.documentElement).appendChild(st);txt=""}` +
-    `if(css!==txt){txt=css;st.textContent=css}}` +
-    `function que(){if(!raf)raf=requestAnimationFrame(upd)}` +
-    `document.addEventListener("scroll",que,!0);window.addEventListener("resize",que);` +
-    // The look writes the reach and the heights into style attributes, and
-    // marks the pinned and open prompts by attributes of their own.
-    `new MutationObserver(que)` +
-    `.observe(document.body,{childList:!0,subtree:!0,attributes:!0,` +
-    `attributeFilter:["class","style","data-pinned","data-open","data-unpinned"]});` +
-    `que()` +
-    `}catch(e){}})();`;
-  return `${RAWMD_PIN_MARKER}${js}`;
-}
 
-// The new look's button for a reply drawn without a dot (Claude Code 2.1.339
-// marks a reply of text alone `data-says` and pulls it into the gutter, with
-// no dot or thread line beside it): a sibling of the reply's own action
-// buttons, after the last of them, built as the copy button is built (its
-// classes, so the look's size, ink, hover and resting state are that row's),
-// holding the markdown mark. It shows the reply's raw Markdown by pressing
-// the gutter buttons of the reply's blocks, which such a row keeps hidden
-// (see rawMdLookCssBuild): every block to source, or every one back. Its name
-// follows what a press shows next, set on the button itself, since nothing it
-// renders from changes. Found where the row renders that row of buttons,
-// `<f>("div",{className:<map>.assistantActions,"data-message-actions":"",
-// children:[...]})`, once in the bundle, holding the copy button's class.
+// The new look's button: a sibling of the reply's own action buttons, right
+// after the copy and bookmark buttons (and so ahead of what else the look puts
+// in that row, such as a failed reply's Try again), built as the copy button is
+// built (its classes, so the look's size, ink, hover and resting state are that
+// row's), holding the markdown mark. It shows the reply's raw Markdown by
+// pressing the button in the host of each of the reply's blocks, which the page
+// never shows (see rawMdLookCssBuild): every block to source, or every one
+// back. Its name follows what a press shows next, set on the button itself,
+// since nothing it renders from changes. Found where the row renders that row
+// of buttons, `<f>("div",{className:<map>.assistantActions,
+// "data-message-actions":"",children:[...]})`, once in the bundle, after the
+// last child that takes the copy button's class.
 //
 // A press holds the row where it stands in the chat's view, as the look holds
 // its own controls that swap what sits beside them (a diagram's Show source,
@@ -22336,17 +22275,15 @@ function rawMdActEdit(c: string): Edit | null {
   const cn = obj ? propOf(obj, "className")?.value : null;
   const map = memberProp(cn) === "assistantActions" ? idName(cn.object) : null;
   const kids = obj ? propOf(obj, "children")?.value : null;
-  if (
-    !callee ||
-    !map ||
-    kids?.type !== "ArrayExpression" ||
-    !kids.elements.length ||
-    !c.slice(kids.start, kids.end).includes(`${map}.copyResponseButton`)
-  )
-    return null;
+  if (!callee || !map || kids?.type !== "ArrayExpression") return null;
+  const icons = (kids.elements as (N | null)[]).filter(
+    (k) => k && c.slice(k.start, k.end).includes(`${map}.copyResponseButton`),
+  );
+  const last = icons[icons.length - 1];
+  if (!last || !",]".includes(c[last.end])) return null;
   const icon = RAWMD_ICON.replace("<svg ", "<svg data-icon='regular' ");
   const q = (x: string) => JSON.stringify(x);
-  const btns = `:scope>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}>.${RAWMD_BTN_CLASS}`;
+  const btns = `:scope>.${RAWMD_HOST_CLASS}>.${RAWMD_BTN_CLASS}`;
   const raw = q(RAWMD_RAW_ATTR);
   const press =
     `function(e){var b=e.currentTarget,r=b.closest(${q(RAWMD_ROW_SEL)}),` +
@@ -22372,7 +22309,7 @@ function rawMdActEdit(c: string): Edit | null {
     `o.observe(r);k.forEach(function(n){d.addEventListener(n,end,{capture:!0,passive:!0})});` +
     `t=setTimeout(end,${RAWMD_HOLD_MS})}`;
   return {
-    pos: kids.end - 1,
+    pos: last.end,
     text: rawMdFrag(
       RAWMD_ACT_MARKER,
       `,${callee}("button",{type:"button",className:${map}.copyResponseButton+" ${RAWMD_ACT_CLASS}",` +
@@ -22411,11 +22348,10 @@ function ccupRawMdCheckWeb(btn: any, hostSel: string, sourceSel: string): void {
   });
 }
 
-// The bundle with the four inline fragments in, or null when a site is
-// missing, ambiguous, or the edit would not parse. Each look's fragments
-// differ (see RAWMD_LABEL), so each keeps its own answers. The new look's
-// takes the action row's button too where the build draws a reply without a
-// dot, and goes without it where that site is gone.
+// The bundle with the inline fragments in, or null when a site is missing,
+// ambiguous, or the edit would not parse. Each look's fragments differ: the
+// old look's button is its block's own, and the new look's is the action
+// row's, which presses its blocks' own. So each look keeps its own answers.
 const rawMdBuilds: Record<Look, (c: string) => string | null> = {
   old: memoLast((c) => rawMdBuildUncached(c, "old")),
   new: memoLast((c) => rawMdBuildUncached(c, "new")),
@@ -22485,6 +22421,15 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
     `function(${ev}){${RAWMD_SET}(!${RAWMD_ON});${RAWMD_ON}||` +
     `(globalThis.${RAWMD_CHECK}??=(${ccupRawMdCheckWeb.toString()}))` +
     `(${ev}.currentTarget,".${RAWMD_HOST_CLASS}","pre.${RAWMD_PRE_CLASS}")}`;
+  const button =
+    `${single}("button",{type:"button",className:"${RAWMD_BTN_CLASS}",` +
+    (look === "new"
+      ? `"${RAWMD_RAW_ATTR}":${RAWMD_ON}?"":void 0,onClick:${press}})`
+      : `title:${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
+        `"aria-label":${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
+        `"aria-pressed":${RAWMD_ON},` +
+        `onClick:${press},` +
+        `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})`);
   const edits: Edit[] = [
     {
       pos: hooks[0].end,
@@ -22512,33 +22457,21 @@ function rawMdBuildUncached(c: string, look: Look): string | null {
       pos: span.end,
       text: rawMdFrag(
         RAWMD_WRAPB_MARKER,
-        `,${single}("div",{className:"${RAWMD_RAIL_CLASS}",children:` +
-          `${single}("button",{type:"button",className:"${RAWMD_BTN_CLASS}",` +
-          (look === "new"
-            ? `title:${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
-              `"aria-label":${RAWMD_ON}?"${RAWMD_LABEL_ON}":"${RAWMD_LABEL}",` +
-              `"${RAWMD_RAW_ATTR}":${RAWMD_ON}?"":void 0,` +
-              `onClick:${press},` +
-              `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})})]})`
-            : `title:${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
-              `"aria-label":${RAWMD_ON}?"${RAWMD_TIP_ON}":"${RAWMD_TIP}",` +
-              `"aria-pressed":${RAWMD_ON},` +
-              `onClick:${press},` +
-              `dangerouslySetInnerHTML:{__html:"${RAWMD_ICON}"}})})]})`),
+        look === "new"
+          ? `,${button}]})`
+          : `,${single}("div",{className:"${RAWMD_RAIL_CLASS}",children:${button}})]})`,
       ),
     },
   ];
-  const act =
-    look === "new" && c.includes('"data-says"') ? rawMdActEdit(c) : null;
+  const act = look === "new" ? rawMdActEdit(c) : null;
+  if (look === "new" && !act) return null;
   const out = applyEdits(c, act ? [...edits, act] : edits);
   if (!unitsReparse(out, edits, [[m, isFn]])) return null;
   if (!act) return out;
   // The action row's button: its whole call parses where it landed.
   const at = shiftedPos(act.pos, edits, false) + RAWMD_ACT_MARKER.length + 1;
   const call = parseUnitAt(out, at, (n) => n.type === "CallExpression");
-  return call && out.startsWith(RAWMD_FRAG_END, call.end)
-    ? out
-    : applyEdits(c, edits);
+  return call && out.startsWith(RAWMD_FRAG_END, call.end) ? out : null;
 }
 
 // The root span's child that renders the markdown (see the sites above): the
@@ -22579,7 +22512,7 @@ function rawMdContentChild(m: N, span: N): N | null {
 function rawMdAnchorsPresent(c: string): boolean {
   return (
     RAWMD_TESTID_RE.test(c) &&
-    rawMdPinBuild(c) !== undefined &&
+    (settingsLook === "new" || rawMdPinBuild(c) !== undefined) &&
     rawMdBuild(c) !== null
   );
 }
@@ -22590,9 +22523,9 @@ function rawMdMarksPresent(c: string): boolean {
 function rawMdStrip(c: string): string {
   return c.replace(RAWMD_FRAG_RE, "").replace(RAWMD_PIN_LINE_RE, "");
 }
-// Insert the four inline fragments into a STRIPPED bundle (the caller has
-// checked rawMdAnchorsPresent; an unbuildable bundle comes back unchanged).
-// The pin line is appended separately, see rawMdSet.
+// Insert the inline fragments into a STRIPPED bundle (the caller has checked
+// rawMdAnchorsPresent; an unbuildable bundle comes back unchanged). The old
+// look's pin line is appended separately, see rawMdSet.
 function rawMdApplyInline(c: string): string {
   return rawMdBuild(c) ?? c;
 }
@@ -22620,7 +22553,8 @@ function rawMdCurrentOn(c: string): boolean | undefined {
   if (!rawMdAnchorsPresent(stripped)) return true;
   return (
     c.replace(RAWMD_PIN_LINE_RE, "") === rawMdApplyInline(stripped) &&
-    cssMarkedLine(c, RAWMD_PIN_MARKER) === rawMdPinBuild(stripped)
+    cssMarkedLine(c, RAWMD_PIN_MARKER) ===
+      (settingsLook === "new" ? undefined : rawMdPinBuild(stripped))
   );
 }
 function rawMdSet(c: string, on: boolean): string {
@@ -22628,6 +22562,7 @@ function rawMdSet(c: string, on: boolean): string {
   if (rawMdCurrentOn(c) === true) return c; // stable: no rewrite on re-apply
   const stripped = rawMdStrip(c);
   if (!rawMdAnchorsPresent(stripped)) return c; // can't build here
+  if (settingsLook === "new") return rawMdApplyInline(stripped);
   const line = rawMdPinBuild(stripped);
   if (line === undefined) return c;
   // A pin line already in this form keeps its place among the appended lines,
@@ -22660,54 +22595,9 @@ function rawMdRailLeft(css: string): number {
   if (pad === undefined || left === undefined || width === undefined) return 0;
   return left + width / 2 - pad - RAWMD_BTN_SIZE / 2;
 }
-// The new look's: its square centered on its own dot's column. Where that
-// gutter can't be read, just clear of the text instead, which every gutter
-// wide enough for the square holds.
-function rawMdLookRailLeft(css: string): number {
-  const off = -(RAWMD_LOOK_SIZE + RAWMD_LOOK_AIR);
-  const tl = css.match(RAWMD_TL_RE);
-  const look = css.match(RAWMD_LOOK_TL_RE);
-  if (!tl || !look) return off;
-  const dot = css.match(RAWMD_LOOK_BEFORE_RE(look[1]));
-  const classic = css.match(RAWMD_TL_BEFORE_RE(tl[1]));
-  const pad = rawMdCssPx(look[2], "padding-left");
-  const left = dot ? rawMdCssPx(dot[1], "left") : undefined;
-  const width = classic ? rawMdCssPx(classic[1], "width") : undefined;
-  if (pad === undefined || left === undefined || width === undefined)
-    return off;
-  return left + width / 2 - pad - RAWMD_LOOK_SIZE / 2;
-}
-// The new look's rail `top`: far enough down that the square centers on its
-// row's dot. The look puts the dot's middle --dot-middle below the row's
-// padding edge, the row's top padding plus how far down the middle of what
-// opens the row falls (half a line, or an em measure for a heading, a table
-// or a code block). The text column starts below that padding, so the rail
-// starts at that variable less the padding and half the square. Unregistered,
-// the variable resolves its em and lh in the element that uses it, so the
-// rail meets the dot only in the font size the row's ::before takes: the
-// row's own while the response keeps the look's size, which the rail
-// inherits, and the response's under replyEm, whose line sizes the rail with
-// the dot. "0", the text column's top, where those rules can't be read.
-function rawMdLookRailTop(css: string): string {
-  const tl = css.match(RAWMD_TL_RE);
-  const look = css.match(RAWMD_LOOK_TL_RE);
-  if (!tl || !look) return "0";
-  const dot = css.match(RAWMD_LOOK_BEFORE_RE(look[1]));
-  const classic = css.match(RAWMD_TL_BEFORE_RE(tl[1]));
-  const middle = look[2].match(RAWMD_DOT_MIDDLE_RE)?.[1];
-  const lift = dot?.[1].match(RAWMD_DOT_TOP_RE)?.[1];
-  const height = classic ? rawMdCssPx(classic[1], "height") : undefined;
-  if (
-    !middle?.includes(`var(${RAWMD_PAD_VAR}`) ||
-    lift === undefined ||
-    height === undefined
-  )
-    return "0";
-  const off = RAWMD_LOOK_SIZE / 2 - height / 2 + parseFloat(lift);
-  return `calc(var(${RAWMD_DOT_VAR}) - var(${RAWMD_PAD_VAR},0px) - ${off}px)`;
-}
-// The css side-effect: the host's positioning context, the raw block's own
-// (deliberately short) rules, the rail, and the button. The rail carries the
+// The old look's css side-effect: the host's positioning context, the raw
+// block's own (deliberately short) rules, the rail, and the button (the new
+// look's is rawMdLookCssBuild). The rail carries the
 // scope gate: only a text block that is a direct child of an assistant turn
 // grows one, which is what keeps the button off thinking blocks, tool-result
 // text and the other surfaces the component serves. It is absolute and
@@ -22747,6 +22637,7 @@ function rawMdLookRailTop(css: string): string {
 // clickable. z-index puts it in the
 // header's own layer, where tree order paints it on top: should an offset ever
 // go stale the button overlaps the header instead of vanishing under it.
+//
 // The raw view's host wraps a markdown root, so a rule that selects the root
 // as its parent's direct child (`>.root_<hash>`) stops matching. The classic
 // stylesheet has none for a markdown root, while the new look's (see
@@ -22817,87 +22708,34 @@ function splitTopLevel(list: string): string[] {
 // out as a block (a flex item of its message): wrapped, the root is an inline
 // span again, whose inline padding then turns the stretch before its first
 // block and after its last into a blank line each, so the host gives it its
-// block back. The rail hangs in the message's gutter as the old look's does,
-// centered on the column of the look's own dots (rawMdLookRailLeft) and
-// starting where the square centers on its row's dot (rawMdLookRailTop), and
-// the button, a square holding the markdown mark, pins inside it under the
-// prompt pinned to the top of the chat, by the reach the pin line reads, as
-// far below that reach as the look's own copy button pins. Its reveal is the
-// old look's, the reply's whole row (see above). It shows on that hover, on
-// keyboard focus, and in raw mode, where it stays with nothing hovered, in
-// its resting state rather than dimmed as the old look's is, so it covers the
-// dot as solidly then as on hover. Every rule names the look, so the look's
-// own button rules (one at a class and an element) never outweigh it.
-// It is drawn as the look draws its Run in background button, the line a
-// running Bash card shows as a button (`.cardLine_<h>>div[role=button]`, the
-// same on 2.1.333 and 2.1.334): its hairline, fill and corner. Two things
-// differ. Its icon takes the look's quiet ink at rest (a reply timestamp's,
-// and the action row's at rest) and that button's ink on hover, on the look's
-// own icon line. And its fill lies over the view's own background
-// (--app-root-background), so the dot and the thread line under it never
-// show through. Its hover swaps the fill as that one's does, and in a
-// high-contrast theme draws the border in the focus ring's color. A <button>
-// where that one is a div, it takes the focus ring inside its edge as that
-// one does, not outside where the look rings a <button>.
+// block back. The host's own button never shows: the one in the reply's action
+// row presses it (rawMdActEdit), and takes the look's rules for that row's
+// buttons, so it comes and goes with them, and with any block raw it keeps them
+// shown, as a bookmark does. The row's own buttons center their icons by rules
+// of their own modules (the copy button's and the bookmark button's), which
+// this one lacks, so it centers its own. It shows only in a reply that holds a
+// host for it to press.
 // The raw view's code takes the size the look gives a code block's code, its
 // own variable (set by chat.editor.fontSize and newLook.chatCodeFontSizeEm)
 // else .9em, where the markdown root's rule for code would keep it at .9em of
 // the response.
-function rawMdLookCssBuild(css: string): string {
+function rawMdLookCssBuild(): string {
   const L = "[data-look=new] ";
-  const row = `${L}${RAWMD_ROW_SEL}`;
-  const btn = `${L}.${RAWMD_BTN_CLASS}`;
-  const raw = `${btn}[${RAWMD_RAW_ATTR}]`;
-  const rail =
-    `display:none;position:absolute;top:${rawMdLookRailTop(css)};` +
-    `left:${rawMdLookRailLeft(css)}px;bottom:0;` +
-    `width:${RAWMD_LOOK_SIZE}px;pointer-events:none`;
-  const square =
-    "box-sizing:border-box;display:flex;position:sticky;" +
-    `top:calc(var(${RAWMD_TOP_VAR},0px) + ${RAWMD_GAP}px);` +
-    "align-items:center;justify-content:center;" +
-    `width:${RAWMD_LOOK_SIZE}px;height:${RAWMD_LOOK_SIZE}px;margin:0;padding:0;` +
-    "border:1px solid var(--app-hairline-strong);border-radius:var(--corner-radius-medium);" +
-    "background-color:var(--app-root-background,var(--app-primary-background));" +
-    "background-image:linear-gradient(var(--app-fill-control)0 0);" +
-    "color:var(--app-quiet-foreground);cursor:pointer;opacity:0;pointer-events:none;" +
-    "transition:opacity .15s ease;z-index:2";
-  const lit = "opacity:1;pointer-events:auto";
-  // A reply drawn without a dot (2.1.339 on) keeps its blocks' rails hidden
-  // and shows the button its action row holds instead (rawMdActEdit), which
-  // takes the look's rules for that row's buttons, and with any block raw
-  // keeps that row's buttons shown, as a bookmark does. The row's own buttons
-  // center their icons by rules of their own modules (the copy button's and
-  // the bookmark button's), which this one lacks, so it centers its own where
-  // it shows.
-  const acts = `${row}[data-says]:has(>.${RAWMD_HOST_CLASS})>[data-message-actions]`;
-  const says = css.includes("[data-says]")
-    ? `${row}[data-says]>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:none}` +
-      `.${RAWMD_ACT_CLASS}:not(${acts}>*){display:none}` +
-      `${acts}>.${RAWMD_ACT_CLASS}{display:flex;align-items:center;justify-content:center}` +
-      `${L}[data-message-actions]:has(>.${RAWMD_ACT_CLASS}[${RAWMD_RAW_ATTR}])>button{opacity:1}`
-    : "";
+  const acts = `${L}${RAWMD_ROW_SEL}:has(>.${RAWMD_HOST_CLASS})>[data-message-actions]`;
   return (
-    `${RAWMD_CSS_MARKER}.${RAWMD_HOST_CLASS}{position:relative}` +
-    `${RAWMD_ROW_SEL}>.${RAWMD_HOST_CLASS}{align-self:stretch}` +
+    `${RAWMD_CSS_MARKER}${RAWMD_ROW_SEL}>.${RAWMD_HOST_CLASS}{align-self:stretch}` +
     `${L}.${RAWMD_HOST_CLASS}>span{display:block}` +
+    `${L}.${RAWMD_BTN_CLASS}{display:none}` +
     `.${RAWMD_PRE_CLASS}{margin:0;white-space:pre-wrap;overflow-wrap:break-word;tab-size:4}` +
     `${L}.${RAWMD_PRE_CLASS}>code{font-size:var(--chosen-code-size,.9em)}` +
-    `${L}.${RAWMD_RAIL_CLASS}{${rail}}` +
-    `${row}>.${RAWMD_HOST_CLASS}>.${RAWMD_RAIL_CLASS}{display:block}` +
-    `${btn}{${square}}` +
-    `${row}${HOVER} .${RAWMD_BTN_CLASS},${btn}:focus-visible,${raw}{${lit}}` +
-    `${btn}${HOVER}{background-image:linear-gradient(var(--app-fill-hover)0 0);color:var(--app-ink-read)}` +
-    `.vscode-high-contrast${btn}${HOVER}{border-color:var(--app-focus-ring)}` +
-    `${btn}:focus-visible{outline-offset:-2px}` +
-    `${btn} svg{display:block;width:${RAWMD_ICON_SIZE}px;height:${RAWMD_ICON_SIZE}px;` +
-    "stroke-width:var(--icon-line,1.25)}" +
-    says
+    `.${RAWMD_ACT_CLASS}:not(${acts}>*){display:none}` +
+    `${acts}>.${RAWMD_ACT_CLASS}{display:flex;align-items:center;justify-content:center}` +
+    `${L}[data-message-actions]:has(>.${RAWMD_ACT_CLASS}[${RAWMD_RAW_ATTR}])>button{opacity:1}`
   );
 }
 
 function rawMdCssBuild(css: string): string | undefined {
-  if (settingsLook === "new") return rawMdLookCssBuild(css);
+  if (settingsLook === "new") return rawMdLookCssBuild();
   const railLeft = rawMdRailLeft(css);
   const rail =
     `display:none;position:absolute;top:0;left:${railLeft}px;bottom:0;` +
@@ -22934,8 +22772,8 @@ function rawMdCssBuild(css: string): string | undefined {
 
 // The new look's script and stylesheet with the toggle set as asked: without
 // any of it when off, and when on exactly what an apply writes (the inline
-// fragments and the pin line, the rule line and the copies of the look's root
-// rules), or null when a site is gone. scripts/repro's raw-markdown-look.mjs
+// fragments, the rule line and the copies of the look's root rules), or null
+// when a site is gone. scripts/repro's raw-markdown-look.mjs
 // serves both, so it runs what the patcher writes and doubles as the drift
 // canary.
 export function rawMdLookWebview(
@@ -25576,6 +25414,8 @@ const TOGGLE_POINTS: TogglePoint[] = [
     section: "Behavior",
     label:
       "A button beside each agent response, on hover, that shows its markdown source",
+    newLabel:
+      "A button after each agent response's copy button that shows its Markdown source",
     key: "chatRawMarkdownButton",
     defaultOn: false,
     file: "webview/index.js",
@@ -27108,11 +26948,7 @@ function popupInputAnchor(c: string): RegExpMatchArray | undefined {
 // a response or a narration comes first (a reply's timestamp aside, which the
 // look orders last), the row's ::before and ::after (the dot, and the thread
 // line's gap around it) take the response's size, which keeps the dot on the
-// first line at any ratio, where the look puts it at that chat size. The raw
-// Markdown button's rail resolves --dot-middle as the dot does (see
-// rawMdLookRailTop), so it takes the response's size too, wherever the
-// response stands in its row: on its dot where the response comes first, on
-// its first line after a thinking fold.
+// first line at any ratio, where the look puts it at that chat size.
 //
 // Family. The root takes it, and code keeps the look's monospace by rules of
 // its own (code's, and pre's own monospace). A code block's language label
@@ -27171,7 +27007,6 @@ const REPLY_FIRST = ":nth-child(1 of :not([data-reply-stamp]))";
 interface ReplySites {
   roots: string[]; // a response's root, wrapped or not, and a narration
   row: string; // a row whose first element is one of them
-  rail: string; // the raw Markdown button's rail beside a wrapped root
   vars: [string, string][]; // the look's chat-relative sizes and formulas
 }
 const replySites = memoLast((css: string): ReplySites | undefined => {
@@ -27206,7 +27041,6 @@ const replySites = memoLast((css: string): ReplySites | undefined => {
   return {
     roots,
     row: `${L}${row}:has(${firsts.join(",")})`,
-    rail: `${L}${row} > ${host} > .${RAWMD_RAIL_CLASS}`,
     vars,
   };
 });
@@ -27227,12 +27061,12 @@ function replyEmLine(css: string, r: number): string | undefined {
   ];
   return (
     `${REPLY_EM_MARKER}${s.roots.join(",")}{${decls.join(";")}}` +
-    `${s.row}::before,${s.row}::after,${s.rail}{font-size:${base}}`
+    `${s.row}::before,${s.row}::after{font-size:${base}}`
   );
 }
 // A size line on disk in another form than this build writes at its ratio,
-// such as one from before the rail took the response's size (CCUP 1.8.4 and
-// earlier).
+// such as one that also sized the raw Markdown button's place in the gutter
+// (CCUP 1.8.5 through 1.9.2).
 function replyEmStale(c: string): boolean {
   const line = cssMarkedLine(c, REPLY_EM_MARKER);
   const r = line?.match(REPLY_EM_RE)?.[1];

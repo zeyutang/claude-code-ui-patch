@@ -387,7 +387,7 @@
           "claudeCodeUiPatch.newLook.chatRawMarkdownButton": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Show a button in the left gutter beside each agent response, on hover, that swaps the rendered Markdown for its source. On a long response it stays in view under your message pinned to the top of the chat."
+            "markdownDescription": "Show a button after each agent response's copy and bookmark buttons that swaps the rendered Markdown for its source."
           },
           "claudeCodeUiPatch.newLook.chatInputCtrlUpDownToHistory": {
             "type": "boolean",

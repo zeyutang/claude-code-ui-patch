@@ -23,6 +23,8 @@
 //              the rail is still the code's, and a click on the button copies
 //              the whole block
 //   preview    a question's option preview shows no copy button, as natively
+// On a build the button is parked on (see scripts/parked.mjs), the one check
+// is that the patcher still builds nothing.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/copy-pin.mjs 600 700
 //
@@ -38,6 +40,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parkedHere } from "../parked.mjs";
 
 // The compiled patcher. It reads vscode only inside functions, so an empty
 // stand-in is enough to load the module.
@@ -299,6 +302,8 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
+  if (!patched && parkedHere("the old look's sticky copy button", dir))
+    return true;
   if (!check("the patcher builds both halves", !!patched)) return false;
 
   const server = createServer((req, res) => {

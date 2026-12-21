@@ -29,7 +29,8 @@
 // .obsolete leftover from an update is worth auditing rather than skipping: it
 // is the last build known to work. The hover gate, owed once per native :hover,
 // is checked against each install's own stylesheet instead (see HOVER_KEY).
-// Exits nonzero on any finding.
+// Exits nonzero on any finding. What is missing by decision is not one: it is
+// listed as parked (see parked.mjs) for as long as it stays missing.
 //
 // It exercises out/patcher.js, so compile first if src/ has moved on.
 //
@@ -49,6 +50,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
+import { parkedOn } from "./parked.mjs";
 
 const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -556,7 +558,10 @@ function auditInstall(P, install, expected) {
       ? ["old", "new"]
       : ["old"];
     const states = pointStates(P, ext, looks);
-    const unpatchable = states.filter((s) => s.status === "missing");
+    const parked = parkedOn(install.version);
+    const isParked = (s) => parked.some((p) => p.ids.includes(s.id));
+    const gone = states.filter((s) => s.status === "missing");
+    const unpatchable = gone.filter((s) => !isParked(s));
     // A sheet the apply derives owes the native :hovers of the sheet it copies.
     const owedHovers = new Map(
       HOVER_SHEETS.map((rel) => [rel, HOVER_FROM[rel] ?? rel])
@@ -623,6 +628,11 @@ function auditInstall(P, install, expected) {
 
     const counts = inventory(work);
     const landed = new Set([...counts.keys()].map((k) => k.split(" ")[1]));
+    // A parked feature owes nothing while none of it lands. One that lands
+    // again, whole or in part, is checked like any other.
+    for (const m of parked.flatMap((p) => p.markers)) {
+      if (!landed.has(m)) exempt.add(m);
+    }
     const missing = [...expected].filter(
       (m) => !landed.has(m) && !exempt.has(m),
     );
@@ -645,6 +655,11 @@ function auditInstall(P, install, expected) {
       ...install,
       total: states.length,
       unpatchable,
+      parked: parked.map((p) => ({
+        ...p,
+        back: p.markers.some((m) => landed.has(m)),
+      })),
+      parkedPoints: gone.length - unpatchable.length,
       stale,
       native,
       inert,
@@ -727,11 +742,12 @@ let failed = false;
 for (const r of results) {
   console.log(`\nClaude Code ${r.version}  ${r.dir}`);
   const bad = r.unpatchable.length;
+  const prk = r.parkedPoints;
   const nat = r.native.length;
   const inr = r.inert.length;
   console.log(
     pad(
-      `  points     ${r.total - bad - nat - inr} patchable, ${bad} unpatchable${nat ? `, ${nat} native` : ""}${inr ? `, ${inr} inert` : ""}`,
+      `  points     ${r.total - bad - prk - nat - inr} patchable, ${bad} unpatchable${prk ? `, ${prk} parked` : ""}${nat ? `, ${nat} native` : ""}${inr ? `, ${inr} inert` : ""}`,
     ) + (bad ? "FAIL" : "ok"),
   );
   for (const s of r.unpatchable) {
@@ -756,6 +772,19 @@ for (const r of results) {
       (r.missing.length ? "FAIL" : "ok"),
   );
   for (const m of r.missing) console.log(`    never landed: ${m}`);
+  const back = r.parked.some((p) => p.back);
+  if (r.parked.length)
+    console.log(
+      `  parked     ${r.parked.length} left out by decision`.padEnd(46) +
+        (back ? "FAIL" : "ok"),
+    );
+  for (const p of r.parked) {
+    console.log(
+      p.back
+        ? `    ${p.name} lands again: take it out of scripts/parked.mjs`
+        : `    ${p.name}, since ${p.since}`,
+    );
+  }
   let hoversOff = false;
   for (const { rel, owed, gated } of r.hovers) {
     const off = gated !== owed;
@@ -782,6 +811,7 @@ for (const r of results) {
     bad ||
     r.stale.length ||
     r.missing.length ||
+    back ||
     hoversOff ||
     r.broken.length ||
     gone.length

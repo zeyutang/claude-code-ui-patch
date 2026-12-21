@@ -40,6 +40,8 @@
 //   queue     a prompt sent while a turn runs stays out of the list until
 //             Claude starts on it, and its button then works for a full 30
 //             seconds, however long it waited, before greying out
+// On a build the delete is parked on (see scripts/parked.mjs), the one check
+// is that the patcher still builds nothing.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/turn-delete.mjs 760 620
 //
@@ -55,6 +57,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parkedHere } from "../parked.mjs";
 
 function loadPatcher() {
   const require = createRequire(import.meta.url);
@@ -316,6 +319,7 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
+  if (!halved && parkedHere("last turn delete", dir)) return true;
   if (
     !check(
       "the patcher builds both the webview half and the list on top",

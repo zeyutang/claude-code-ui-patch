@@ -10,6 +10,8 @@
 //   build     the line numbers point builds its whole absolute numbering block
 //             for this bundle, which otherwise skips as a unit with no status
 //             to show for it
+// On a build that numbering is parked on (see scripts/parked.mjs), the one
+// check is that the patcher still builds nothing.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/diff-line-numbers.mjs 940 900
 //
@@ -25,6 +27,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parkedHere } from "../parked.mjs";
 
 // The compiled patcher. It reads vscode only inside functions, so an empty
 // stand-in is enough to load the module.
@@ -171,6 +174,7 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
+  if (!serve && parkedHere("absolute diff line numbers", dir)) return true;
   if (!check("build: the whole absolute numbering block lands", !!serve))
     return false;
 

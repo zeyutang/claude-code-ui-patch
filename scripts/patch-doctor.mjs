@@ -44,6 +44,7 @@ import { createRequire } from "node:module";
 import { homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parkedOn } from "./parked.mjs";
 
 const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -398,14 +399,20 @@ const st = states(P, ext);
 // "native" is satisfied, not a finding: this build ships the feature, so there
 // is no anchor to patch and no edit owed. It is listed anyway, without failing
 // the run, because a point going native is worth noticing after an update.
-// "inert" is satisfied too: the build gives that point nothing to write.
+// "inert" is satisfied too: the build gives that point nothing to write. A
+// parked one is missing by decision (see parked.mjs), listed the same way.
 const native = st.filter((s) => s.status === "native");
+const parkedIds = new Set(parkedOn(target.version).flatMap((p) => p.ids));
+const parked = st.filter((s) => s.status === "missing" && parkedIds.has(s.id));
 const notCurrent = st.filter(
   (s) =>
-    s.status !== "current" && s.status !== "native" && s.status !== "inert",
+    s.status !== "current" &&
+    s.status !== "native" &&
+    s.status !== "inert" &&
+    !parked.includes(s),
 );
 line(
-  `status       ${st.length - notCurrent.length} current of ${st.length}`,
+  `status       ${st.length - notCurrent.length - parked.length} current${parked.length ? `, ${parked.length} parked` : ""} of ${st.length}`,
   !notCurrent.length,
 );
 for (const s of notCurrent) {
@@ -415,6 +422,9 @@ for (const s of notCurrent) {
 }
 for (const s of native) {
   console.log(`    NATIVE ${s.kind} ${s.id}: ${s.label ?? ""} (built in here)`);
+}
+for (const s of parked) {
+  console.log(`    PARKED ${s.kind} ${s.id}: ${s.label ?? ""}`);
 }
 if (notCurrent.length) failed = true;
 

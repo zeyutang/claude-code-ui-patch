@@ -21,7 +21,13 @@
 // A protocol call with no reply within $CCUP_CDP_TIMEOUT_MS (60000 by
 // default) fails the run.
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -72,11 +78,13 @@ const outDir = join(tmpdir(), `ccup-cdp-${process.pid}`);
 const profileDir = join(outDir, "profile");
 mkdirSync(profileDir, { recursive: true });
 
-const PORT = 9300 + (process.pid % 500);
+// The browser picks a free port (0) and names it in its profile. A port made
+// up here could be another run's, whose page this run would then drive while
+// both read as stalled.
 const proc = spawn(
   findHeadlessShell(),
   [
-    `--remote-debugging-port=${PORT}`,
+    "--remote-debugging-port=0",
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
     "--hide-scrollbars",
@@ -86,10 +94,17 @@ const proc = spawn(
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The browser's own endpoint: DevToolsActivePort holds the port, then the
+// browser target's path.
+let endpoint;
 async function targets() {
   for (let i = 0; i < 50; i++) {
     try {
-      return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      const file = join(profileDir, "DevToolsActivePort");
+      const [port, path] = readFileSync(file, "utf8").split("\n");
+      if (!path) throw new Error("not written yet");
+      endpoint = `http://127.0.0.1:${port}`;
+      return await (await fetch(`${endpoint}/json`)).json();
     } catch {
       await sleep(100);
     }
@@ -100,7 +115,7 @@ async function targets() {
 let list = await targets();
 let page = list.find((t) => t.type === "page");
 if (!page) {
-  await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, {
+  await fetch(`${endpoint}/json/new?about:blank`, {
     method: "PUT",
   });
   list = await targets();

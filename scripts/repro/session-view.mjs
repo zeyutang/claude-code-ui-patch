@@ -27,7 +27,8 @@
 // 2.1.339, which keeps a session's view and its folds itself: where the point
 // reads inert the native bundle runs alone, and the back, end, dialog,
 // folds and stick checks hold for it, while a session that asked for a
-// permission while away opens at its prompt.
+// permission while away opens at its prompt. Reduce motion is held on
+// throughout, since without it Claude Code glides to that prompt.
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-view.mjs 760 900
 //
@@ -431,6 +432,12 @@ export async function run(ctx) {
       : "none";
 
   try {
+    // Reduce motion on, whatever macOS says, so a session with a prompt
+    // waiting opens at it from the first frame on. Without it, Claude Code
+    // opens the session at its start and glides down to the prompt.
+    await ctx.cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
     const runs = {};
     for (const v of inert ? ["kept"] : ["stock", "kept"]) {
       variant = v;

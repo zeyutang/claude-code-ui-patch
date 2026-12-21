@@ -382,15 +382,21 @@ const ALT_MARKERS = {
   badge: ["/*ccup:planBadge*/", "/*ccup:planSizeEnd*/"],
 };
 
+// The closing brace of the permission box's Enter gate, a fragment of its own
+// that only a build leaving that branch unbraced takes (see uceBuild). It is
+// left out of the counts, where it would read as drift each time a release
+// changes its mind: 2.1.339 dropped the braces and 2.1.354 brought them back.
+const BRACE_RE = /\/\*ccup:uce:perm\*\/\}\/\*ccup:uceEnd\*\//g;
+
 // "<file> <marker>" -> occurrences. Counts, not just presence, so a block that
 // loses some of its fragments shows up in the version-to-version diff.
 function inventory(dir) {
   const counts = new Map();
   for (const rel of filesOf(dir)) {
     const found =
-      readFileSync(join(dir, rel), "utf8").match(
-        /\/\*(?:ccup|cc-ui-patch)[^*]*\*\//g,
-      ) ?? [];
+      readFileSync(join(dir, rel), "utf8")
+        .replace(BRACE_RE, "")
+        .match(/\/\*(?:ccup|cc-ui-patch)[^*]*\*\//g) ?? [];
     for (const marker of found) {
       const key = `${rel} ${marker}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);

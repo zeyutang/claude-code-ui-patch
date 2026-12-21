@@ -13660,13 +13660,27 @@ function permYankGuardedText(
     `(window.__ccupPermGlide||${fn})(${ref},${smooth});return}`
   );
 }
+// The operands of an `&&` chain in the body of function `fn`, a local of that
+// body giving the operands it is bound to in its place.
+function permYankAnds(t: N, fn: N | null | undefined): N[] {
+  return chainOf(t, "&&").flatMap((k) => {
+    const name = idName(k);
+    const init =
+      name && fn && isFn(fn) && bindingSite(k, name, fn) === fn.body
+        ? mspanDecl(fn, name)?.init
+        : null;
+    return init ? chainOf(init, "&&") : [k];
+  });
+}
 // Whether the chat drops its permission glide itself for a view scrolled away
 // (Claude Code 2.1.339): `if(<glide>.current&&<away>.current&&
 // !<bottom>.current)<glide>.current=!1,...`, the answered branch then
-// leaving such a view where it is too. Nothing is left to guard there, so the
-// settle finder finds no site and the guard writes nothing, which
-// permYankGuardOk already reads as health; scripts/anchor-audit.mjs asks this
-// to owe no guard marker there.
+// leaving such a view where it is too. Since 2.1.354 the effect binds the last
+// two to a local, which the answered branch reads as well: `let <far>=
+// <away>.current&&!<bottom>.current`, then `if(<glide>.current&&<far>)...`.
+// Nothing is left to guard there, so the settle finder finds no site and the
+// guard writes nothing, which permYankGuardOk already reads as health;
+// scripts/anchor-audit.mjs asks this to owe no guard marker there.
 function permYankNativeIn(c: string): boolean {
   for (const fn of unitsWith(
     c,
@@ -13679,7 +13693,7 @@ function permYankNativeIn(c: string): boolean {
     walk(fn, (n) => {
       if (hit) return false;
       if (n.type !== "IfStatement" || n.alternate) return;
-      const t = chainOf(n.test, "&&");
+      const t = permYankAnds(n.test, n.parent?.parent);
       const g = vkeepRef(t[0]);
       const away = vkeepRef(t[1]);
       const neg = t[2];

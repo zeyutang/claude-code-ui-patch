@@ -578,12 +578,13 @@ export const FIGURES = {
       on: true,
       pointer,
     });
-    // What the marks say, each one styled as the card that shows it.
+    // What the marks say, each one styled as the card that shows it, with what
+    // a working one draws its dots on (its ::before) inside.
     const mark = async (state, text) => {
-      const style = await k.ev(
-        `(()=>{const s=getComputedStyle(document.querySelector(".ccup-card[${state}] .ccup-card-dot"));return ["width","height","margin","border-radius","background-color","mask","box-shadow"].map(p=>p+":"+s.getPropertyValue(p)).join(";")})()`,
+      const styles = await k.ev(
+        `[null,"::before"].map(p=>{const s=getComputedStyle(document.querySelector(".ccup-card[${state}] .ccup-card-dot"),p);return ["display","overflow","width","height","margin","border-radius","background-color","box-shadow","clip-path"].map(q=>q+":"+s.getPropertyValue(q)).join(";").replaceAll('"',"&quot;")})`,
       );
-      return `<span><i style="${style.replaceAll('"', "&quot;")}"></i>${text}</span>`;
+      return `<span><i style="${styles[0]}"><b style="${styles[1]}"></b></i>${text}</span>`;
     };
     return {
       panels: [rest, on],

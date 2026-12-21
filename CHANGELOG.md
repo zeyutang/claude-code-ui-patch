@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With `newLook.chatSessionCards` on, the three dots of a working session's card move as those of Claude Code's own working line do, instead of fading in and out.
+
 ## 1.9.3
 
 - In the new look, the Show raw Markdown button (`newLook.chatRawMarkdownButton`) sits after the copy and bookmark buttons of every response that has them, and no longer in the left gutter beside some responses.

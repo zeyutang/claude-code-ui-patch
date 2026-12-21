@@ -167,10 +167,11 @@
 //             screen's shoulders included, take the radius VS Code gives the
 //             secondary side bar's card, else its large radius, else 8px,
 //             rather than the input box's; and the marks are the look's own,
-//             its three dots, as a running session's row in Session history
-//             draws them, breathing in place of the working dot, and around
-//             the amber dot the halo of a running call's dot in the
-//             transcript, no title moving with its card's state
+//             in place of the working dot the three dots of its working line
+//             ("Percolating…"), running the same wave as that line's canvas
+//             draws, step for step at its pace, though with Reduce motion on
+//             too, and around the amber dot the halo of a running call's dot
+//             in the transcript, no title moving with its card's state
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -341,6 +342,15 @@ Element.prototype.animate = function (frames, opts) {
     if (window.__hold) a.pause();
   }
   return a;
+};
+// The dots Claude Code's working line draws on a canvas, as it draws them:
+// each one's center and radius, in the drawing's own units, its color, and
+// when.
+window.__arcs = [];
+const arc0 = CanvasRenderingContext2D.prototype.arc;
+CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...rest) {
+  window.__arcs.push({ x, r, ink: this.fillStyle, t: performance.now() });
+  return arc0.call(this, x, y, r, ...rest);
 };
 // Sessions started here (a launch that resumes none gets a fresh id, which
 // the CLI reports on the first prompt), listed from then on. While __early
@@ -3805,9 +3815,8 @@ export async function run(ctx) {
       );
       // The marks, B waiting on you, E at work, D finished unseen, C idle,
       // beside Claude Code's own on probes: a running session's dot as a row
-      // of its Session history has it, and the dot of a running call in the
-      // transcript, which has a halo from 2.1.339. Builds before 2.1.337 mark
-      // a running session with a spark, so there the dots are the patch's.
+      // of its Session history has it, for its color, and the dot of a running
+      // call in the transcript, which has a halo from 2.1.339.
       await ctx.evaluate(
         `window.__push({type:"session_states_update",sessions:[{sessionId:"${S.B}",state:"waiting_input",title:"${TITLES.B}"},` +
           `{sessionId:"${S.E}",state:"running",title:"${TITLES.E}"}],activeSessionId:"${S.A}",openSessionIds:["${S.B}"],unreadSessionKeys:["${S.D}"]})`,
@@ -3827,25 +3836,46 @@ export async function run(ctx) {
           `var probe=function(c,state,p){var e=document.createElement("span");e.className=c;if(state)e.dataset.statusDot=state;` +
           `document.body.appendChild(e);var v=look(e,p);e.remove();return v};` +
           `return{A:card(${cardEl("A")}),B:card(${cardEl("B")}),C:card(${cardEl("C")}),D:card(${cardEl("D")}),E:card(${cardEl("E")}),` +
-          `dots:getComputedStyle(document.body).getPropertyValue("--app-working-dots-mask")!=="",` +
           `row:probe(${JSON.stringify(ROW?.slice(1).join(" ") ?? "")},"running"),` +
           `call:${CALL ? `probe(${JSON.stringify(CALL.slice(1).join(" "))},"","::before")` : "null"}}})()`,
       );
-      const bL = await breath("E");
-      const circles = (mask) =>
-        (decodeURIComponent(mask).match(/<circle /g) ?? []).length;
+      // The wave of a card at work: the film of its steps behind the mark, and
+      // the animation that moves it on a step at a time, read as the centers
+      // and radii of each step's dots.
+      const film = (k) =>
+        json(
+          `(function(){var d=${cardEl(k)}.firstChild,s=getComputedStyle(d,"::before"),a=d.getAnimations({subtree:true});` +
+            `return{bg:s.backgroundColor,w:s.width,path:s.clipPath,name:s.animationName,dur:s.animationDuration,ease:s.animationTimingFunction,` +
+            `count:s.animationIterationCount,runs:a.length,start:a[0]?a[0].startTime:null,` +
+            `moves:a[0]?a[0].effect.getKeyframes().map(function(f){return[f.offset,f.transform]}):[]}})()`,
+        );
+      const { path, ...run } = await film("E");
+      const drawn = [...path.matchAll(/M ?([\d.]+)[ ,]6 ?[Aa] ?([\d.]+)/g)].map(
+        ([, left, r]) => ({ x: +left + +r, r: +r }),
+      );
+      const steps = [];
+      for (let i = 0; i < drawn.length; i += 3)
+        steps.push(
+          drawn.slice(i, i + 3).map(({ x, r }) => ({ x: x - 4 * i, r })),
+        );
       check(
-        "look: a session at work shows the look's own three dots in its working color, breathing as the circle does",
-        (!m.dots || m.E.mask === m.row.mask) &&
-          circles(m.E.mask) === 3 &&
-          m.E.bg === m.row.bg &&
-          m.E.halo === "none" &&
-          bL.name === BREATH &&
-          bL.dur === label.dur &&
-          bL.ease === label.ease &&
-          JSON.stringify(bL.values) === '[[0,"1"],[0.5,"0.4"],[1,"1"]]' &&
-          bL.start === 0,
-        JSON.stringify({ E: m.E, row: m.row, dots: m.dots, breath: bL }),
+        "look: a session at work shows three dots in the look's working color, a film of ten steps passing a step at a time, from the document's start",
+        steps.length === 10 &&
+          steps.every((s) =>
+            s.every(({ x }, i) => Math.abs(x - (2 + 4 * i)) < 0.01),
+          ) &&
+          run.bg === m.row.bg &&
+          run.w === `${steps.length * m.E.w}px` &&
+          run.name === BREATH &&
+          run.ease === `steps(${steps.length})` &&
+          run.count === "infinite" &&
+          JSON.stringify(run.moves) ===
+            '[[0,"none"],[1,"translateX(-100%)"]]' &&
+          run.runs === 1 &&
+          run.start === 0 &&
+          m.E.bg === "rgba(0, 0, 0, 0)" &&
+          m.E.halo === "none",
+        JSON.stringify({ run, steps, E: m.E, row: m.row }),
       );
       check(
         "look: the three dots are half again as wide as the circle, in its place, and every title sits where an idle card's does",
@@ -3879,17 +3909,26 @@ export async function run(ctx) {
           [m.A, m.C, m.D].every((v) => v.halo === "none" && v.mask === "none"),
         JSON.stringify({ B: m.B, call: m.call, hB, hCall }),
       );
-      // On the screen's pixels, the breath held at its start: three dots with
-      // the strip between them, and the halo between the amber and the strip.
+      // On the screen's pixels, the wave held at its first step and at its
+      // sixth: three dots with the strip between them, the left one large and
+      // the right one small, then the other way round; and the halo between
+      // the amber and the strip.
       await showCard("E");
-      await ctx.evaluate(
-        `${cardEl("E")}.firstChild.getAnimations().forEach(function(a){a.pause();a.currentTime=0}),true`,
-      );
-      await ctx.sleep(100);
       const eDot = await box(`${cardEl("E")}.firstChild`);
-      const dotsPx = await colorsAt(
-        [1.3, 3, 6, 9, 10.7].map((x) => [eDot.x + x, eDot.y + eDot.h / 2]),
-      );
+      const dotsAt = async (step) => {
+        await ctx.evaluate(
+          `${cardEl("E")}.firstChild.getAnimations({subtree:true}).forEach(function(a){a.pause();` +
+            `a.currentTime=${step + 0.5}*a.effect.getTiming().duration/${steps.length}}),true`,
+        );
+        await ctx.sleep(100);
+        return colorsAt(
+          [0.7, 2, 4.2, 6, 7.8, 10, 11.2].map((x) => [
+            eDot.x + x,
+            eDot.y + eDot.h / 2,
+          ]),
+        );
+      };
+      const dotsPx = [await dotsAt(0), await dotsAt(5)];
       await showCard("B");
       await ctx.sleep(100);
       const bDot = await box(`${cardEl("B")}.firstChild`);
@@ -3899,24 +3938,85 @@ export async function run(ctx) {
       const nums = (v) => v.match(/[\d.]+/g).map(Number);
       const near = (v, want) =>
         nums(v).every((n, i) => Math.abs(n - want[i]) <= 2);
-      const workPx = nums(m.E.bg).slice(0, 3);
-      const workRgb = m.E.bg.startsWith("color(")
-        ? workPx.map((x) => x * 255)
-        : workPx;
+      const rgb = (v) => {
+        const c = nums(v).slice(0, 3);
+        return v.startsWith("color(") ? c.map((x) => x * 255) : c;
+      };
+      const workRgb = rgb(run.bg);
       const over = nums(AMBER).map(
         (x, i) => nums(STRIP)[i] + (x - nums(STRIP)[i]) * hB.share,
       );
       check(
-        "look: on the screen, three dots with the strip between them, and a ring of the amber over the strip around the dot",
-        [0, 2, 4].every((i) => near(dotsPx[i], workRgb)) &&
-          dotsPx[1] === STRIP &&
-          dotsPx[3] === STRIP &&
+        "look: on the screen, three dots with the strip between them, the left one shrinking as the right one swells, and a ring of the amber over the strip around the dot",
+        dotsPx
+          .map((px) =>
+            px
+              .map((c) => (near(c, workRgb) ? "o" : c === STRIP ? "." : "?"))
+              .join(""),
+          )
+          .join() === "oo.o.o.,.o.o.oo" &&
           haloPx[0] === STRIP &&
           near(haloPx[1], over) &&
           haloPx[2] === AMBER,
         JSON.stringify({ dotsPx, workRgb, haloPx, over }),
       );
       await ctx.shot("session-cards-look");
+      // A turn run here puts the card on screen at work beside the other one,
+      // in step with it, Reduce motion on, which the cards' motion ignores.
+      const motion = (value) =>
+        ctx.cdp("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value }],
+        });
+      await motion("reduce");
+      await send("Keep going.");
+      await until(`${cardEl("A")}.hasAttribute("data-working")`);
+      const both = [await film("A"), await film("E")];
+      check(
+        "look: every card at work runs the one wave, in step, Reduce motion or not",
+        both.every((b) => b.path === path && b.runs === 1 && b.start === 0),
+        JSON.stringify(both.map((b) => [b.runs, b.start, b.path === path])),
+      );
+      // That turn brings up Claude Code's own working line, which holds still
+      // under Reduce motion. Without it, the line's canvas draws the same dots
+      // in the same color, one step after another, as long apart as a card's,
+      // so a native retune fails here. Builds before 2.1.337 lead the line
+      // with a spark, which has no dots.
+      if (!native.includes('"✻"')) {
+        await ctx.evaluate("window.__arcs.length=0,true");
+        await motion("no-preference");
+        await until(`window.__arcs.length>=${3 * (steps.length + 2)}`, 5000);
+        const arcs = await json("window.__arcs");
+        const draws = [];
+        for (let i = 0; i + 2 < arcs.length; i += 3)
+          draws.push(arcs.slice(i, i + 3));
+        const order = draws.map((d) =>
+          steps.findIndex((s) =>
+            s.every(
+              (v, i) =>
+                Math.abs(v.x - d[i].x) < 0.01 && Math.abs(v.r - d[i].r) < 0.01,
+            ),
+          ),
+        );
+        const gaps = draws.slice(1).map((d, i) => d[0].t - draws[i][0].t);
+        const pace = gaps.sort((a, b) => a - b)[gaps.length >> 1];
+        const inks = [...new Set(arcs.map((a) => a.ink))];
+        check(
+          "look: the wave is the working line's own, the same dots in the same steps, color and pace",
+          new Set(order).size === steps.length &&
+            order.every(
+              (s, i) =>
+                s >= 0 &&
+                (!i || s === 0 || s === (order[i - 1] + 1) % steps.length),
+            ) &&
+            Math.abs(pace - (1000 * parseFloat(run.dur)) / steps.length) < 10 &&
+            inks.length === 1 &&
+            near(
+              inks[0].replace(/\w\w/g, (h) => ` ${parseInt(h, 16)}`),
+              workRgb,
+            ),
+          JSON.stringify({ order, pace, dur: run.dur, inks, workRgb }),
+        );
+      }
       await fetch(base + "__look/line");
     }
   } finally {

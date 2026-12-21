@@ -16164,7 +16164,8 @@ export const stitchFrames = ccupStitchHost;
 // breathing in the orange of Claude Code's context gauge while it works, an
 // amber one under a breathing title while it needs you, and a green one
 // while a turn that ended is unseen. The new look draws the working dot as
-// its own three dots and rings the amber one with a halo (see scardCss).
+// the three dots of its working line, moving as they do there, and rings the
+// amber one with a halo (see scardCss).
 //
 // One fragment, /*ccup:scard*/.../*ccup:scardEnd*/, at the end of the webview
 // session manager's constructor (the class with doListSessions, one per
@@ -16345,15 +16346,35 @@ const SCARD_R: Record<Look, string> = {
   old: "var(--corner-radius-large,8px)",
   new: "var(--vscode-secondarySideBar-cornerRadius,var(--vscode-cornerRadius-large,8px))",
 };
-// One breath of a working session's circle, ease-in-out over the period of
-// the running label ("Thinking…", "Running Bash…") on a Focus view fold row
-// (focusFoldPulse, 2.1.317), but from full opacity down to .4 and back
-// rather than the label's .55, since this is a dot (the depth of Claude
-// Code's own pending glyph). The title of a session waiting on you breathes
-// in the same time down to the label's own .55, a gentler breath for text.
-// Opacity alone, so the compositor runs it with no work for the page's main
-// thread.
+// One breath of a working session's circle in the old look, ease-in-out over
+// the period of the running label ("Thinking…", "Running Bash…") on a Focus
+// view fold row (focusFoldPulse, 2.1.317), but from full opacity down to .4
+// and back rather than the label's .55, since this is a dot (the depth of
+// Claude Code's own pending glyph). The title of a session waiting on you
+// breathes in the same time, in both looks, down to the label's own .55, a
+// gentler breath for text. Opacity alone, so the compositor runs it with no
+// work for the page's main thread.
 const SCARD_BREATH_MS = 1600;
+// In the new look a working session's mark runs the wave of Claude Code's own
+// working line ("Percolating…") instead: three dots that swell and shrink in
+// turn from the left, each a quarter of the wave behind the one before it, in
+// ten steps of 144ms. The dots' centers and radii are the line's own (2.1.337
+// and later), in twelfths of its mark's width, which are px here, where the
+// mark is 12px wide. SCARD_WAVE is all the steps side by side, one CSS path
+// that passes a step at a time behind a window as wide as the mark (see
+// scardCss).
+const SCARD_WAVE_STEPS = 10;
+const SCARD_WAVE_STEP_MS = 144;
+const SCARD_WAVE = Array.from({ length: SCARD_WAVE_STEPS }, (_, step) =>
+  [0, 1, 2].map((dot) => {
+    const turn = step / SCARD_WAVE_STEPS - dot / 4;
+    const r = +(1.35 + 0.45 * Math.cos(turn * 2 * Math.PI)).toFixed(2);
+    const left = +(12 * step + 2 + 4 * dot - r).toFixed(2);
+    return `M${left} 6a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 -${2 * r} 0`;
+  }),
+)
+  .flat()
+  .join("");
 // A card's slide to a new place, about the length of Claude Code's own
 // transform transitions (.15s to .2s), quick to start and easing into place,
 // so a card moving first reads as a jump.
@@ -17587,8 +17608,8 @@ function scardLook(): ScardLook {
 // reach into the end card. A card sliding ahead of others to a new place
 // goes over them, in the strip's own color unless it is the card on screen,
 // so their titles never show through it. The text takes SCARD_TEXT. In the
-// new look three dots stand in for the working dot, and the amber one has a
-// halo (see work and halo).
+// new look three moving dots stand in for the working dot, and the amber one
+// has a halo (see work and halo).
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
@@ -17597,21 +17618,29 @@ function scardCss(chat: string, look: ScardLook): string {
   const run = "var(--app-claude-clay-button-orange,#c6613f)";
   const amber = "var(--app-warning-accent,#e5a54b)";
   const green = "#74c991"; // the transcript's dot for a tool call that succeeded
-  // The working dot, and what rings the amber one. The new look takes both
-  // from Claude Code's own marks there. A session at work shows the three
-  // dots that lead the look's working line ("Percolating…") and a running
-  // session's row in Session history: the look's mask (drawn here the same
-  // for a build without it, such as 2.1.334) over its working color, which
-  // the context gauge takes there too, half again as wide as the circle, as
-  // on that row, but within the circle's own room, so no title moves as a
-  // session starts or stops. Forced colors would blank a masked fill, so it
-  // keeps its own. The halo is the one around a running call's dot in the
-  // transcript, in amber.
-  const dots =
-    "var(--app-working-dots-mask,url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='1.3' cy='6' r='1.2'/%3E%3Ccircle cx='6' cy='6' r='2.5'/%3E%3Ccircle cx='10.7' cy='6' r='1.2'/%3E%3C/svg%3E\") center/contain no-repeat)";
+  // The working dot and how it moves, and what rings the amber one. The new
+  // look takes both from Claude Code's own marks there. A session at work
+  // shows the three dots that lead the look's working line, running the same
+  // wave in the look's working color, which the context gauge takes there
+  // too. They are half again as wide as the circle, as on a running session's
+  // row in Session history, but within the circle's own room, so no title
+  // moves as a session starts or stops. The dot is the window that the wave's
+  // steps (SCARD_WAVE) pass behind, so a transform is all that moves, which
+  // the compositor runs by itself, as it does the old look's breath. The
+  // keyframes keep the breath's name in both looks, since that is the one the
+  // script keeps in step (see beat). Forced colors would blank a clipped
+  // fill, so it keeps its own. The halo is the one around a running call's
+  // dot in the transcript, in amber.
+  const move: Record<Look, string> = {
+    old: "0%,to{opacity:1}50%{opacity:.4}",
+    new: "to{transform:translateX(-100%)}",
+  };
+  const working = ".ccup-card[data-working] .ccup-card-dot";
   const work: Record<Look, string> = {
-    old: `border-color:${run};background:${run}`,
-    new: `width:12px;height:12px;margin:0 -2px;border:none;border-radius:0;background:var(--app-working-mark,${run});mask:${dots};forced-color-adjust:none`,
+    old: `${working}{border-color:${run};background:${run};animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe}`,
+    new:
+      `${working}{width:12px;height:12px;margin:0 -2px;border:none;border-radius:0;background:none;overflow:hidden}` +
+      `${working}::before{content:'';display:block;width:${SCARD_WAVE_STEPS * 100}%;height:100%;background:var(--app-working-mark,${run});clip-path:path('${SCARD_WAVE}');forced-color-adjust:none;animation:${SCARD_WAVE_STEPS * SCARD_WAVE_STEP_MS}ms steps(${SCARD_WAVE_STEPS}) infinite ccup-card-breathe}`,
   };
   const halo: Record<Look, string> = {
     old: "",
@@ -17645,9 +17674,9 @@ function scardCss(chat: string, look: ScardLook): string {
     ".ccup-card-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
     ".ccup-card-dot{flex:none;box-sizing:border-box;width:8px;height:8px;border:1.5px solid currentColor;border-radius:50%;background:transparent}" +
     ".ccup-card[data-ongoing] .ccup-card-dot,.ccup-card[data-draft] .ccup-card-dot{background:currentColor}" +
-    "@keyframes ccup-card-breathe{0%,to{opacity:1}50%{opacity:.4}}" +
+    `@keyframes ccup-card-breathe{${move[settingsLook]}}` +
     "@keyframes ccup-card-breathe-title{0%,to{opacity:1}50%{opacity:.55}}" +
-    `.ccup-card[data-working] .ccup-card-dot{${work[settingsLook]};animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe}` +
+    work[settingsLook] +
     `.ccup-card[data-pending=input] .ccup-card-dot{border-color:${amber};background:${amber}${halo[settingsLook]}}` +
     `.ccup-card[data-pending=input] .ccup-card-label{animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe-title}` +
     `.ccup-card[data-pending=done] .ccup-card-dot{border-color:${green};background:${green}}` +

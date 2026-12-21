@@ -22,14 +22,19 @@
 //
 // Usage:
 //   npm run patch-doctor
-//   node scripts/patch-doctor.mjs [<install dir>]
+//   npm run patch-doctor -- --repo
+//   node scripts/patch-doctor.mjs [--repo] [<install dir>]
 //
 // Settings come from the VS Code stable user dir for the platform. Override with
 // $CCUP_USER_DIR (the "User" folder), or $CCUP_SETTINGS / $CCUP_KEYBINDINGS for
 // the individual files, to point at a fork or a second profile. Installs are
 // scanned under ~/.vscode/extensions unless $CCUP_EXTENSIONS is set.
 //
-// It exercises out/patcher.js, so compile first if src/ has moved on.
+// It asks the installed extension's own build, found beside those installs,
+// since that one patches them. With --repo, or with no build installed, it asks
+// this repo's out/ (compile first if src/ has moved on) what that would write,
+// which lists every new-look point as a change, since each copy the patch
+// derives names the build that wrote it.
 import {
   copyFileSync,
   existsSync,
@@ -67,6 +72,7 @@ const filesOf = (dir) => [
   ...OPTIONAL.filter((rel) => existsSync(join(dir, rel))),
 ];
 const VER_RE = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
+const OWN_RE = /^zeyutang\.claude-code-ui-patch-(\d+(?:\.\d+)*)/;
 
 // Globals each toggle's injected code installs in the webview, for the runtime
 // probe at the end. Keyed by the public setting name so this survives renames of
@@ -168,17 +174,10 @@ function readObsolete(base) {
   }
 }
 
-// Every Claude Code install on disk, newest first, each flagged with whether the
-// extensions root has it pending deletion. findLatestClaudeExt picks the highest
-// non-obsolete one, so that is the dir the patcher writes to.
-function findInstalls(argv) {
-  if (argv.length) {
-    return argv.map((dir) => ({
-      dir,
-      version: basename(dir).match(VER_RE)?.[1] ?? "unknown",
-      obsolete: false,
-    }));
-  }
+// Every extension on disk whose folder name `re` reads a version from and that
+// holds `file`, newest first, each flagged with whether the extensions root has
+// it pending deletion.
+function scan(re, file) {
   const roots = (
     process.env.CCUP_EXTENSIONS ?? join(homedir(), ".vscode", "extensions")
   ).split(":");
@@ -192,9 +191,9 @@ function findInstalls(argv) {
     }
     const obsolete = readObsolete(base);
     for (const entry of entries) {
-      const version = entry.match(VER_RE)?.[1];
+      const version = entry.match(re)?.[1];
       const dir = join(base, entry);
-      if (version && existsSync(join(dir, "extension.js"))) {
+      if (version && existsSync(join(dir, file))) {
         found.push({ dir, version, obsolete: obsolete.has(entry) });
       }
     }
@@ -202,9 +201,22 @@ function findInstalls(argv) {
   return found.sort((a, b) => compareVersions(b.version, a.version));
 }
 
+// Every Claude Code install on disk. findLatestClaudeExt picks the highest
+// non-obsolete one, so that is the dir the patcher writes to.
+function findInstalls(dirs) {
+  if (dirs.length) {
+    return dirs.map((dir) => ({
+      dir,
+      version: basename(dir).match(VER_RE)?.[1] ?? "unknown",
+      obsolete: false,
+    }));
+  }
+  return scan(VER_RE, "extension.js");
+}
+
 // The patcher is a VS Code extension module: hand it the real settings and let
 // it report nowhere.
-function loadPatcher(config, notices) {
+function loadPatcher(build, config, notices) {
   const conf = (ns) => ({
     get: (key, dflt) => {
       const full = ns ? `${ns}.${key}` : key;
@@ -249,7 +261,7 @@ function loadPatcher(config, notices) {
   const load = Module._load;
   Module._load = (request, ...rest) =>
     request === "vscode" ? stub : load(request, ...rest);
-  return require(join(root, "out", "patcher.js"));
+  return require(join(build, "out", "patcher.js"));
 }
 
 // Each look's states, the new look's where the build ships it, under that
@@ -327,7 +339,7 @@ function markerCounts(dir) {
 }
 
 const argv = process.argv.slice(2);
-const installs = findInstalls(argv);
+const installs = findInstalls(argv.filter((a) => a !== "--repo"));
 if (!installs.length) {
   console.error(
     "No Claude Code install found. Pass one, or set $CCUP_EXTENSIONS.",
@@ -343,10 +355,13 @@ try {
   process.exit(2);
 }
 
+const own = scan(OWN_RE, join("out", "patcher.js")).find((i) => !i.obsolete);
+const build = own && !argv.includes("--repo") ? own.dir : root;
+
 const notices = [];
-const P = loadPatcher(config, notices);
+const P = loadPatcher(build, config, notices);
 await P.migrateLegacyKeys();
-P.initMathAssets(root);
+P.initMathAssets(build);
 P.initFindKeys(keybindingsPath);
 
 let failed = false;
@@ -356,6 +371,9 @@ const line = (text, ok) =>
 console.log(`\nsettings     ${settingsPath}`);
 console.log(
   `keybindings  ${keybindingsPath}${existsSync(keybindingsPath) ? "" : "  (absent: built-in chords)"}`,
+);
+console.log(
+  `patcher      ${build}  (${build !== root ? "installed" : own ? "this repo" : "this repo, no installed build found"})`,
 );
 
 // Which install the patcher targets, and whether anything could be confused
@@ -435,12 +453,18 @@ line(
 );
 for (const c of changed) console.log(`    would change: ${c}`);
 if (changed.length) {
-  console.log(
-    "    the bytes on disk are not what the settings ask for, whatever the",
-  );
-  console.log(
-    "    panel dots say. Change any claudeCodeUiPatch setting to force a pass.",
-  );
+  const why =
+    build === root
+      ? [
+          "this repo's build did not write this install, so the new look's",
+          "copies all read as changes. The installed build tells the real ones.",
+        ]
+      : [
+          "the bytes on disk are not what the settings ask for, whatever the",
+          "panel dots say. Reload the window if this extension was just updated,",
+          "else change any claudeCodeUiPatch setting to force a pass.",
+        ];
+  for (const l of why) console.log(`    ${l}`);
   failed = true;
 }
 

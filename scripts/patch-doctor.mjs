@@ -31,10 +31,10 @@
 // scanned under ~/.vscode/extensions unless $CCUP_EXTENSIONS is set.
 //
 // It asks the installed extension's own build, found beside those installs,
-// since that one patches them. With --repo, or with no build installed, it asks
-// this repo's out/ (compile first if src/ has moved on) what that would write,
-// which lists every new-look point as a change, since each copy the patch
-// derives names the build that wrote it.
+// since that one patches them. --repo asks this repo's out/ instead (compile
+// first if src/ has moved on), a preview of what the next release would change
+// here, which is no fault of the install's. With no build installed, this
+// repo's stands in for it.
 import {
   copyFileSync,
   existsSync,
@@ -44,6 +44,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, platform, tmpdir } from "node:os";
@@ -73,6 +74,9 @@ const filesOf = (dir) => [
 ];
 const VER_RE = /^anthropic\.claude-code-(\d+(?:\.\d+)*)/;
 const OWN_RE = /^zeyutang\.claude-code-ui-patch-(\d+(?:\.\d+)*)/;
+// The first line of a copy the patch derives for the new look, which names the
+// build that wrote it.
+const STAMP_RE = /^\/\*ccup:derived:[^*]*\*\//;
 
 // Globals each toggle's injected code installs in the webview, for the runtime
 // probe at the end. Keyed by the public setting name so this survives renames of
@@ -291,12 +295,42 @@ function states(P, ext) {
 // What an apply pass would do to the install as it stands. Zero changes is the
 // healthy answer: the bytes on disk already are what the settings ask for. Any
 // entry means the live bundle is out of step even if every dot reads current.
+//
+// A copy another build derived (an earlier version, or the same one before a
+// reinstall) is derived afresh by a pass, which reports every point in it even
+// where the text comes out the same. So a pass that reports anything runs once
+// more with those copies under its own build's stamp, which leaves what really
+// differs. A copy the two leave apart is named by its file, the order of its
+// lines aside, since a pass puts back a line that was lost at the end.
 function atTargetCheck(P, install) {
+  const first = applyToCopy(P, install);
+  const stamp = [...first.copies.values()][0]?.match(STAMP_RE)[0];
+  if (!first.changed.length || !stamp) return first.changed;
+  const second = applyToCopy(P, install, stamp);
+  const lines = ({ copies }, rel) =>
+    copies.get(rel)?.split("\n").sort().join("\n");
+  const apart = [...first.copies.keys()].filter(
+    (rel) => lines(first, rel) !== lines(second, rel),
+  );
+  return [...second.changed, ...apart.map((rel) => `${rel} differs`)];
+}
+
+// One apply pass over a throwaway copy of the install, its derived copies put
+// under `stamp` first where one is given: what the pass reports, and the text
+// it leaves in each derived copy.
+function applyToCopy(P, install, stamp) {
   const work = mkdtempSync(join(tmpdir(), "ccup-doctor-"));
+  const read = (rel) => readFileSync(join(work, rel), "utf8");
+  const derived = () => filesOf(work).filter((rel) => STAMP_RE.test(read(rel)));
   try {
     mkdirSync(join(work, "webview"));
     for (const rel of filesOf(install.dir))
       copyFileSync(join(install.dir, rel), join(work, rel));
+    for (const rel of stamp ? derived() : [])
+      writeFileSync(
+        join(work, rel),
+        read(rel).replace(STAMP_RE, () => stamp),
+      );
     // The math toggle syncs webfont FILES too, so carry them over or the copy
     // reports a font sync that the real install does not need.
     const fonts = join(install.dir, "webview", "fonts");
@@ -308,7 +342,11 @@ function atTargetCheck(P, install) {
     }
     const ext = { dir: work, version: install.version };
     const { sizes, toggles } = P.readLookSettings("old");
-    return P.applyPatch(ext, sizes, toggles, {}).changed;
+    const { changed } = P.applyPatch(ext, sizes, toggles, {});
+    return {
+      changed,
+      copies: new Map(derived().map((rel) => [rel, read(rel)])),
+    };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -356,7 +394,8 @@ try {
 }
 
 const own = scan(OWN_RE, join("out", "patcher.js")).find((i) => !i.obsolete);
-const build = own && !argv.includes("--repo") ? own.dir : root;
+const preview = !!own && argv.includes("--repo");
+const build = own && !preview ? own.dir : root;
 
 const notices = [];
 const P = loadPatcher(build, config, notices);
@@ -365,8 +404,10 @@ P.initMathAssets(build);
 P.initFindKeys(keybindingsPath);
 
 let failed = false;
-const line = (text, ok) =>
-  console.log(`  ${text.padEnd(52)}${ok ? "ok" : "FAIL"}`);
+const line = (text, ok, miss = "FAIL") =>
+  console.log(`  ${text.padEnd(52)}${ok ? "ok" : miss}`);
+// What a preview finds is still to come, not wrong.
+const miss = preview ? "differs" : "FAIL";
 
 console.log(`\nsettings     ${settingsPath}`);
 console.log(
@@ -432,6 +473,7 @@ const notCurrent = st.filter(
 line(
   `status       ${st.length - notCurrent.length - parked.length} current${parked.length ? `, ${parked.length} parked` : ""} of ${st.length}`,
   !notCurrent.length,
+  miss,
 );
 for (const s of notCurrent) {
   console.log(
@@ -444,27 +486,23 @@ for (const s of native) {
 for (const s of parked) {
   console.log(`    PARKED ${s.kind} ${s.id}: ${s.label ?? ""}`);
 }
-if (notCurrent.length) failed = true;
+if (notCurrent.length && !preview) failed = true;
 
 const changed = atTargetCheck(P, target);
 line(
-  `at target    ${changed.length} edits an apply pass would make`,
+  `at target    ${changed.length} edit${changed.length === 1 ? "" : "s"} ${preview ? "this repo's build" : "an apply pass"} would make`,
   !changed.length,
+  miss,
 );
 for (const c of changed) console.log(`    would change: ${c}`);
-if (changed.length) {
-  const why =
-    build === root
-      ? [
-          "this repo's build did not write this install, so the new look's",
-          "copies all read as changes. The installed build tells the real ones.",
-        ]
-      : [
-          "the bytes on disk are not what the settings ask for, whatever the",
-          "panel dots say. Reload the window if this extension was just updated,",
-          "else change any claudeCodeUiPatch setting to force a pass.",
-        ];
-  for (const l of why) console.log(`    ${l}`);
+if (changed.length && !preview) {
+  console.log(
+    "    the bytes on disk are not what the settings ask for, whatever the",
+  );
+  console.log(
+    "    panel dots say. Reload the window if this extension was just updated,",
+  );
+  console.log("    else change any claudeCodeUiPatch setting to force a pass.");
   failed = true;
 }
 
@@ -505,5 +543,12 @@ for (const [key, global, note] of PROBES) {
 }
 
 for (const n of notices) console.log(`\npatcher reported: ${n}`);
-console.log(failed ? "\nFAIL" : "\nOK");
+const differs = preview && (notCurrent.length || changed.length);
+console.log(
+  failed
+    ? "\nFAIL"
+    : differs
+      ? "\nPreview only: run it without --repo to check this install."
+      : "\nOK",
+);
 process.exit(failed ? 1 : 0);

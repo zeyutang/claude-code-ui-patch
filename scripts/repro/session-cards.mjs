@@ -40,7 +40,9 @@
 //             (solid amber, or in the card's color on screen), a finished one
 //             turns green, a turn that ends while a background task of its
 //             still runs (a shell here) keeps breathing until the task is
-//             gone, and after a reload every card is a ring
+//             gone, one the CLI marks ambient (the watch on an artifact the
+//             session published) counting for nothing, in both looks, and
+//             after a reload every card is a ring
 //   seamless  the card on screen is the chat's own background, joined to
 //             the chat above with no edge, its bottom corners rounded and the
 //             strip curving into it at the top, on the screen's pixels, and
@@ -3371,6 +3373,68 @@ export async function run(ctx) {
       JSON.stringify({ bgRan: !!bgRan, bg1, bg2 }),
     );
 
+    // Ambient: publishing an artifact starts a watch for comments sent to it,
+    // a background task that lasts as long as the session's process and that
+    // the CLI marks ambient, having nothing to report. A shell beside it
+    // still counts, and once the watch alone runs, the turn that ended unseen
+    // turns the card green, and the card on screen is a ring. A view that
+    // drops the CLI's mark (before 2.1.333, and in the old look before
+    // 2.1.341) counts the watch as any other task; one that keeps it, by
+    // whatever name, has a true in the task's entry.
+    const WATCH = {
+      task_id: "watch_1",
+      task_type: "monitor_ws",
+      description: "Live updates for an artifact",
+      ambient: true,
+    };
+    const watchA = async () => ({
+      ...(await json(
+        `(function(){var s=window.__ccupSessionCards.rows.find(function(r){return r.id===${JSON.stringify(S.A)}}).s,` +
+          `t=s.backgroundTasks?[...s.backgroundTasks.value.values()]:[];` +
+          `return{busy:s.busy.value,agents:s.backgroundTaskIds.value.size,tasks:t.map(function(x){return x.taskType}),` +
+          `told:t.every(function(x){return x.taskId!=="watch_1"||Object.values(x).includes(true)}),` +
+          `works:${cardEl("A")}.hasAttribute("data-working")}})()`,
+      )),
+      why: await aria("A"),
+    });
+    await go("A");
+    await send("Publish the page and run the tests.");
+    const amRan = await until(
+      `Object.keys(window.__lives).some(function(c){return window.__lives[c].sid===${JSON.stringify(S.A)}})`,
+      5000,
+    );
+    await ctx.sleep(300);
+    await tasksA([
+      WATCH,
+      { task_id: "bash_2", task_type: "local_bash", description: "npm test" },
+    ]);
+    await go("C");
+    await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
+    await ctx.sleep(400);
+    const am1 = { ...(await watchA()), fill: await fills() };
+    await tasksA([WATCH]);
+    await ctx.sleep(300);
+    const am2 = { ...(await watchA()), strip: await strip() };
+    await go("A");
+    const am3 = { ...(await watchA()), fill: await fills() };
+    check(
+      "at work: with a shell gone and only the watch on an artifact left, a turn that ended turns the card green, then a ring on screen",
+      !!amRan &&
+        am1.busy === false &&
+        am1.agents === 0 &&
+        am1.works &&
+        am1.fill.includes("A~") &&
+        (am2.told
+          ? !am2.works &&
+            am2.strip.includes("A+") &&
+            am2.why.endsWith("turn finished") &&
+            !am3.works &&
+            am3.fill.includes("A-") &&
+            am3.why === TITLES.A
+          : am2.works && am3.works),
+      JSON.stringify({ amRan: !!amRan, am1, am2, am3 }),
+    );
+
     // Unlisted: sessions the host reports before the list can take them. A
     // session an editor tab starts (as the Start session button of a
     // suggested task does) is reported once the CLI names it, when its
@@ -4017,6 +4081,30 @@ export async function run(ctx) {
           JSON.stringify({ order, pace, dur: run.dur, inks, workRgb }),
         );
       }
+      // The turn over with the watch on an artifact still running (see
+      // Ambient), the card on screen is a ring again, while the other one
+      // keeps its dots.
+      await tasksA([WATCH]);
+      await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
+      await until(`!${cardEl("A")}.hasAttribute("data-working")`, 1000);
+      const amL = {
+        ...(await watchA()),
+        w: (await box(`${cardEl("A")}.firstChild`)).w,
+        other: await ctx.evaluate(
+          `${cardEl("E")}.hasAttribute("data-working")`,
+        ),
+      };
+      check(
+        "look: a turn that ends with only the watch on an artifact running leaves no dots on its card",
+        amL.told &&
+          amL.busy === false &&
+          amL.tasks.join() === "monitor_ws" &&
+          !amL.works &&
+          amL.w === 8 &&
+          amL.why === TITLES.A &&
+          amL.other,
+        JSON.stringify(amL),
+      );
       await fetch(base + "__look/line");
     }
   } finally {

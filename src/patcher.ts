@@ -16247,12 +16247,19 @@ export const stitchFrames = ccupStitchHost;
 //            Claude Code itself counts a session running, and also a shell,
 //            a monitor, or any other kind, which it does not (a turn that
 //            ended with one still running would otherwise read as finished
-//            before the task reports back); for any other one, the state the
-//            host relays from the surface holding it (running or
-//            waiting_input, or a terminal or window holding it running or
-//            waiting), which counts no such task. A reload closes every
-//            channel the view held, and a host restart every CLI the host
-//            ran, so neither leaves a session that stopped reading as at work
+//            before the task reports back). A task the CLI marks ambient is
+//            none of these: the watch a session keeps on an artifact it
+//            published, for comments sent to it, or housekeeping of Claude
+//            Code's own. It has no report to come and can last as long as
+//            the session's process, and Claude Code leaves it out of its own
+//            marks too (builds before 2.1.333, and the old look before
+//            2.1.341, drop the CLI's flag, so there it counts). For any other
+//            session, the state the host relays from the surface holding it
+//            (running or waiting_input, or a terminal or window holding it
+//            running or waiting), which counts no such task. A reload closes
+//            every channel the view held, and a host restart every CLI the
+//            host ran, so neither leaves a session that stopped reading as at
+//            work
 //   pending  for a session this view holds, its own pending permission and
 //            question requests, and a turn that ended while another session was
 //            shown here, until you open it; for any other one, the state the
@@ -16804,11 +16811,14 @@ function ccupSessionCardsWeb(
         waiting = asks.length > 0;
         // A turn, or a background task still to report: the agents and
         // workflows Claude Code counts as running, and the rest it lists
-        // (a shell, a monitor), which it does not.
+        // (a shell, a monitor), which it does not, less the ambient ones,
+        // which have nothing to report (see the point's comment).
         ongoing =
           s.busy.value ||
           s.backgroundTaskIds.value.size > 0 ||
-          (s.backgroundTasks?.value?.size ?? 0) > 0;
+          [...(s.backgroundTasks?.value?.values() ?? [])].some(
+            (t: any) => !t.isAmbient,
+          );
         if (ongoing || s === active) done.delete(s);
         else if (worked.get(s)) done.add(s);
         worked.set(s, ongoing);

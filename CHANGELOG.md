@@ -3,6 +3,7 @@
 ## Unreleased
 
 - With `newLook.chatSessionCards` on, the three dots of a working session's card move as those of Claude Code's own working line do, instead of fading in and out.
+- With `chatSessionCards` or `newLook.chatSessionCards` on, a session that created or updated an artifact no longer shows as working once its turn has ended.
 
 ## 1.9.3
 

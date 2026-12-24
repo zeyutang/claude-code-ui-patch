@@ -155,8 +155,8 @@ Always applied                         # no setting; installing this patch is th
    ├── session view on return          # a session you go back to shows where you left it
    │                                   #   (Claude Code 2.1.339+ does this itself)
    ├── selection on a session switch   # a session you switch to shows your current selection
-   ├── session name edits              # a name you are editing is saved, and its box closed, as you
-   │                                   #   leave the session or close the Session history list
+   ├── session name edits              # only Enter saves a name you are editing: clicking elsewhere
+   │                                   #   or leaving the session discards it and closes its box
    ├── inline math spans               # fix for math rendering
    ├── compacted history               # a reopened session shows its turns from before compactions
    ├── bookmark notes                  # Bookmarks pane rows: annotate a bookmark with your own note

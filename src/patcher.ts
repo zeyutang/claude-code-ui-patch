@@ -174,8 +174,8 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "inputSeed",
   "viewKeep",
   "selectionFollows",
+  "nameBlur",
   "nameLeave",
-  "nameList",
   "sessionDelete",
   "sessionDeleteHost",
   "untitledStays",
@@ -5342,79 +5342,299 @@ export function selectionFollowsWebview(web: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Session name edits (always on, two points): a name being edited is saved,
-// and its box closed, as you leave the session on screen, and as the Session
-// history list closes. Claude Code saves a name as its box loses the focus,
-// which Enter and a click elsewhere make it do (Escape cancels the edit
-// first), and two ways of moving on never do that:
+// Session name edits (always on, two points): only Enter saves a name being
+// edited, in the header's box or in a row's of the Session history list.
+// Moving off the box any other way discards the edit, as Escape does, and
+// closes the box. Claude Code saves a name as its box loses the focus,
+// however that comes about, and leaves the header's box open over the next
+// session where a switch leaves the focus in it.
 //
-//   nameLeave  a switch that leaves the focus where it is. The header's box
-//              for the name outlives it, stays open over the next session,
-//              and there drops its edit, since Claude Code takes one only
-//              with the session it began in on screen. VS Code's New Session
-//              button above a side bar chat switches so (no button of its
-//              title bars takes the focus from a view), and so do a session
-//              card, whose press keeps the focus too, a session the host
-//              opens in the view, and `/clear`, which swaps the conversation
-//              under the session and changes its id. A box in the list stays
-//              open over a switch the same way.
-//   nameList   the list closing. A click outside it closes it before the
-//              click takes the focus, and VS Code's Session History button
-//              closes it with no click in the view, so an open box goes with
-//              its row, and Claude Code saves nothing for a row that is gone.
+//   nameBlur   makes the save Enter's alone. Enter and Escape both end an
+//              edit by having its box give up the focus, and the blur handler
+//              saves the name unless it was Escape, so a click elsewhere
+//              saves it too. Now an edit in the header opens in the mode
+//              Escape sets, which only Enter changes back, and a row's blur
+//              handler first puts the old name back in the box, as Escape
+//              does, unless it was Enter.
+//   nameLeave  closes the box on a switch that leaves the focus in it. The
+//              buttons of VS Code's title bars take no focus from a view, so
+//              New Session above a side bar chat is such a switch, and so are
+//              a session card, whose press keeps the focus too, a session the
+//              host opens in the view, and `/clear`, which swaps the
+//              conversation under the session and changes its id. An open box
+//              gives up the focus there, which ends its edit like any other
+//              loss of it.
+//
+// Two of Claude Code's own ways stay. A list that closes takes an open row's
+// box along, its edit unsaved. And the new look keeps an edit open while the
+// whole window is away, its box having the focus again as you come back. A
+// group's name, which only the session list view shows, keeps all of its own,
+// since cancelling the name of a group just made deletes the group.
+//
+// nameBlur is four fragments, two in each component with a box. The header's
+// is the one function holding `<mode>.current="commit"`, where an edit opens:
+// `&&"cancel"` after it opens the edit in the mode Escape sets, and
+// `<mode>.current="commit",` goes ahead of the blur in Enter's branch of the
+// box's key handler. The list's row is the one component handed both
+// `session` and `isRenaming`: Enter's branch leaves a mark on the box's ref
+// ahead of its blur, and the blur handler, ahead of its last statement, which
+// saves the box's text, takes the mark off or else puts in the text Escape
+// does, which Claude Code then finds unchanged.
 //
 // nameLeave is one fragment, a field of the session manager right after
 // `activeSession=<signal>(void 0);`, which hands that signal to the compiled
-// ccupNameLeaveWeb. Every switch is a write to it, so the signal gets a
-// `value` of its own over its class's, reading as ever, and ahead of a write
-// that changes the session an open box gives up the focus. The session the
-// edit began in is still on screen then, so Claude Code's own handler saves
-// the name, or not, as after any click elsewhere, and closes the box, and
-// what Claude Code does with a session as you leave it (such as dropping one
-// that holds nothing, not even a name) finds the name saved. The id of each
-// session shown is watched the same way, except where Claude Code only
-// guessed the id that the CLI's own then replaces.
-//
-// nameList is one fragment in the list's row (the one component handed both
-// `session` and `isRenaming`), at the end of the effect that selects the name
-// as an edit begins, which it gives a cleanup. The cleanup makes the call the
-// row's blur handler makes, `if(<renaming>&&<there>.current&&<box>.current)
-// <finish>(...<box>.current.textContent...)`, for an edit still open as the
-// row goes, told by the ref to whether the row is there, which an effect
-// ahead of this one clears. An edit ended or cancelled before finds the row
-// still there, so nothing is saved twice.
+// ccupNameLeaveWeb, a subscriber as the manager's constructor adds its own.
 //
 // The same from 2.1.286 through 2.1.357.
 // ---------------------------------------------------------------------------
+const NAME_BLUR_OPENS = "/*ccup:nameBlur:opens*/";
+const NAME_BLUR_ENTER = "/*ccup:nameBlur:enter*/";
+const NAME_BLUR_ROW_ENTER = "/*ccup:nameBlur:rowEnter*/";
+const NAME_BLUR_ROW = "/*ccup:nameBlur:row*/";
+const NAME_BLUR_END = "/*ccup:nameBlurEnd*/";
+const NAME_BLUR_FRAG_RE =
+  /\/\*ccup:nameBlur:(?:opens|enter|rowEnter|row)\*\/[\s\S]*?\/\*ccup:nameBlurEnd\*\//g;
 const NAME_LEAVE_MARKER = "/*ccup:nameLeave*/";
 const NAME_LEAVE_END = "/*ccup:nameLeaveEnd*/";
 const NAME_LEAVE_FRAG_RE =
   /\/\*ccup:nameLeave\*\/[\s\S]*?\/\*ccup:nameLeaveEnd\*\//g;
-const NAME_LIST_MARKER = "/*ccup:nameList*/";
-const NAME_LIST_END = "/*ccup:nameListEnd*/";
-const NAME_LIST_FRAG_RE =
-  /\/\*ccup:nameList\*\/[\s\S]*?\/\*ccup:nameListEnd\*\//g;
 const NAME_FILE = "webview/index.js";
 // The class-map keys of the boxes a session's name is edited in, the header's
 // and a list row's.
 const NAME_BOX_KEYS = ["titleInput", "sessionNameEditing"];
-// How far back from a mention of its isRenaming prop the row's function can
-// start.
+// How far back the header's component can start from where an edit opens in
+// it, and the row's from its isRenaming prop.
+const NAME_HEADER_REACH = 12000;
 const NAME_ROW_REACH = 2000;
 
-// Ends an open name edit ahead of each switch. Compiled into the webview
-// bundle by toString, so it may use only its parameters and the page's
-// globals. It runs as the session manager is made and inside every switch,
-// so an error of its own must not get out.
+// The one node under `root` that `is`, or null.
+function nameOne(root: N | null, is: (n: N) => boolean): N | null {
+  const found: N[] = [];
+  if (root)
+    walk(root, (n) => {
+      if (is(n)) found.push(n);
+    });
+  return found.length === 1 ? found[0] : null;
+}
+// The branch a key handler takes for a key, `if(<ev>.key==="<key>")<branch>`,
+// or null.
+function nameKeyBranch(keys: N, ev: string, key: string): N | null {
+  const gate = nameOne(
+    keys,
+    (n) =>
+      n.type === "IfStatement" &&
+      n.test.type === "BinaryExpression" &&
+      n.test.operator === "===" &&
+      isMember(n.test.left, ev, "key") &&
+      isStr(n.test.right, key),
+  );
+  return gate?.consequent ?? null;
+}
+// Where `<x>,` can go ahead of a call that a branch makes, optional or not:
+// the call's start where it stands alone or in a sequence, or null.
+function nameAhead(call: N | null): number | null {
+  const n = call?.parent?.type === "ChainExpression" ? call.parent : call;
+  const at = n?.parent?.type;
+  return n && (at === "SequenceExpression" || at === "ExpressionStatement")
+    ? n.start
+    : null;
+}
+const nameEdit = (marker: string, pos: number, text: string): Edit => ({
+  pos,
+  text: marker + text + NAME_BLUR_END,
+});
+
+// The header's component and its two insertions, or null.
+function nameHeaderFind(c: string): { unit: N; edits: Edit[] } | null {
+  const apps = unitsWith(
+    c,
+    '.current="commit"',
+    "function",
+    isFn,
+    NAME_HEADER_REACH,
+  );
+  if (apps.length !== 1) return null;
+  const app = apps[0];
+  const sets = (how: string) =>
+    nameOne(
+      app,
+      (n) =>
+        n.type === "AssignmentExpression" &&
+        n.operator === "=" &&
+        memberProp(n.left) === "current" &&
+        isStr(n.right, how),
+    );
+  // <mode>.current="commit" as an edit opens, ="cancel" for Escape, and
+  // ==="commit" where the blur handler saves.
+  const opens = sets("commit");
+  const cancels = sets("cancel");
+  const mode = idName(opens?.left.object);
+  if (
+    !opens ||
+    !cancels ||
+    !mode ||
+    idName(cancels.left.object) !== mode ||
+    !nameOne(
+      app,
+      (n) =>
+        n.type === "BinaryExpression" &&
+        n.operator === "===" &&
+        isMember(n.left, mode, "current") &&
+        isStr(n.right, "commit"),
+    )
+  )
+    return null;
+  // The box's key handler, whose Escape branch sets the mode and whose Enter
+  // branch only blurs the box.
+  let keys = cancels.parent;
+  while (keys && !isFn(keys)) keys = keys.parent;
+  const ev = keys?.params.length === 1 ? idName(keys.params[0]) : null;
+  if (!keys || !ev) return null;
+  const escape = nameKeyBranch(keys, ev, "Escape");
+  const blur = nameOne(
+    nameKeyBranch(keys, ev, "Enter"),
+    (n) =>
+      n.type === "CallExpression" &&
+      !n.arguments.length &&
+      memberProp(n.callee) === "blur" &&
+      isMember(n.callee.object, ev, "currentTarget"),
+  );
+  const at = nameAhead(blur);
+  if (
+    at === null ||
+    !escape ||
+    cancels.start < escape.start ||
+    cancels.end > escape.end
+  )
+    return null;
+  for (const n of [opens, blur!])
+    if (bindingSite(n, mode, app) !== app.body) return null;
+  return {
+    unit: app,
+    edits: [
+      nameEdit(NAME_BLUR_OPENS, opens.end, '&&"cancel"'),
+      nameEdit(NAME_BLUR_ENTER, at, `${mode}.current="commit",`),
+    ],
+  };
+}
+
+// The list's row and its two insertions, or null.
+function nameRowFind(c: string): { unit: N; edits: Edit[] } | null {
+  const rows = unitsWith(
+    c,
+    "isRenaming:",
+    "function",
+    isFn,
+    NAME_ROW_REACH,
+  ).filter((k) => hasKeys(k.params[0], ["session", "isRenaming"]));
+  if (rows.length !== 1 || rows[0].body.type !== "BlockStatement") return null;
+  const row = rows[0];
+  const renaming = boundName(row.params[0], "isRenaming");
+  const own = (row.body.body as N[]).filter(
+    (d) => d.type === "FunctionDeclaration",
+  );
+  const isAnd = (n: N | null | undefined): boolean =>
+    n?.type === "LogicalExpression" && n.operator === "&&";
+
+  // function <blur>(){...if(<renaming>&&<there>.current&&<box>.current)
+  // <finish>}, where <finish> takes the box's text.
+  const saves = own.flatMap((d) => {
+    const last: N | undefined = d.params.length
+      ? undefined
+      : d.body.body.at(-1);
+    const t =
+      last?.type === "IfStatement" && !last.alternate ? last.test : null;
+    const box =
+      isAnd(t) && memberProp(t.right) === "current"
+        ? idName(t.right.object)
+        : null;
+    return box &&
+      isAnd(t.left) &&
+      idName(t.left.left) === renaming &&
+      memberProp(t.left.right) === "current" &&
+      nameOne(
+        last!.consequent,
+        (n) =>
+          memberProp(n) === "textContent" && isMember(n.object, box, "current"),
+      )
+      ? [{ box, at: last!.start }]
+      : [];
+  });
+  if (!renaming || saves.length !== 1) return null;
+  const { box, at: save } = saves[0];
+
+  // function <keys>(<ev>){...}: Enter blurs the box, and Escape puts the old
+  // name back in it, `<box>.current.textContent=<name>`.
+  const ends = own.flatMap((d) => {
+    const ev = d.params.length === 1 ? idName(d.params[0]) : null;
+    if (!ev) return [];
+    const blur = nameAhead(
+      nameOne(
+        nameKeyBranch(d, ev, "Enter"),
+        (n) =>
+          n.type === "CallExpression" &&
+          !n.arguments.length &&
+          memberProp(n.callee) === "blur" &&
+          isMember(n.callee.object, box, "current"),
+      ),
+    );
+    const back = nameOne(
+      nameKeyBranch(d, ev, "Escape"),
+      (n) =>
+        n.type === "AssignmentExpression" &&
+        n.operator === "=" &&
+        memberProp(n.left) === "textContent" &&
+        isMember(n.left.object, box, "current"),
+    );
+    // The name is read in the blur handler too, so nothing of the key
+    // handler's own can be in it.
+    const local =
+      back &&
+      nameOne(
+        back.right,
+        (n) => !!idName(n) && bindingSite(n, idName(n)!, d) !== null,
+      );
+    return blur !== null && back && !local ? [{ blur, back }] : [];
+  });
+  if (ends.length !== 1) return null;
+  const { blur, back } = ends[0];
+  const name = c.slice(back.right.start, back.right.end);
+  return {
+    unit: row,
+    edits: [
+      nameEdit(NAME_BLUR_ROW_ENTER, blur, `${box}.ccupEnter=!0,`),
+      nameEdit(
+        NAME_BLUR_ROW,
+        save,
+        `if(${box}.ccupEnter)${box}.ccupEnter=!1;` +
+          `else if(${box}.current)${box}.current.textContent=${name};`,
+      ),
+    ],
+  };
+}
+
+// Closes an open name box on each switch. Compiled into the webview bundle by
+// toString, so it may use only its parameters and the page's globals. It runs
+// as the session manager is made and inside every switch, so an error of its
+// own must not get out.
 function ccupNameLeaveWeb(shown: any, boxes: string): void {
   const g = globalThis as Record<string, any>;
   // The session list view shows no session to leave.
   if (g.IS_SESSION_LIST_ONLY === true) return;
+  const safely = (act: () => void, code: string): void => {
+    try {
+      act();
+    } catch {
+      g.__ccupFault?.("nameLeave", code);
+    }
+  };
   // The box of an open edit is the page's focused element, even while the
   // window is away, when the new look keeps the edit open for your return. A
   // box gives up the focus with no event then, so it is told by hand, as the
-  // look itself does to end an edit it kept.
-  const end = (): void => {
+  // look itself does to end an edit it kept. The next session's chat takes
+  // the focus into its input box as it mounts, a moment later, which Claude
+  // Code does only while no text box has it.
+  const close = (): void => {
     const box = g.document.activeElement;
     if (!box?.matches?.(boxes)) return;
     let told = false;
@@ -5427,47 +5647,25 @@ function ccupNameLeaveWeb(shown: any, boxes: string): void {
     if (!told)
       box.dispatchEvent(new g.FocusEvent("focusout", { bubbles: true }));
   };
-  const ahead = (signal: any, act: (next: any) => void): void => {
-    const own = Object.getOwnPropertyDescriptor(
-      Object.getPrototypeOf(signal),
-      "value",
-    )!;
-    Object.defineProperty(signal, "value", {
-      configurable: true,
-      get: own.get,
-      set(next: any) {
-        try {
-          act(next);
-        } catch {
-          g.__ccupFault?.("nameLeave", "error");
-        }
-        own.set!.call(signal, next);
-      },
-    });
+  let unwatch: (() => void) | undefined;
+  const watch = (session: any): void => {
+    close();
+    unwatch?.();
+    // `/clear` changes the id of the session on screen. The first id a new
+    // session gets, and the CLI's own over one Claude Code only guessed,
+    // leave nothing.
+    let was: string | undefined;
+    unwatch = session?.sessionId.subscribe((id: string | undefined) =>
+      safely(() => {
+        if (was && id && id !== was && !session.sessionIdIsHeuristic) close();
+        was = id;
+      }, "error"),
+    );
   };
-  const known = new WeakSet<object>();
-  try {
-    ahead(shown, (next) => {
-      if (next === shown.peek()) return;
-      end();
-      if (!next || known.has(next)) return;
-      known.add(next);
-      const id = next.sessionId;
-      ahead(id, (to) => {
-        const was = id.peek();
-        if (
-          to &&
-          was &&
-          to !== was &&
-          next === shown.peek() &&
-          !next.sessionIdIsHeuristic
-        )
-          end();
-      });
-    });
-  } catch {
-    g.__ccupFault?.("nameLeave", "dead");
-  }
+  safely(
+    () => shown.subscribe((s: any) => safely(() => watch(s), "error")),
+    "dead",
+  );
 }
 
 // The session manager and the field that watches its session on screen, or
@@ -5513,176 +5711,35 @@ function nameLeaveFind(c: string): { unit: N; edit: Edit } | null {
   };
 }
 
-// What an arrow's body or a branch comes down to: past a block of one
-// statement, and past its return.
-function nameSole(n: N | null | undefined): N | null {
-  if (!n) return null;
-  if (n.type === "BlockStatement")
-    return n.body.length === 1 ? nameSole(n.body[0]) : null;
-  if (n.type === "ReturnStatement") return nameSole(n.argument);
-  return n.type === "ExpressionStatement" ? n.expression : n;
-}
-// `<a>&&<b>`.
-const nameAnd = (n: N | null | undefined): boolean =>
-  n?.type === "LogicalExpression" && n.operator === "&&";
-
-// The list's row and the cleanup for its edit, or null.
-function nameListFind(c: string): { unit: N; edit: Edit } | null {
-  const rows = unitsWith(
-    c,
-    "isRenaming:",
-    "function",
-    isFn,
-    NAME_ROW_REACH,
-  ).filter((k) => hasKeys(k.params[0], ["session", "isRenaming"]));
-  if (rows.length !== 1 || rows[0].body.type !== "BlockStatement") return null;
-  const row = rows[0];
-  const renaming = boundName(row.params[0], "isRenaming");
-  if (!renaming) return null;
-
-  // Each `<effect>(()=>{...},[...])` of the row's own.
-  const effects: { by: string; body: N | null; on: string; at: number }[] = [];
-  walkOwn(row, (n) => {
-    const by = n.type === "CallExpression" ? idName(n.callee) : null;
-    const [arrow, deps] = by ? (n.arguments as N[]) : [];
-    if (
-      by &&
-      n.arguments.length === 2 &&
-      arrow.type === "ArrowFunctionExpression" &&
-      !arrow.params.length &&
-      deps.type === "ArrayExpression"
-    )
-      effects.push({
-        by,
-        body: nameSole(arrow.body),
-        on: deps.elements.map(idName).join(),
-        at: n.start,
-      });
-  });
-
-  // ()=>{if(<renaming>&&<box>.current){let <el>=<box>.current;...
-  // <range>.selectNodeContents(<el>)...}},[<renaming>]
-  const begins = effects.flatMap(({ by, body, on, at }) => {
-    const t =
-      body?.type === "IfStatement" && !body.alternate ? body.test : null;
-    const box =
-      nameAnd(t) && memberProp(t.right) === "current"
-        ? idName(t.right.object)
-        : null;
-    if (
-      !box ||
-      on !== renaming ||
-      idName(t.left) !== renaming ||
-      body!.consequent.type !== "BlockStatement"
-    )
-      return [];
-    const first = body!.consequent.body[0];
-    const decl =
-      first?.type === "VariableDeclaration" && first.declarations.length === 1
-        ? first.declarations[0]
-        : null;
-    const el = idName(decl?.id);
-    if (!el || !isMember(decl.init, box, "current")) return [];
-    let picks = false;
-    walk(body!.consequent, (n) => {
-      if (
-        n.type === "CallExpression" &&
-        memberProp(n.callee) === "selectNodeContents" &&
-        idName(n.arguments[0]) === el
-      )
-        picks = true;
-    });
-    return picks ? [{ by, box, el, end: body!.consequent.end, at }] : [];
-  });
-  if (begins.length !== 1) return null;
-  const { by, box, el, end, at } = begins[0];
-
-  // ()=>()=>{<there>.current=!1},[], ahead of that effect, so that its
-  // cleanup runs first.
-  const theres = effects.flatMap((e) => {
-    const set =
-      e.by === by &&
-      !e.on &&
-      e.at < at &&
-      e.body?.type === "ArrowFunctionExpression"
-        ? nameSole(e.body.body)
-        : null;
-    const ref =
-      set?.type === "AssignmentExpression" &&
-      memberProp(set.left) === "current" &&
-      sfollowBool(set.right, false)
-        ? idName(set.left.object)
-        : null;
-    return ref ? [ref] : [];
-  });
-  if (theres.length !== 1) return null;
-  const there = theres[0];
-
-  // function <blur>(){...if(<renaming>&&<there>.current&&<box>.current)
-  // <finish>}, where <finish> reads the box once.
-  const saves = (row.body.body as N[]).flatMap((d) => {
-    const last =
-      d.type === "FunctionDeclaration" && !d.params.length
-        ? d.body.body.at(-1)
-        : null;
-    const t =
-      last?.type === "IfStatement" && !last.alternate ? last.test : null;
-    if (
-      !nameAnd(t) ||
-      !isMember(t.right, box, "current") ||
-      !nameAnd(t.left) ||
-      idName(t.left.left) !== renaming ||
-      !isMember(t.left.right, there, "current")
-    )
-      return [];
-    const finish = nameSole(last.consequent);
-    const reads: N[] = [];
-    if (finish)
-      walk(finish, (n) => {
-        if (isMember(n, box, "current")) reads.push(n);
-      });
-    return reads.length === 1
-      ? [
-          c.slice(finish!.start, reads[0].start) +
-            el +
-            c.slice(reads[0].end, finish!.end),
-        ]
-      : [];
-  });
-  if (saves.length !== 1) return null;
-  return {
-    unit: row,
-    edit: {
-      pos: end - 1,
-      text:
-        `${NAME_LIST_MARKER};return()=>{if(!${there}.current)try{${saves[0]}}` +
-        `catch{globalThis.__ccupFault?.("nameList","error")}}${NAME_LIST_END}`,
-    },
-  };
-}
-
-// The native webview bundle with each point's fragment in, or null when a
-// site is missing or the edit would not parse.
+// The native webview bundle with each point's fragments in, or null when a
+// site is missing or an edit would not parse.
+const nameBlurBuild = sdelMemo((native) => {
+  const header = nameHeaderFind(native);
+  const row = header && nameRowFind(native);
+  if (!header || !row) return null;
+  const edits = [...header.edits, ...row.edits];
+  const out = applyEdits(native, edits);
+  return unitsReparse(out, edits, [
+    [header.unit, isFn],
+    [row.unit, isFn],
+  ])
+    ? out
+    : null;
+});
 const nameLeaveBuild = sdelMemo((native) => {
   const site = nameLeaveFind(native);
   if (!site) return null;
   const out = applyEdits(native, [site.edit]);
   return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
 });
-const nameListBuild = sdelMemo((native) => {
-  const site = nameListFind(native);
-  if (!site) return null;
-  const out = applyEdits(native, [site.edit]);
-  return unitsReparse(out, [site.edit], [[site.unit, isFn]]) ? out : null;
-});
 
 // The webview bundle, patched or not, as an apply writes the two points into
-// it, or null when either's site is gone. scripts/repro's name-edits.mjs
+// it, or null when either's sites are gone. scripts/repro's name-edits.mjs
 // serves this, so it runs exactly what the patcher writes and doubles as the
 // drift canary.
 export function nameEditsWebview(web: string): string | null {
-  const left = nameLeaveBuild(web.replace(NAME_LEAVE_FRAG_RE, ""));
-  return left && nameListBuild(left.replace(NAME_LIST_FRAG_RE, ""));
+  const ended = nameBlurBuild(web.replace(NAME_BLUR_FRAG_RE, ""));
+  return ended && nameLeaveBuild(ended.replace(NAME_LEAVE_FRAG_RE, ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -26489,19 +26546,19 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
   },
   {
     kind: "inline",
+    id: "nameBlur",
+    label: "session name edits off the box",
+    file: NAME_FILE,
+    frags: NAME_BLUR_FRAG_RE,
+    patch: nameBlurBuild,
+  },
+  {
+    kind: "inline",
     id: "nameLeave",
     label: "session name edits on a switch",
     file: NAME_FILE,
     frags: NAME_LEAVE_FRAG_RE,
     patch: nameLeaveBuild,
-  },
-  {
-    kind: "inline",
-    id: "nameList",
-    label: "session name edits in the list",
-    file: NAME_FILE,
-    frags: NAME_LIST_FRAG_RE,
-    patch: nameListBuild,
   },
   {
     kind: "inline",

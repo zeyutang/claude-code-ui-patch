@@ -1,34 +1,34 @@
-// Scenario for scripts/cdp-driver.mjs: a session's name being edited as you
-// move on (the always-on nameLeave and nameList points), on the REAL webview
-// bundle booted as the sidebar against a stub host that lists four sessions,
-// in each look the install ships. Session A boots on screen. Real clicks and
-// typing start each edit, in the header's name box or in the Session history
-// list, and the checks assert:
-//   asked      with the cursor in the header's box, a new session the host
-//              asks for (the New Session command, and in the new look VS
-//              Code's title bar button, which takes no focus from the view)
-//              finds the name saved to the session it was typed for, once,
-//              the box closed, the header on the new session, and the cursor
-//              in its input box
-//   opened     the same for a session the host opens here
-//   card       the same for a session card, whose press keeps the focus too,
-//              while the card on screen leaves the edit open
-//   cleared    the same as `/clear` swaps the conversation under the session,
-//              the name going to the one left behind
-//   guessed    but not for an id Claude Code only guessed, as the CLI's own
-//              corrects it: no other session gets the name (in the old look)
+// Scenario for scripts/cdp-driver.mjs: a session's name being edited, which
+// only Enter saves (the always-on nameBlur and nameLeave points), on the REAL
+// webview bundle booted as the sidebar against a stub host that lists four
+// sessions, in each look the install ships. Session A boots on screen. Real
+// clicks and typing start each edit, in the header's name box or in a row of
+// the Session history list, and the checks assert:
+//   enter      Enter saves the name, once, in either box, and a later edit
+//              of the same name still ends unsaved with a click elsewhere
+//   click      a click elsewhere, in the chat or in the list, discards the
+//              edit and closes its box, the old name back in its place
+//   left       so does leaving the session with the cursor still in the
+//              header's box: by a new session the host asks for (the New
+//              Session command, and in the new look VS Code's title bar
+//              button, which takes no focus from the view), a session it
+//              opens here, a session card, whose press keeps the focus too,
+//              and `/clear`, which swaps the conversation. The header is on
+//              the next session then, the cursor in its input box, while the
+//              card on screen leaves the edit open
+//   list       so do the list closing on an open row, by a click outside it
+//              or its own button, and a switch that leaves the list open
+//   named      the session on screen getting its id, a first one or the CLI's
+//              own over one Claude Code only guessed, is no leaving: a row's
+//              edit goes on
 //   away       an edit the new look keeps open while the window is away is
-//              saved too, and its box closed, by a switch in the meantime
-//              (the old look saves it as the window goes)
-//   list       a name being edited in the list is saved, once, as the list
-//              closes: by a click outside it, by a card, and by its button
-//              (in the new look VS Code's, with no click in the view); and as
-//              a switch leaves the list open, where the box alone closes
-//   dropped    an edit cancelled with Escape, or left as it was, is saved
-//              nowhere, whichever way it is left
-//   native     without the two points each of those edits is lost, and the
-//              header's box stays open over the next session (once a build
-//              passes here by itself, the points can be retired)
+//              still there on the way back, and a switch in the meantime
+//              discards it (the old look discards it as the window goes)
+//   escape     Escape still cancels an edit
+//   native     without the two points a click elsewhere saves the name in
+//              either box, and the header's box stays open over the next
+//              session (once a build passes here by itself, the points can
+//              be retired)
 //   errors     nothing threw, and no patch reported a fault
 //
 //   node scripts/cdp-driver.mjs scripts/repro/name-edits.mjs 420 700
@@ -74,7 +74,7 @@ function liveBundleDir() {
 const id = (d) =>
   `${d.repeat(8)}-${d.repeat(4)}-4${d.repeat(3)}-8${d.repeat(3)}-${d.repeat(12)}`;
 // A boots the view, or with ?new a new session does, and G is one the list
-// first shows while that new session waits for its id (see guessed). N is the
+// first shows while that new session waits for its id (see named). N is the
 // id the CLI gives it, and the conversation `/clear` begins.
 const S = {
   A: id("1"),
@@ -219,7 +219,7 @@ export async function run(ctx) {
   console.log(`bundle: ${dir}`);
   const P = loadPatcher();
   const web = readFileSync(join(dir, "index.js"), "utf8").replace(
-    /\/\*ccup:name(?:Leave|List)(?::\w+)?\*\/[\s\S]*?\/\*ccup:name(?:Leave|List)End\*\//g,
+    /\/\*ccup:name(Blur|Leave)(?::\w+)?\*\/[\s\S]*?\/\*ccup:name\1End\*\//g,
     "",
   );
   const looks = existsSync(join(dir, "newLook.css")) ? ["old", "new"] : ["old"];
@@ -311,15 +311,19 @@ export async function run(ctx) {
       `(function(){var e=${expr};if(!e)return null;var r=e.getBoundingClientRect();` +
         `return r.width?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`,
     );
-  const key = async (k, vk) => {
-    for (const type of ["rawKeyDown", "keyUp"])
+  const key = async (k, vk, text) => {
+    for (const type of [text ? "keyDown" : "rawKeyDown", "keyUp"])
       await ctx.cdp("Input.dispatchKeyEvent", {
         type,
         key: k,
         code: k,
         windowsVirtualKeyCode: vk,
+        ...(text && type === "keyDown" && { text }),
       });
+    await ctx.sleep(150);
   };
+  const enter = () => key("Enter", 13, "\r");
+  const escape = () => key("Escape", 27);
   const push = (request) =>
     ctx.evaluate(`window.__push(${JSON.stringify(request)});true`);
   const card = (k) => q(`.ccup-card[data-id="${S[k]}"]`);
@@ -337,7 +341,7 @@ export async function run(ctx) {
       `${q(INPUT)}&&${q(TITLE)}.textContent===${JSON.stringify(TITLES[first] ?? "Untitled")}&&${card("B")}`,
       8000,
     );
-    await ctx.sleep(250);
+    await ctx.sleep(150);
     return up;
   };
   // The header's box opened by a click on the name, and a list row's by the
@@ -354,38 +358,44 @@ export async function run(ctx) {
   const openList = async () => {
     if (!(await click(await middle(q(HEAD_HISTORY)))))
       await push({ type: "side_bar_button", button: "history" });
-    const up = await until(`${q(LIST)}&&${rowOf("D")}`);
+    const up = await until(`${q(LIST)}&&${rowOf(TITLES.D)}`);
     await ctx.sleep(100);
     return up;
   };
-  const rowOf = (k) =>
+  const rowOf = (name) =>
     `[].find.call(document.querySelectorAll(${JSON.stringify(`${LIST} button[id]`)}),function(b){` +
-    `return b.textContent.indexOf(${JSON.stringify(TITLES[k])})>=0})`;
-  const editRow = async (k, text) => {
-    if (!(await openList())) return false;
-    await mouse("mouseMoved", (await middle(rowOf(k))) ?? { x: 0, y: 0 });
-    const pen = `[].find.call(${rowOf(k)}.querySelectorAll("[role=button]"),function(b){return(b.title||b.dataset.tip)==="Rename session"})`;
+    `return b.textContent.indexOf(${JSON.stringify(name)})>=0})`;
+  const editRow = async (k, text, name = TITLES[k]) => {
+    if (!(await ctx.evaluate(`!!${q(LIST)}`)) && !(await openList()))
+      return false;
+    const at = rowOf(name);
+    const pen = `[].find.call(${at}.querySelectorAll("[role=button]"),function(b){return(b.title||b.dataset.tip)==="Rename session"})`;
+    // Off the row and on it again, which draws the row's buttons.
+    for (const to of [null, await middle(at)])
+      await mouse("mouseMoved", to ?? { x: 1, y: 1 });
     await until(pen, 1500);
     await click(await middle(pen));
     return typeOver(ROW_NAME, text);
   };
-  // A click in the chat, clear of the list.
+  // A click in the chat, clear of the list, and one in the list, clear of its
+  // rows.
   const clickChat = async () => {
     const at = await json(
       `(function(){var d=${q(LIST)};for(var y=innerHeight-60;y>40;y-=20)for(var x=30;x<innerWidth;x+=60){` +
-        `var e=document.elementFromPoint(x,y);if(e&&!d.contains(e)&&!e.closest("button,a,input,[contenteditable],.ccup-cards"))return{x:x,y:y}}return null})()`,
+        `var e=document.elementFromPoint(x,y);if(e&&!(d&&d.contains(e))&&!e.closest("button,a,input,[contenteditable],.ccup-cards"))return{x:x,y:y}}return null})()`,
     );
     return click(at);
   };
+  const clickInList = async () => click(await middle(q(`${LIST} input`)));
 
   // The boxes open, what the header shows, where the cursor is, whether the
-  // list is, and what was saved.
+  // list is open and D's row has its old name, and what was saved.
   const now = async () => ({
     ...(await json(
       `(function(){var n=${q(NAME)},r=${q(ROW_NAME)},t=${q(TITLE)},a=document.activeElement;return{` +
         `box:n?n.value:r?r.textContent:null,name:t&&t.textContent,list:!!${q(LIST)},` +
         `on:a===${q(INPUT)}?"input":a&&(a===n||a===r)?"box":a&&a.tagName,` +
-        `saved:window.__names,bad:window.__errors.concat(window.__faults)}})()`,
+        `d:!!${rowOf(TITLES.D)},saved:window.__names,bad:window.__errors.concat(window.__faults)}})()`,
     )),
   });
   const bad = [];
@@ -394,7 +404,7 @@ export async function run(ctx) {
     const up = await boot(first);
     const typed = up && (await begin());
     await leave();
-    await ctx.sleep(350);
+    await ctx.sleep(250);
     const r = { up, typed, ...(await now()) };
     bad.push(...r.bad);
     delete r.bad;
@@ -418,31 +428,51 @@ export async function run(ctx) {
   const header = () => editHeader(NEW);
   const row = () => editRow("D", NEW);
 
-  const gone = (r, name, on = "input") =>
-    r.typed && r.box === null && r.name === name && r.on === on;
-  const once = (r, want) => r.saved.length === 1 && r.saved[0] === want;
-  const said = (r) => JSON.stringify(r);
+  // An edit over, its box closed with nothing saved, and the header on a
+  // session.
+  const over = (r, name) =>
+    r.typed && r.box === null && !r.saved.length && r.name === name;
+  const said = (...r) => JSON.stringify(r);
 
   const ways = async () => {
     const at = `${look} look`;
 
     mode = "patched";
+    // Enter saves, and the next edit of the same name opens unsaved again.
+    let first;
+    const again = (edit, off) => async () => {
+      await enter();
+      first = { ...(await now()), again: await edit("Another name") };
+      await off();
+    };
+    const twice = await pass(header, again(editHeader, clickChat));
+    const once = first;
+    const rowTwice = await pass(
+      row,
+      again((text) => editRow("D", text, NEW), clickInList),
+    );
+    const rowOnce = first;
+    check(
+      `${at}, enter: Enter saves the name in either box, once, and a later edit there still ends unsaved`,
+      [once, twice, rowOnce, rowTwice].every((r) => r.box === null) &&
+        [once, rowOnce].every((r) => r.again) &&
+        [once, twice].every((r) => r.name === NEW) &&
+        [once, twice].every((r) => r.saved.join() === `A: ${NEW}`) &&
+        [rowOnce, rowTwice].every((r) => r.saved.join() === `D: ${NEW}`),
+      said(once, twice, rowOnce, rowTwice),
+    );
+
+    const off = await pass(header, clickChat);
+    const offRow = await pass(row, clickInList);
+    check(
+      `${at}, click: a click elsewhere discards the edit and closes its box, the old name back`,
+      over(off, TITLES.A) && over(offRow, TITLES.A) && offRow.list && offRow.d,
+      said(off, offRow),
+    );
+
     const asked = await pass(header, askNew);
-    check(
-      `${at}, asked: a new session the host asks for finds the name saved and the box closed, the cursor in its input box`,
-      gone(asked, "Untitled") && once(asked, `A: ${NEW}`),
-      said(asked),
-    );
-    const byCommand = await pass(header, command);
+    const byCommand = look === "new" ? await pass(header, command) : asked;
     const open = await pass(header, opened);
-    check(
-      `${at}, opened: so does one the New Session command starts, or the host opens here`,
-      gone(byCommand, "Untitled") &&
-        once(byCommand, `A: ${NEW}`) &&
-        gone(open, TITLES.B) &&
-        once(open, `A: ${NEW}`),
-      JSON.stringify([byCommand, open]),
-    );
     let kept;
     const byCard = await pass(header, async () => {
       await clickCard("A");
@@ -451,50 +481,56 @@ export async function run(ctx) {
       await clickCard("B");
     });
     check(
-      `${at}, card: so does a session card's, while the card on screen leaves the edit open`,
-      kept.box === NEW &&
-        kept.on === "box" &&
-        !kept.saved.length &&
-        gone(byCard, TITLES.B) &&
-        once(byCard, `A: ${NEW}`),
-      JSON.stringify([kept, byCard]),
+      `${at}, left: a new session, one the host opens here, and a session card close the box with nothing saved, the cursor in the next input box`,
+      over(asked, "Untitled") &&
+        over(byCommand, "Untitled") &&
+        over(open, TITLES.B) &&
+        over(byCard, TITLES.B) &&
+        [asked, byCommand, open, byCard].every((r) => r.on === "input"),
+      said(asked, byCommand, open, byCard),
+    );
+    check(
+      `${at}, left: the card on screen leaves the edit open`,
+      kept.box === NEW && kept.on === "box" && !kept.saved.length,
+      said(kept),
     );
     const byClear = await pass(header, cleared);
     check(
-      `${at}, cleared: /clear, which swaps the conversation, leaves the name on the one left behind`,
-      byClear.typed &&
-        byClear.box === null &&
-        byClear.name === "Untitled" &&
-        once(byClear, `A: ${NEW}`),
+      `${at}, left: so does /clear, which swaps the conversation`,
+      over(byClear, "Untitled"),
       said(byClear),
     );
 
-    // A new session with a prompt under way and no id yet takes that of a
-    // session the list shows for the first time, as you open it, until the
-    // CLI names the new one. The new look has no name to click in the side
-    // bar until the session has one, and the code is the same in both.
-    if (look === "old") {
-      let guess;
-      const guessed = await pass(
+    const outside = await pass(row, clickChat);
+    const button = await pass(row, closeList);
+    const stays = await pass(row, command);
+    check(
+      `${at}, list: the list closing, and a switch that leaves it open, discard a row's edit`,
+      over(outside, TITLES.A) &&
+        !outside.list &&
+        over(button, TITLES.A) &&
+        !button.list &&
+        over(stays, "Untitled") &&
+        stays.list &&
+        stays.d,
+      said(outside, button, stays),
+    );
+
+    // A new session with a prompt under way has no id until the CLI names it,
+    // and meanwhile takes that of a session the list shows for the first
+    // time, as you open it.
+    const named = async (guess) => {
+      let had;
+      const r = await pass(
         async () => {
           await ctx.evaluate(`${q(INPUT)}.focus();true`);
           await ctx.insertText("Begin.");
-          await ctx.cdp("Input.dispatchKeyEvent", {
-            type: "keyDown",
-            key: "Enter",
-            code: "Enter",
-            windowsVirtualKeyCode: 13,
-            text: "\r",
-          });
+          await enter();
           await until(`window.__chan[""]&&window.__prompts`);
-          await ctx.evaluate(`window.__listed.unshift("G");true`);
-          await openList();
-          await clickChat();
-          guess = await until(
-            `!${q(LIST)}&&!${q(TITLE)}.closest("button").disabled`,
-            2000,
-          );
-          return guess && (await editHeader(NEW));
+          if (guess) await ctx.evaluate(`window.__listed.unshift("G");true`);
+          const typed = await row();
+          had = await ctx.evaluate(`location.search.includes("${S.G}")`);
+          return typed;
         },
         () =>
           ctx.evaluate(
@@ -502,12 +538,23 @@ export async function run(ctx) {
           ),
         "",
       );
-      check(
-        `${at}, guessed: an id Claude Code only guessed, corrected by the CLI, saves the name to no other session`,
-        guess && guessed.typed && !guessed.saved.length,
-        said(guessed),
-      );
-    }
+      const has = await ctx.evaluate(`location.search.includes("${S.N}")`);
+      return { had, has, ...r };
+    };
+    const ids = [await named(false), await named(true)];
+    check(
+      `${at}, named: the session on screen getting its id, a guessed one's place included, leaves a row's edit open`,
+      ids.every(
+        (r, i) =>
+          r.typed &&
+          r.had === (i === 1) &&
+          r.has &&
+          r.box === NEW &&
+          r.on === "box" &&
+          !r.saved.length,
+      ),
+      said(...ids),
+    );
 
     const { windowId } = await ctx.cdp("Browser.getWindowForTarget");
     const win = async (windowState) => {
@@ -518,83 +565,56 @@ export async function run(ctx) {
       await ctx.sleep(200);
     };
     let left;
-    const away = await pass(header, async () => {
+    const away = (meanwhile) => async () => {
       await win("minimized");
       left = {
         has: await ctx.evaluate("document.hasFocus()"),
         ...(await now()),
       };
-      await opened();
-      await ctx.sleep(200);
+      await meanwhile?.();
       await win("normal");
-    });
+    };
+    const back = await pass(header, away());
+    const gone = left;
+    const switched = await pass(header, away(opened));
     check(
-      `${at}, away: an edit open as the window goes away is saved, and its box closed, by a switch in the meantime`,
-      left.has === false &&
-        (look === "new" ? left.box === NEW : left.box === null) &&
-        away.box === null &&
-        away.name === TITLES.B &&
-        once(away, `A: ${NEW}`),
-      JSON.stringify([left, away]),
+      `${at}, away: an edit ${look === "new" ? "stays open while the window is away, and a switch in the meantime" : "ends unsaved as the window goes, and a switch in the meantime"} saves nothing`,
+      gone.has === false &&
+        !gone.saved.length &&
+        (look === "new"
+          ? gone.box === NEW && back.box === NEW && back.on === "box"
+          : gone.box === null && over(back, TITLES.A)) &&
+        over(switched, TITLES.B),
+      said(gone, back, switched),
     );
 
-    const outside = await pass(row, clickChat);
-    const listCard = await pass(row, () => clickCard("B"));
-    const button = await pass(row, closeList);
+    const cancelled = await pass(header, escape);
+    const cancelledRow = await pass(row, escape);
     check(
-      `${at}, list: a click outside the list, a card, and the list's own button each save the name in a row as the list closes`,
-      [outside, listCard, button].every(
-        (r) => r.typed && !r.list && r.box === null && once(r, `D: ${NEW}`),
-      ),
-      JSON.stringify([outside, listCard, button]),
-    );
-    const stays = await pass(row, command);
-    check(
-      `${at}, list: a switch that leaves the list open closes the row's box, its name saved`,
-      stays.typed &&
-        stays.list &&
-        stays.box === null &&
-        stays.name === "Untitled" &&
-        once(stays, `D: ${NEW}`),
-      said(stays),
-    );
-
-    // Escape leaves the cursor in no box, so what follows is no switch from
-    // one, and an untouched name's box is closed like any other.
-    const dropped = [
-      await pass(
-        async () => (await header()) && (await key("Escape", 27), true),
-        opened,
-      ),
-      await pass(() => editHeader(), opened),
-      await pass(
-        async () => (await row()) && (await key("Escape", 27), true),
-        clickChat,
-      ),
-      await pass(() => editRow("D"), clickChat),
-    ];
-    check(
-      `${at}, dropped: an edit cancelled with Escape, or left as it was, is saved nowhere`,
-      dropped.every((r) => r.typed && r.box === null && !r.saved.length) &&
-        dropped.slice(0, 2).every((r) => r.name === TITLES.B) &&
-        dropped.slice(2).every((r) => !r.list),
-      JSON.stringify(dropped),
+      `${at}, escape: Escape cancels an edit in either box`,
+      over(cancelled, TITLES.A) &&
+        over(cancelledRow, TITLES.A) &&
+        cancelledRow.list &&
+        cancelledRow.d,
+      said(cancelled, cancelledRow),
     );
 
     // The control: the same bundle without the two points.
     mode = "native";
-    const lost = [
+    const kept0 = await pass(header, clickChat);
+    const kept1 = await pass(row, clickInList);
+    const open0 = [
       await pass(header, askNew),
       await pass(header, opened),
       await pass(header, () => clickCard("B")),
       await pass(header, cleared),
     ];
-    const lostRows = [await pass(row, clickChat), await pass(row, closeList)];
     check(
-      `${at}, native: without the points the header's box stays open over the next session, and every one of those names is lost`,
-      lost.every((r) => r.typed && r.box === NEW && !r.saved.length) &&
-        lostRows.every((r) => r.typed && !r.list && !r.saved.length),
-      JSON.stringify([lost, lostRows]),
+      `${at}, native: without the points a click elsewhere saves the name in either box, and the header's box stays open over the next session`,
+      kept0.saved.join() === `A: ${NEW}` &&
+        kept1.saved.join() === `D: ${NEW}` &&
+        open0.every((r) => r.typed && r.box === NEW),
+      said(kept0, kept1, ...open0),
     );
   };
 

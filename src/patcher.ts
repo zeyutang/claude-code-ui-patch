@@ -174,6 +174,8 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "inputSeed",
   "viewKeep",
   "selectionFollows",
+  "nameLeave",
+  "nameList",
   "sessionDelete",
   "sessionDeleteHost",
   "untitledStays",
@@ -5337,6 +5339,350 @@ function selectionFollowsPatch(native: string): string | null {
 // drift canary.
 export function selectionFollowsWebview(web: string): string | null {
   return selectionFollowsBuild(web.replace(SFOLLOW_FRAG_RE, ""));
+}
+
+// ---------------------------------------------------------------------------
+// Session name edits (always on, two points): a name being edited is saved,
+// and its box closed, as you leave the session on screen, and as the Session
+// history list closes. Claude Code saves a name as its box loses the focus,
+// which Enter and a click elsewhere make it do (Escape cancels the edit
+// first), and two ways of moving on never do that:
+//
+//   nameLeave  a switch that leaves the focus where it is. The header's box
+//              for the name outlives it, stays open over the next session,
+//              and there drops its edit, since Claude Code takes one only
+//              with the session it began in on screen. VS Code's New Session
+//              button above a side bar chat switches so (no button of its
+//              title bars takes the focus from a view), and so do a session
+//              card, whose press keeps the focus too, a session the host
+//              opens in the view, and `/clear`, which swaps the conversation
+//              under the session and changes its id. A box in the list stays
+//              open over a switch the same way.
+//   nameList   the list closing. A click outside it closes it before the
+//              click takes the focus, and VS Code's Session History button
+//              closes it with no click in the view, so an open box goes with
+//              its row, and Claude Code saves nothing for a row that is gone.
+//
+// nameLeave is one fragment, a field of the session manager right after
+// `activeSession=<signal>(void 0);`, which hands that signal to the compiled
+// ccupNameLeaveWeb. Every switch is a write to it, so the signal gets a
+// `value` of its own over its class's, reading as ever, and ahead of a write
+// that changes the session an open box gives up the focus. The session the
+// edit began in is still on screen then, so Claude Code's own handler saves
+// the name, or not, as after any click elsewhere, and closes the box, and
+// what Claude Code does with a session as you leave it (such as dropping one
+// that holds nothing, not even a name) finds the name saved. The id of each
+// session shown is watched the same way, except where Claude Code only
+// guessed the id that the CLI's own then replaces.
+//
+// nameList is one fragment in the list's row (the one component handed both
+// `session` and `isRenaming`), at the end of the effect that selects the name
+// as an edit begins, which it gives a cleanup. The cleanup makes the call the
+// row's blur handler makes, `if(<renaming>&&<there>.current&&<box>.current)
+// <finish>(...<box>.current.textContent...)`, for an edit still open as the
+// row goes, told by the ref to whether the row is there, which an effect
+// ahead of this one clears. An edit ended or cancelled before finds the row
+// still there, so nothing is saved twice.
+//
+// The same from 2.1.286 through 2.1.357.
+// ---------------------------------------------------------------------------
+const NAME_LEAVE_MARKER = "/*ccup:nameLeave*/";
+const NAME_LEAVE_END = "/*ccup:nameLeaveEnd*/";
+const NAME_LEAVE_FRAG_RE =
+  /\/\*ccup:nameLeave\*\/[\s\S]*?\/\*ccup:nameLeaveEnd\*\//g;
+const NAME_LIST_MARKER = "/*ccup:nameList*/";
+const NAME_LIST_END = "/*ccup:nameListEnd*/";
+const NAME_LIST_FRAG_RE =
+  /\/\*ccup:nameList\*\/[\s\S]*?\/\*ccup:nameListEnd\*\//g;
+const NAME_FILE = "webview/index.js";
+// The class-map keys of the boxes a session's name is edited in, the header's
+// and a list row's.
+const NAME_BOX_KEYS = ["titleInput", "sessionNameEditing"];
+// How far back from a mention of its isRenaming prop the row's function can
+// start.
+const NAME_ROW_REACH = 2000;
+
+// Ends an open name edit ahead of each switch. Compiled into the webview
+// bundle by toString, so it may use only its parameters and the page's
+// globals. It runs as the session manager is made and inside every switch,
+// so an error of its own must not get out.
+function ccupNameLeaveWeb(shown: any, boxes: string): void {
+  const g = globalThis as Record<string, any>;
+  // The session list view shows no session to leave.
+  if (g.IS_SESSION_LIST_ONLY === true) return;
+  // The box of an open edit is the page's focused element, even while the
+  // window is away, when the new look keeps the edit open for your return. A
+  // box gives up the focus with no event then, so it is told by hand, as the
+  // look itself does to end an edit it kept.
+  const end = (): void => {
+    const box = g.document.activeElement;
+    if (!box?.matches?.(boxes)) return;
+    let told = false;
+    const hear = (): void => {
+      told = true;
+    };
+    box.addEventListener("focusout", hear);
+    box.blur();
+    box.removeEventListener("focusout", hear);
+    if (!told)
+      box.dispatchEvent(new g.FocusEvent("focusout", { bubbles: true }));
+  };
+  const ahead = (signal: any, act: (next: any) => void): void => {
+    const own = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(signal),
+      "value",
+    )!;
+    Object.defineProperty(signal, "value", {
+      configurable: true,
+      get: own.get,
+      set(next: any) {
+        try {
+          act(next);
+        } catch {
+          g.__ccupFault?.("nameLeave", "error");
+        }
+        own.set!.call(signal, next);
+      },
+    });
+  };
+  const known = new WeakSet<object>();
+  try {
+    ahead(shown, (next) => {
+      if (next === shown.peek()) return;
+      end();
+      if (!next || known.has(next)) return;
+      known.add(next);
+      const id = next.sessionId;
+      ahead(id, (to) => {
+        const was = id.peek();
+        if (
+          to &&
+          was &&
+          to !== was &&
+          next === shown.peek() &&
+          !next.sessionIdIsHeuristic
+        )
+          end();
+      });
+    });
+  } catch {
+    g.__ccupFault?.("nameLeave", "dead");
+  }
+}
+
+// The session manager and the field that watches its session on screen, or
+// null.
+function nameLeaveFind(c: string): { unit: N; edit: Edit } | null {
+  const boxes = NAME_BOX_KEYS.map(
+    (key) => c.match(new RegExp(`${key}:"(${key}_[-\\w]+)"`))?.[1],
+  );
+  if (!boxes.every(Boolean)) return null;
+  const mgrs = unitsWith(
+    c,
+    "doListSessions(",
+    "class ",
+    isClass,
+    STAY_CLASS_REACH,
+  ).filter((k) => sdelMethod(k, "doListSessions"));
+  if (mgrs.length !== 1) return null;
+  // activeSession=<signal>(void 0);
+  const fields = (mgrs[0].body.body as N[]).filter(
+    (m) =>
+      m.type === "PropertyDefinition" &&
+      !m.computed &&
+      !m.static &&
+      idName(m.key) === "activeSession",
+  );
+  const made = fields[0]?.value;
+  if (
+    fields.length !== 1 ||
+    made?.type !== "CallExpression" ||
+    !idName(made.callee) ||
+    c[fields[0].end - 1] !== ";"
+  )
+    return null;
+  return {
+    unit: mgrs[0],
+    edit: {
+      pos: fields[0].end,
+      text:
+        `${NAME_LEAVE_MARKER}ccupNameLeave=(${ccupNameLeaveWeb.toString()})` +
+        `(this.activeSession,${JSON.stringify(boxes.map((b) => `.${b}`).join())});` +
+        NAME_LEAVE_END,
+    },
+  };
+}
+
+// What an arrow's body or a branch comes down to: past a block of one
+// statement, and past its return.
+function nameSole(n: N | null | undefined): N | null {
+  if (!n) return null;
+  if (n.type === "BlockStatement")
+    return n.body.length === 1 ? nameSole(n.body[0]) : null;
+  if (n.type === "ReturnStatement") return nameSole(n.argument);
+  return n.type === "ExpressionStatement" ? n.expression : n;
+}
+// `<a>&&<b>`.
+const nameAnd = (n: N | null | undefined): boolean =>
+  n?.type === "LogicalExpression" && n.operator === "&&";
+
+// The list's row and the cleanup for its edit, or null.
+function nameListFind(c: string): { unit: N; edit: Edit } | null {
+  const rows = unitsWith(
+    c,
+    "isRenaming:",
+    "function",
+    isFn,
+    NAME_ROW_REACH,
+  ).filter((k) => hasKeys(k.params[0], ["session", "isRenaming"]));
+  if (rows.length !== 1 || rows[0].body.type !== "BlockStatement") return null;
+  const row = rows[0];
+  const renaming = boundName(row.params[0], "isRenaming");
+  if (!renaming) return null;
+
+  // Each `<effect>(()=>{...},[...])` of the row's own.
+  const effects: { by: string; body: N | null; on: string; at: number }[] = [];
+  walkOwn(row, (n) => {
+    const by = n.type === "CallExpression" ? idName(n.callee) : null;
+    const [arrow, deps] = by ? (n.arguments as N[]) : [];
+    if (
+      by &&
+      n.arguments.length === 2 &&
+      arrow.type === "ArrowFunctionExpression" &&
+      !arrow.params.length &&
+      deps.type === "ArrayExpression"
+    )
+      effects.push({
+        by,
+        body: nameSole(arrow.body),
+        on: deps.elements.map(idName).join(),
+        at: n.start,
+      });
+  });
+
+  // ()=>{if(<renaming>&&<box>.current){let <el>=<box>.current;...
+  // <range>.selectNodeContents(<el>)...}},[<renaming>]
+  const begins = effects.flatMap(({ by, body, on, at }) => {
+    const t =
+      body?.type === "IfStatement" && !body.alternate ? body.test : null;
+    const box =
+      nameAnd(t) && memberProp(t.right) === "current"
+        ? idName(t.right.object)
+        : null;
+    if (
+      !box ||
+      on !== renaming ||
+      idName(t.left) !== renaming ||
+      body!.consequent.type !== "BlockStatement"
+    )
+      return [];
+    const first = body!.consequent.body[0];
+    const decl =
+      first?.type === "VariableDeclaration" && first.declarations.length === 1
+        ? first.declarations[0]
+        : null;
+    const el = idName(decl?.id);
+    if (!el || !isMember(decl.init, box, "current")) return [];
+    let picks = false;
+    walk(body!.consequent, (n) => {
+      if (
+        n.type === "CallExpression" &&
+        memberProp(n.callee) === "selectNodeContents" &&
+        idName(n.arguments[0]) === el
+      )
+        picks = true;
+    });
+    return picks ? [{ by, box, el, end: body!.consequent.end, at }] : [];
+  });
+  if (begins.length !== 1) return null;
+  const { by, box, el, end, at } = begins[0];
+
+  // ()=>()=>{<there>.current=!1},[], ahead of that effect, so that its
+  // cleanup runs first.
+  const theres = effects.flatMap((e) => {
+    const set =
+      e.by === by &&
+      !e.on &&
+      e.at < at &&
+      e.body?.type === "ArrowFunctionExpression"
+        ? nameSole(e.body.body)
+        : null;
+    const ref =
+      set?.type === "AssignmentExpression" &&
+      memberProp(set.left) === "current" &&
+      sfollowBool(set.right, false)
+        ? idName(set.left.object)
+        : null;
+    return ref ? [ref] : [];
+  });
+  if (theres.length !== 1) return null;
+  const there = theres[0];
+
+  // function <blur>(){...if(<renaming>&&<there>.current&&<box>.current)
+  // <finish>}, where <finish> reads the box once.
+  const saves = (row.body.body as N[]).flatMap((d) => {
+    const last =
+      d.type === "FunctionDeclaration" && !d.params.length
+        ? d.body.body.at(-1)
+        : null;
+    const t =
+      last?.type === "IfStatement" && !last.alternate ? last.test : null;
+    if (
+      !nameAnd(t) ||
+      !isMember(t.right, box, "current") ||
+      !nameAnd(t.left) ||
+      idName(t.left.left) !== renaming ||
+      !isMember(t.left.right, there, "current")
+    )
+      return [];
+    const finish = nameSole(last.consequent);
+    const reads: N[] = [];
+    if (finish)
+      walk(finish, (n) => {
+        if (isMember(n, box, "current")) reads.push(n);
+      });
+    return reads.length === 1
+      ? [
+          c.slice(finish!.start, reads[0].start) +
+            el +
+            c.slice(reads[0].end, finish!.end),
+        ]
+      : [];
+  });
+  if (saves.length !== 1) return null;
+  return {
+    unit: row,
+    edit: {
+      pos: end - 1,
+      text:
+        `${NAME_LIST_MARKER};return()=>{if(!${there}.current)try{${saves[0]}}` +
+        `catch{globalThis.__ccupFault?.("nameList","error")}}${NAME_LIST_END}`,
+    },
+  };
+}
+
+// The native webview bundle with each point's fragment in, or null when a
+// site is missing or the edit would not parse.
+const nameLeaveBuild = sdelMemo((native) => {
+  const site = nameLeaveFind(native);
+  if (!site) return null;
+  const out = applyEdits(native, [site.edit]);
+  return unitsReparse(out, [site.edit], [[site.unit, isClass]]) ? out : null;
+});
+const nameListBuild = sdelMemo((native) => {
+  const site = nameListFind(native);
+  if (!site) return null;
+  const out = applyEdits(native, [site.edit]);
+  return unitsReparse(out, [site.edit], [[site.unit, isFn]]) ? out : null;
+});
+
+// The webview bundle, patched or not, as an apply writes the two points into
+// it, or null when either's site is gone. scripts/repro's name-edits.mjs
+// serves this, so it runs exactly what the patcher writes and doubles as the
+// drift canary.
+export function nameEditsWebview(web: string): string | null {
+  const left = nameLeaveBuild(web.replace(NAME_LEAVE_FRAG_RE, ""));
+  return left && nameListBuild(left.replace(NAME_LIST_FRAG_RE, ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -16288,15 +16634,14 @@ export const stitchFrames = ccupStitchHost;
 // card is a button with its whole title in a hover tip and its state in the
 // accessible name, the strip is a toolbar (one tab stop, arrow keys between
 // its cards), and a press within the view keeps the focus where it was, as
-// the jump buttons do, except that a card opening another session here first
-// ends and saves an edit of the session's name in the header (see open).
-// Pressed while the focus is elsewhere (for instance, in an editor or the
-// terminal), a card brings it to the input box of the session it opens
-// here, and the card on screen to its own, as a pick in the Session history
-// dropdown leaves it. A session open in an editor tab gets that tab focused,
-// as ever. The session a card opens here shows the editor's selection as it
-// stands, as the session on screen does, rather than the one it last had or
-// none (see carry).
+// the jump buttons do, though the switch itself ends a name being edited in
+// the header (see nameLeave). Pressed while the focus is elsewhere (for
+// instance, in an editor or the terminal), a card brings it to the input
+// box of the session it opens here, and the card on screen to its own, as a
+// pick in the Session history dropdown leaves it. A session open in an editor tab
+// gets that tab focused, as ever. The session a card opens here shows the
+// editor's selection as it stands, as the session on screen does, rather
+// than the one it last had or none (see carry).
 //
 // The strip lives in the session body (sessionBody_<hash>), the flex column
 // holding the chat, which a session switch keeps: the chat inside it remounts
@@ -16316,11 +16661,9 @@ export const stitchFrames = ccupStitchHost;
 // input container class map entries. If any
 // is gone the point reports missing and the bundle stays native. Without the
 // input box's entry (messageInput) the card on screen shows no draft, while
-// the others still do; without the name box's (titleInput) a card that opens
-// another session loses a name being edited; without the manager's
-// listSessionsAfterInFlight (in every build from 2.1.286) a read for a
-// session just reported can join one in flight that began before it, and the
-// next read takes the session.
+// the others still do; without the manager's listSessionsAfterInFlight (in
+// every build from 2.1.286) a read for a session just reported can join one
+// in flight that began before it, and the next read takes the session.
 // ---------------------------------------------------------------------------
 const SCARD_MARKER = "/*ccup:scard*/";
 const SCARD_END = "/*ccup:scardEnd*/";
@@ -16445,7 +16788,6 @@ const SCARD_FEED_FIELDS = [
 interface ScardCfg {
   body: string; // the session body's class
   input: string; // the input box's class, or "" where the bundle has none
-  name: string; // the header's name box's class, or "" where it has none
   css: string;
   store: string;
   cap: number;
@@ -17327,13 +17669,6 @@ function ccupSessionCardsWeb(
   // at-mention, which focuses the input box (or the permission or question
   // card waiting there). A session open in an editor tab is left to that
   // tab, which the host focuses, and whose own view shows the selection.
-  //
-  // An edit of the session's name in the header is saved first. Its box
-  // keeps the focus through the press, and the header outlives the switch, so
-  // the box would stay open over the next session, and Claude Code drops an
-  // edit that ends with another session on screen than the one it began in.
-  // So the box gives the focus up ahead of the switch, which saves the edit
-  // as a click elsewhere in the view does.
   const open = (id: string): void => {
     const r = rows.find((x) => x.id === id);
     if (!r) return;
@@ -17348,7 +17683,6 @@ function ccupSessionCardsWeb(
       }
       if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) return;
       if (away) g.focus();
-      if (cfg.name) doc.querySelector("." + cfg.name)?.blur();
       carry(r.s);
       mgr.activeSession.value = r.s;
     } catch {
@@ -17739,7 +18073,6 @@ interface ScardSite {
   chat: string;
   body: string;
   input: string;
-  name: string;
 }
 function sessionCardsFind(c: string): ScardSite | null {
   const chat = c.match(JUMP_MSG_CHAT_HASH_RE)?.[1];
@@ -17808,10 +18141,8 @@ function sessionCardsFind(c: string): ScardSite | null {
   ).filter((k) => SCARD_FEED_FIELDS.every((f) => sdelField(k, f)));
   if (!feeds.length) return null;
 
-  // The input box, whose text the card on screen reads, and the header's box
-  // for the session's name, whose edit a switch saves; both optional.
+  // The input box, whose text the card on screen reads; optional.
   const input = c.match(/messageInput:"(messageInput_[-\w]+)"/)?.[1] ?? "";
-  const name = c.match(/titleInput:"(titleInput_[-\w]+)"/)?.[1] ?? "";
   return {
     unit: mgr,
     pos: ctor.value.body.end - 1,
@@ -17819,7 +18150,6 @@ function sessionCardsFind(c: string): ScardSite | null {
     chat,
     body,
     input,
-    name,
   };
 }
 
@@ -17845,7 +18175,6 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
     const cfg: ScardCfg = {
       body: site.body,
       input: site.input,
-      name: site.name,
       css: scardCss(site.chat, look),
       store: SCARD_STORE,
       cap: SCARD_STORE_CAP,
@@ -26157,6 +26486,22 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: SFOLLOW_FILE,
     frags: SFOLLOW_FRAG_RE,
     patch: selectionFollowsPatch,
+  },
+  {
+    kind: "inline",
+    id: "nameLeave",
+    label: "session name edits on a switch",
+    file: NAME_FILE,
+    frags: NAME_LEAVE_FRAG_RE,
+    patch: nameLeaveBuild,
+  },
+  {
+    kind: "inline",
+    id: "nameList",
+    label: "session name edits in the list",
+    file: NAME_FILE,
+    frags: NAME_LIST_FRAG_RE,
+    patch: nameListBuild,
   },
   {
     kind: "inline",

@@ -4,7 +4,8 @@
 
 - With `newLook.chatSessionCards` on, the three dots of a working session's card move as those of Claude Code's own working line do, instead of fading in and out.
 - With `chatSessionCards` or `newLook.chatSessionCards` on, a session that created or updated an artifact no longer shows as working once its turn has ended.
-- With `chatSessionCards` or `newLook.chatSessionCards` on, opening another session from its card while you edit the current session's name saves the name, instead of leaving it open above the other session and losing it.
+- Leaving a session while you edit its name, such as by a session card or the New Session button, saves the name and closes its box, instead of keeping the box open over the next session and losing the name (always applied).
+- A name you are editing in the Session history list is saved when the list closes, such as by a click outside it, instead of being lost (always applied).
 
 ## 1.9.3
 

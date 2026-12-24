@@ -18333,7 +18333,8 @@ export function sessionCardsLookWebview(
 //           New session button there stays wholly behind it. Where no header
 //           shows (the editor tab hides it), it keeps the top-right corner.
 //           In the new look it lines up with VS Code's title bar above the
-//           view instead (see findBarPlaceCss)
+//           view instead (see findBarPlaceCss). A view too narrow for one
+//           row of it gets two (see fit)
 //   options Match Case, Match Whole Word, and Use Regular Expression, toggles
 //           inside the input as in the editor's find widget: its codicon
 //           glyphs (read out of the font the bundle ships, see
@@ -19039,6 +19040,7 @@ function ccupFindBarWebview(): void {
     let nextB: any = null;
     let blockPrevB: any = null;
     let blockNextB: any = null;
+    let closeB: any = null;
     let ruler: any = null;
     // A match is four numbers in mm (start node index into snap.nodes,
     // start offset, end node index, end offset), never a live Range apiece:
@@ -19906,7 +19908,10 @@ function ccupFindBarWebview(): void {
       if (countText && countText.textContent !== txt)
         countText.textContent = txt;
       const sz = total.length > 4 ? total + " of " + total : "9999 of 9999";
-      if (countSize && countSize.textContent !== sz) countSize.textContent = sz;
+      if (countSize && countSize.textContent !== sz) {
+        countSize.textContent = sz;
+        fit();
+      }
       if (bar) {
         if (none) bar.setAttribute("data-none", "");
         else bar.removeAttribute("data-none");
@@ -19955,7 +19960,9 @@ function ccupFindBarWebview(): void {
     // floats over the scroller's end, or else the scroller's own end.
     const safeBand = (): number[] => {
       const vh = g.window.innerHeight || 0;
-      let topS = TOP;
+      // In two rows the bar reaches further down than TOP allows for.
+      const clear = Math.max(TOP, bar.getBoundingClientRect().bottom + GAP);
+      let topS = clear;
       let botS = vh - 16;
       let end = vh;
       const root = container();
@@ -20007,7 +20014,7 @@ function ccupFindBarWebview(): void {
         // no composer info: the viewport bottom bounds the band
       }
       if (botS - topS < 60) {
-        topS = TOP;
+        topS = clear;
         botS = vh - 16;
         end = open;
       }
@@ -21034,8 +21041,10 @@ function ccupFindBarWebview(): void {
     // header's content box) and overhanging the row's right end by as much
     // as above and below, so the New session button there sits wholly
     // behind the bar. With no header (the editor tab hides it), the
-    // stylesheet's top-right corner holds.
+    // stylesheet's top-right corner holds. Measured in one row, so in two the
+    // first keeps that place.
     const place = (): void => {
+      bar.removeAttribute("data-two");
       let top = "";
       let right = "";
       try {
@@ -21058,6 +21067,25 @@ function ccupFindBarWebview(): void {
       }
       if (bar.style.top !== top) bar.style.top = top;
       if (bar.style.right !== right) bar.style.right = right;
+      fit();
+    };
+    // One row for as long as it holds everything. Where the input and the
+    // buttons have no more width to give, as in VS Code's side bar at its
+    // default 300px, the count and the match buttons go to a row below
+    // (data-two, see findBarCssBuild). Measured, since the chat font and the
+    // count's length set the width a row takes. Only place() goes back to one
+    // row, so a count that outgrew it for a query's first letter does not
+    // switch the rows back and forth as the query is typed.
+    const fit = (): void => {
+      if (!isOpen() || bar.hasAttribute("data-two")) return;
+      const cs = g.getComputedStyle(bar);
+      const end =
+        bar.getBoundingClientRect().right -
+        (parseFloat(cs.borderRightWidth) || 0) -
+        (parseFloat(cs.paddingRight) || 0);
+      if (closeB.getBoundingClientRect().right > end + 0.5) {
+        bar.setAttribute("data-two", "");
+      }
     };
 
     const build = (): void => {
@@ -21111,14 +21139,19 @@ function ccupFindBarWebview(): void {
       blockNextB = mkBtn(CHEVS_UP, "Next Match Block", () => navBlock(1));
       blockNextB.classList.add("ccup-find-sep");
       blockPrevB = mkBtn(CHEVS_DN, "Previous Match Block", () => navBlock(-1));
-      const closeB = mkBtn(CROSS, "Close", () => closeBar());
+      closeB = mkBtn(CROSS, "Close", () => closeBar());
       closeB.classList.add("ccup-find-sep");
+      // What goes to the second row, in a box that one row lays out as if it
+      // were not there.
+      const steps = doc.createElement("div");
+      steps.className = "ccup-find-steps";
+      steps.appendChild(count);
+      steps.appendChild(nextB);
+      steps.appendChild(prevB);
+      steps.appendChild(blockNextB);
+      steps.appendChild(blockPrevB);
       bar.appendChild(field);
-      bar.appendChild(count);
-      bar.appendChild(nextB);
-      bar.appendChild(prevB);
-      bar.appendChild(blockNextB);
-      bar.appendChild(blockPrevB);
+      bar.appendChild(steps);
       bar.appendChild(closeB);
       bar.appendChild(msg);
       doc.body.appendChild(bar);
@@ -21696,6 +21729,7 @@ function findBarCssBuild(
     `.ccup-find-bar button[data-off]${HOVER}{background:transparent}` +
     ".ccup-find-bar svg{display:block;width:16px;height:16px}" +
     ".ccup-find-bar .ccup-find-sep{margin-left:4px}" +
+    ".ccup-find-steps{display:contents}" +
     // The toggles a little wider and further apart than the editor's 20px
     // squares 2px apart, so a full-width glyph (whole word's bracket) keeps
     // some room inside its checked box and the three read apart.
@@ -21706,6 +21740,22 @@ function findBarCssBuild(
     ".ccup-find-msg{display:none;position:absolute;top:calc(100% + 2px);box-sizing:border-box;padding:4px 6px;border:1px solid var(--vscode-inputValidation-errorBorder,#be1100);background:var(--vscode-inputValidation-errorBackground,#5a1d1d);color:var(--vscode-inputValidation-errorForeground,inherit);line-height:1.4;white-space:normal;overflow-wrap:anywhere;pointer-events:none}" +
     ".ccup-find-bar[data-err] .ccup-find-msg{display:block}" +
     ".ccup-find-ruler{position:fixed;display:none;width:5px;border-radius:5px;background:var(--vscode-editor-findMatchBackground,var(--vscode-editor-findMatchHighlightBackground,rgba(234,92,0,.8)));z-index:1199;pointer-events:none}" +
+    // Two rows, where one runs past the view (the engine's fit): the input
+    // and the close button, the latter where one row has it, over the count
+    // and the match buttons. The count starts under the query and needs no
+    // room kept for longer ones, with nothing after it to push along, and the
+    // buttons stand under the option toggles, in their columns. The row is
+    // 18px tall right under the input, so the bar ends short of the text of a
+    // prompt pinned below it. In a yet narrower view the buttons give up
+    // width first, as in one row, and then the count is cut short.
+    ".ccup-find-bar[data-open][data-two]{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:0;left:4px;max-width:none;padding-bottom:2px}" +
+    ".ccup-find-bar[data-two] .ccup-find-field{min-width:0}" +
+    ".ccup-find-bar[data-two] button[aria-label=Close]{grid-area:1/2}" +
+    ".ccup-find-bar[data-two] .ccup-find-steps{grid-area:2/1;display:flex;align-items:center;gap:4px;min-width:0;padding:0 3px 0 7px}" +
+    ".ccup-find-bar[data-two] .ccup-find-steps button{flex-shrink:1000;height:18px;margin-left:0}" +
+    ".ccup-find-bar[data-two] .ccup-find-count{flex:1 1 auto;align-items:flex-start;min-width:0}" +
+    ".ccup-find-bar[data-two] .ccup-find-count span{max-width:100%;overflow:hidden;text-overflow:ellipsis}" +
+    ".ccup-find-bar[data-two] .ccup-find-count-size{display:none}" +
     (settingsLook === "new" ? findBarPlaceCss(modern) : "")
   );
 }
@@ -21725,12 +21775,14 @@ function findBarCssBuild(
 // side bar, hence a bar 30px tall instead of 34px. Under the modern UI that
 // leaves the close button 16px of width, still 30px from its neighbor, and in
 // a narrow view, where the bar's other buttons give up width, it keeps its own,
-// so it stays on the line.
+// so it stays on the line. In two rows the bar is 46px tall, over the top edge
+// of that prompt's bubble and clear of its text.
 function findBarPlaceCss(modern: boolean): string {
   const right = modern ? 3 : 5;
   return (
     `.ccup-find-bar{top:4px;right:${right}px;box-sizing:border-box;max-width:calc(100vw - ${right + 4}px);padding:2px${modern ? "" : " 6px"}}` +
-    `.ccup-find-bar button[aria-label=Close]{flex:none${modern ? ";width:16px;margin-left:7px" : ""}}`
+    `.ccup-find-bar button[aria-label=Close]{flex:none${modern ? ";width:16px;margin-left:7px" : ""}}` +
+    ".ccup-find-bar[data-open][data-two]{padding-bottom:0}"
   );
 }
 

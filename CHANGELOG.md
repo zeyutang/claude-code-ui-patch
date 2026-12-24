@@ -3,6 +3,7 @@
 ## Unreleased
 
 - In the new look, the find bar (`newLook.chatFindBar`) sits a little below the title bar instead of touching it, and its close button lines up with the side bar's own.
+- In a narrow view, such as the side bar at its default width, the find bar (`chatFindBar`, `newLook.chatFindBar`) moves its counter and match buttons to a second row, instead of running past the right edge with its close button.
 - With `newLook.chatSessionCards` on, the three dots of a working session's card move as those of Claude Code's own working line do, instead of fading in and out.
 - With `chatSessionCards` or `newLook.chatSessionCards` on, a session that created or updated an artifact no longer shows as working once its turn has ended.
 - Only `Enter` saves a session's name you are editing, in the chat's header or in the session list: a click elsewhere discards the edit, as `Escape` does, instead of saving it (always applied).

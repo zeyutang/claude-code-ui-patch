@@ -12,6 +12,17 @@
 //            in the classic layout), 4px of room above it, as much below it
 //            down to a pinned prompt, and room at both edges of a view too
 //            narrow for its full width
+//   rows     where one row no longer fits, and only there, the bar takes two
+//            in both looks. At 300px, VS Code's default for a side bar: every
+//            button inside the bar and taking a real press, the close button
+//            and the bar's top where a wide view has them, room for a query,
+//            the count under it, the match buttons under the toggles, an
+//            invalid pattern's message below both rows, and in a side bar a
+//            pinned prompt's letters clear of the bar. At 170px, the
+//            narrowest side bar VS Code allows, the buttons still inside. A
+//            count too long for one row takes the second as well and keeps it
+//            while the query changes, and a step brings a match out from
+//            behind the second row
 //   toggles  Match Case, Match Whole Word and Use Regular Expression sit
 //            inside the input box as unchecked checkboxes whose codicon
 //            glyphs paint under the webview's content security policy (which
@@ -82,10 +93,14 @@ const REPLY = [
   "Literal a.b(c) here.",
 ].join("\n\n");
 
-// The new look's pass adds lines enough to scroll by, for its prompt to pin.
+// Lines enough to scroll by, for the prompt to pin.
 const MORE = Array.from({ length: 40 }, (_, i) => `More line ${i}.`);
 
-function transcript(reply = REPLY) {
+// ?rows=1 serves a reply with those lines and no prompt, so that nothing pins
+// over them, and with a letter found often enough for a count of five digits.
+const OFTEN = 10001;
+
+function transcript(reply = REPLY, prompted = true) {
   const now = Date.now();
   const base = (type, n) => ({
     type,
@@ -114,14 +129,15 @@ function transcript(reply = REPLY) {
         usage: { input_tokens: 1, output_tokens: 1 },
       },
     },
-  ];
+  ].slice(prompted ? 0 : 1);
 }
 
 // The stub host, as in find-typing.mjs, under the content security policy
 // Claude Code gives its webview, the stub's origin standing in for the
 // webview's source: no font loads from a data: URI, and no fetch at all.
 // ?editor=1 boots the editor tab's layout, whose header renders empty and
-// hidden in the old look.
+// hidden in the old look. The chat font is the one Claude Code's host writes
+// for chat.fontFamily's default, since the count's width comes from it.
 const NONCE = "ccupfindoptions";
 const CSP =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
@@ -129,12 +145,14 @@ const CSP =
 const page = (
   look,
   editor,
+  rows,
 ) => `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <link rel="stylesheet" href="/wv/${look === "new" ? "newLook.css" : "index.css"}">
 <style>
 :root{--vscode-editor-font-family:monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-font-family:system-ui;--vscode-font-size:13px;
+--vscode-chat-font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Roboto',sans-serif;
 --vscode-foreground:#cccccc;--vscode-sideBar-background:#181818;color-scheme:dark;
 --vscode-inputOption-activeBorder:#2488db;--vscode-inputOption-activeBackground:rgba(36,137,219,.51);
 --vscode-inputOption-activeForeground:#ffffff;--vscode-inputOption-hoverBackground:rgba(90,93,94,.5);
@@ -143,7 +161,7 @@ body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
 </style></head><body class="vscode-dark"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
-<script nonce="${NONCE}" src="/messages.js"></script>
+<script nonce="${NONCE}" src="/messages.js${rows ? "?rows=1" : ""}"></script>
 <script nonce="${NONCE}">
 window.IS_SIDEBAR = ${!editor}; window.IS_FULL_EDITOR = ${editor}; window.IS_SESSION_LIST_ONLY = false;
 const R = "${R}", NOW = Date.now();
@@ -231,6 +249,50 @@ const PROBES = `(() => {
       const t = document.querySelector(".ccup-find-tip");
       return t && getComputedStyle(t).display !== "none" ? t.textContent : "";
     },
+    // The bar's parts, each button with whether it is inside the bar and the
+    // view with nothing over its center, and how far the last one runs past
+    // the row's end.
+    rows() {
+      const bar = __fo.bar(), b = box(bar), cs = getComputedStyle(bar);
+      const vw = document.documentElement.clientWidth;
+      const btns = [...bar.querySelectorAll("button")].map((e) => {
+        const r = box(e), x = r.l + r.w / 2, hit = document.elementFromPoint(x, r.t + r.h / 2);
+        return { ...r, x, label: e.getAttribute("aria-label"), opt: !!e.dataset.opt,
+          ok: r.l >= Math.max(b.l, 0) && r.r <= Math.min(b.r, vw) && r.t >= b.t && r.b <= b.b && !!hit && e.contains(hit) };
+      });
+      const close = btns.find((e) => e.label === "Close");
+      const opts = btns.filter((e) => e.opt), steps = btns.filter((e) => !e.opt && e !== close);
+      const i = box(__fo.input()), c = bar.querySelector(".ccup-find-count span");
+      const msg = document.querySelector(".ccup-find-msg"), f = box(__fo.field());
+      return { bar: b, tall: b.h, line: vw - close.x, two: steps[0].t > close.t + close.h / 2,
+        over: close.r - (b.r - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight)),
+        room: i.w - 12, out: btns.filter((e) => !e.ok).map((e) => e.label),
+        under: steps.map((e, k) => e.x - opts[k].x), count: box(c).l - i.l - 6, cut: c.scrollWidth > c.clientWidth,
+        msg: getComputedStyle(msg).display === "none" ? null
+          : { below: box(msg).t - b.b, left: box(msg).l - f.l, wider: box(msg).w - f.w } };
+    },
+    // The top of the prompt's letters as it shows, scrolled into the reply: its
+    // text's box less the room its font keeps above a capital.
+    pinned() {
+      const g = document.createElement("canvas").getContext("2d");
+      for (const m of document.querySelectorAll('[class*="userMessage_"]')) {
+        const w = document.createTreeWalker(m, 4), r = document.createRange();
+        for (let n; (n = w.nextNode()); ) {
+          r.selectNodeContents(n);
+          const b = r.getBoundingClientRect(), cs = getComputedStyle(n.parentElement);
+          if (!n.data.startsWith("Turn 1") || b.height < 5 || b.top > 120) continue;
+          g.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+          const t = g.measureText("T");
+          return b.top + t.fontBoundingBoxAscent - t.actualBoundingBoxAscent;
+        }
+      }
+      return null;
+    },
+    // The active match's top.
+    top() {
+      for (const r of CSS.highlights.get("ccup-find-active") || []) return r.getBoundingClientRect().top;
+      return null;
+    },
     // The paragraph holding text t, for a selection.
     para: (t) => [...document.querySelectorAll('[class*="messagesContainer_"] p')]
       .find((p) => p.textContent.includes(t)),
@@ -303,10 +365,13 @@ export async function run(ctx) {
         })
         .end(js ? built.js : built.css);
     } else if (url.pathname === "/messages.js") {
-      const reply = look === "new" ? [REPLY, ...MORE].join("\n\n") : REPLY;
+      const rows = url.searchParams.has("rows");
+      const parts = [REPLY, ...MORE];
+      if (rows) parts.push("q ".repeat(OFTEN));
+      const messages = transcript(parts.join("\n\n"), !rows);
       res
         .writeHead(200, { "content-type": TYPES[".js"] })
-        .end(`window.MESSAGES = ${JSON.stringify(transcript(reply))};`);
+        .end(`window.MESSAGES = ${JSON.stringify(messages)};`);
     } else if (url.pathname.startsWith("/wv/")) {
       // Read before writing the head: a bundle dir without its fonts must
       // answer 404, not throw on headers already sent.
@@ -326,7 +391,13 @@ export async function run(ctx) {
     } else {
       res
         .writeHead(200, { "content-type": "text/html" })
-        .end(page(look, url.searchParams.get("editor") === "1"));
+        .end(
+          page(
+            look,
+            url.searchParams.get("editor") === "1",
+            url.searchParams.has("rows"),
+          ),
+        );
     }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -422,6 +493,169 @@ export async function run(ctx) {
       const on = (await ev(`__fo.checked("${k}")`)) === "true";
       if (on !== !!want[k]) await flip(k);
     }
+  };
+  const near = (a, b) => a !== null && Math.abs(a - b) < 0.6;
+  const press = async (label) => {
+    await click(
+      center(
+        await ev(
+          `__fo.box(document.querySelector('.ccup-find-bar button[aria-label="${label}"]'))`,
+        ),
+      ),
+    );
+    await mouse("mouseMoved", { x: 150, y: 400 });
+    await ctx.sleep(150);
+  };
+  // The view at a width, once the bar has taken the resize.
+  const metrics = async (width) => {
+    await ctx.cdp("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: ctx.viewport.height,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await ctx.sleep(120);
+  };
+  const isOpen = `!!document.querySelector(".ccup-find-bar[data-open]")`;
+  // rows, in the open bar of whatever page is up: tall is the bar's height in
+  // two rows, and side a side bar, which can be narrower than an editor tab.
+  // Returns the narrowest view that one row fits.
+  const rows = async (at, tall, side) => {
+    const wide = await ev("__fo.rows()");
+    await metrics(300);
+    await query("zeta");
+    const n = await ev("__fo.rows()");
+    check(
+      `${at}: at 300px every button is inside the bar and the view, with nothing over it`,
+      n.two && n.out.length === 0 && n.bar.l >= 0 && !n.cut,
+      J(n),
+    );
+    check(
+      `${at}: at 300px the close button and the bar's top stay where a wide view has them`,
+      !wide.two && near(n.line, wide.line) && near(n.bar.t, wide.bar.t),
+      `line ${n.line} and ${wide.line}, top ${n.bar.t} and ${wide.bar.t}`,
+    );
+    check(
+      `${at}: at 300px the input has room for a query, the count is under it, and the match buttons are under the toggles`,
+      n.room >= 100 && near(n.count, 0) && n.under.every((d) => near(d, 0)),
+      J({ room: n.room, count: n.count, under: n.under }),
+    );
+    check(`${at}: two rows are ${tall}px tall`, near(n.tall, tall), n.tall);
+    await press("Next Match");
+    const next = await ev("__fo.count()");
+    await press("Previous Match");
+    const prev = await ev("__fo.count()");
+    check(
+      `${at}: at 300px the match buttons step`,
+      next === "2 of 9" && prev === "1 of 9",
+      `${next}, ${prev}`,
+    );
+    await ctx.shot(`find-options-rows-${at.replace(/\W+/g, "-")}`);
+    await setOpts({ r: 1 });
+    await query("(zeta");
+    const m = (await ev("__fo.rows()")).msg;
+    check(
+      `${at}: at 300px an invalid pattern's error shows below both rows, at the input box's width`,
+      !!m && m.below > 0 && near(m.left, 0) && near(m.wider, 0),
+      J(m),
+    );
+    await setOpts({});
+    if (side) {
+      await ev(
+        `document.querySelector('[class*="messagesContainer_"]').scrollTop = 400`,
+      );
+      await ctx.sleep(300);
+      const letters = await ev("__fo.pinned()");
+      check(
+        `${at}: at 300px a pinned prompt's letters are clear of the bar`,
+        letters !== null && letters >= n.bar.b,
+        `the letters from ${letters}, the bar down to ${n.bar.b}`,
+      );
+      await metrics(170);
+      const s = await ev("__fo.rows()");
+      check(
+        `${at}: at 170px every button is still inside the bar and the view`,
+        s.two && s.out.length === 0 && near(s.line, wide.line),
+        J(s),
+      );
+    }
+    // One row down to the narrowest view it fits, and two from there.
+    let [two, one] = [300, ctx.viewport.width];
+    while (one - two > 1) {
+      const w = (one + two) >> 1;
+      await metrics(w);
+      if ((await ev("__fo.rows()")).two) two = w;
+      else one = w;
+    }
+    await metrics(one);
+    const fits = await ev("__fo.rows()");
+    await metrics(two);
+    const past = await ev(`(() => {
+      __fo.bar().removeAttribute("data-two");
+      return __fo.rows();
+    })()`);
+    check(
+      `${at}: one row wherever it fits, down to ${one}px`,
+      fits.over < 0.6 && fits.out.length === 0 && past.over > 0.5,
+      `past the row's end by ${fits.over} at ${one}px, and by ${past.over} at ${two}px`,
+    );
+    await metrics(300);
+    await press("Close");
+    check(
+      `${at}: at 300px the close button closes the bar`,
+      !(await ev(isOpen)),
+    );
+    await metrics(ctx.viewport.width);
+    await openChord();
+    await ctx.sleep(250);
+    return one;
+  };
+  // rows, on the page with no prompt and a frequent letter, in a view one row
+  // just fits.
+  const long = async (at, fits) => {
+    if (!check(`${at}: a long count: mounts`, await boot(`${base}?rows=1`)))
+      return;
+    await metrics(fits + 2);
+    await openChord();
+    await query("zeta");
+    const few = await ev("__fo.rows()");
+    await query("q");
+    const many = await ev("__fo.rows()");
+    const says = await ev("__fo.count()");
+    check(
+      `${at}: a count too long for one row takes a second`,
+      !few.two && many.two && many.out.length === 0 && !many.cut,
+      `${says}, ${J(many)}`,
+    );
+    await query("zeta");
+    const after = await ev("__fo.rows()");
+    await metrics(fits + 3);
+    const again = await ev("__fo.rows()");
+    check(
+      `${at}: and keeps it while the query changes, until the view is resized`,
+      after.two && !again.two,
+      `two rows ${after.two}, then ${again.two}`,
+    );
+    // The line a step goes to, its text's top just behind the second row's
+    // foot.
+    await metrics(300);
+    await query("More line");
+    const from = await ev(`(() => {
+      const s = document.querySelector('[class*="messagesContainer_"]'), r = document.createRange();
+      r.selectNodeContents([...s.querySelectorAll("p")].find((e) => e.textContent === "More line 38."));
+      const bar = __fo.box(__fo.bar()).b;
+      s.scrollTop += r.getBoundingClientRect().top - bar + 1;
+      return { line: r.getBoundingClientRect().top, bar };
+    })()`);
+    await press("Next Match");
+    await ctx.sleep(200);
+    const to = await ev("__fo.top()");
+    check(
+      `${at}: a step brings its match out from behind the second row`,
+      from.line < from.bar && to >= from.bar,
+      J({ ...from, to, count: await ev("__fo.count()") }),
+    );
+    await metrics(ctx.viewport.width);
   };
   const boot = async (url) => {
     await ctx.navigate(url);
@@ -764,6 +998,8 @@ export async function run(ctx) {
         J(["true", "false", "true"]),
       J(await ev(`["c", "w", "r"].map(__fo.checked)`)),
     );
+    await setOpts({});
+    const oldFits = await rows("old look, side bar", 50, true);
     await ev(`localStorage.removeItem("ccup-find-options")`);
 
     // place: the editor tab, whose header is empty and hidden.
@@ -784,6 +1020,8 @@ export async function run(ctx) {
       J(q),
     );
     await ctx.shot("find-options-editor");
+    await rows("old look, editor tab", 50, false);
+    await long("old look", oldFits);
 
     // place, the new look: by VS Code's title bar above the view, whose last
     // button's center line runs 14px in from the view's right edge under the
@@ -798,7 +1036,6 @@ export async function run(ctx) {
         return { above: b.t, tall: b.h, left: b.l, right: vw - b.r, line: vw - x.l - x.w / 2,
           inside: x.l >= b.l && x.r <= b.r - 1, below: tops.length ? Math.min(...tops) - b.b : null };
       })()`);
-    const near = (a, b) => a !== null && Math.abs(a - b) < 0.6;
     for (const layout of layouts) {
       form = layout;
       const line = layout === "modern" ? 14 : 23;
@@ -843,15 +1080,7 @@ export async function run(ctx) {
         }
         await ctx.shot(`find-options-new-${layout}-${where.replace(" ", "-")}`);
         if (where !== "side bar") continue;
-        const metrics = (width) =>
-          ctx.cdp("Emulation.setDeviceMetricsOverride", {
-            width,
-            height: ctx.viewport.height,
-            deviceScaleFactor: 2,
-            mobile: false,
-          });
         await metrics(440);
-        await ctx.sleep(300);
         const n = await spot();
         check(
           `${at}: a view too narrow for the whole bar keeps room at both its edges`,
@@ -859,6 +1088,8 @@ export async function run(ctx) {
           J(n),
         );
         await metrics(ctx.viewport.width);
+        const fits = await rows(at, 46, true);
+        if (layout === "modern") await long("new look", fits);
       }
     }
   } finally {

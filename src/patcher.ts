@@ -16288,13 +16288,15 @@ export const stitchFrames = ccupStitchHost;
 // card is a button with its whole title in a hover tip and its state in the
 // accessible name, the strip is a toolbar (one tab stop, arrow keys between
 // its cards), and a press within the view keeps the focus where it was, as
-// the jump buttons do. Pressed while the focus is elsewhere (for instance,
-// in an editor or the terminal), a card brings it to the input box of the
-// session it opens here, and the card on screen to its own, as a pick in
-// the Session history dropdown leaves it. A session open in an editor tab
-// gets that tab focused, as ever. The session a card opens here shows the
-// editor's selection as it stands, as the session on screen does, rather
-// than the one it last had or none (see carry).
+// the jump buttons do, except that a card opening another session here first
+// ends and saves an edit of the session's name in the header (see open).
+// Pressed while the focus is elsewhere (for instance, in an editor or the
+// terminal), a card brings it to the input box of the session it opens
+// here, and the card on screen to its own, as a pick in the Session history
+// dropdown leaves it. A session open in an editor tab gets that tab focused,
+// as ever. The session a card opens here shows the editor's selection as it
+// stands, as the session on screen does, rather than the one it last had or
+// none (see carry).
 //
 // The strip lives in the session body (sessionBody_<hash>), the flex column
 // holding the chat, which a session switch keeps: the chat inside it remounts
@@ -16314,9 +16316,11 @@ export const stitchFrames = ccupStitchHost;
 // input container class map entries. If any
 // is gone the point reports missing and the bundle stays native. Without the
 // input box's entry (messageInput) the card on screen shows no draft, while
-// the others still do; without the manager's listSessionsAfterInFlight (in
-// every build from 2.1.286) a read for a session just reported can join one
-// in flight that began before it, and the next read takes the session.
+// the others still do; without the name box's (titleInput) a card that opens
+// another session loses a name being edited; without the manager's
+// listSessionsAfterInFlight (in every build from 2.1.286) a read for a
+// session just reported can join one in flight that began before it, and the
+// next read takes the session.
 // ---------------------------------------------------------------------------
 const SCARD_MARKER = "/*ccup:scard*/";
 const SCARD_END = "/*ccup:scardEnd*/";
@@ -16441,6 +16445,7 @@ const SCARD_FEED_FIELDS = [
 interface ScardCfg {
   body: string; // the session body's class
   input: string; // the input box's class, or "" where the bundle has none
+  name: string; // the header's name box's class, or "" where it has none
   css: string;
   store: string;
   cap: number;
@@ -17322,6 +17327,13 @@ function ccupSessionCardsWeb(
   // at-mention, which focuses the input box (or the permission or question
   // card waiting there). A session open in an editor tab is left to that
   // tab, which the host focuses, and whose own view shows the selection.
+  //
+  // An edit of the session's name in the header is saved first. Its box
+  // keeps the focus through the press, and the header outlives the switch, so
+  // the box would stay open over the next session, and Claude Code drops an
+  // edit that ends with another session on screen than the one it began in.
+  // So the box gives the focus up ahead of the switch, which saves the edit
+  // as a click elsewhere in the view does.
   const open = (id: string): void => {
     const r = rows.find((x) => x.id === id);
     if (!r) return;
@@ -17336,6 +17348,7 @@ function ccupSessionCardsWeb(
       }
       if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) return;
       if (away) g.focus();
+      if (cfg.name) doc.querySelector("." + cfg.name)?.blur();
       carry(r.s);
       mgr.activeSession.value = r.s;
     } catch {
@@ -17726,6 +17739,7 @@ interface ScardSite {
   chat: string;
   body: string;
   input: string;
+  name: string;
 }
 function sessionCardsFind(c: string): ScardSite | null {
   const chat = c.match(JUMP_MSG_CHAT_HASH_RE)?.[1];
@@ -17794,8 +17808,10 @@ function sessionCardsFind(c: string): ScardSite | null {
   ).filter((k) => SCARD_FEED_FIELDS.every((f) => sdelField(k, f)));
   if (!feeds.length) return null;
 
-  // The input box, whose text the card on screen reads; optional.
+  // The input box, whose text the card on screen reads, and the header's box
+  // for the session's name, whose edit a switch saves; both optional.
   const input = c.match(/messageInput:"(messageInput_[-\w]+)"/)?.[1] ?? "";
+  const name = c.match(/titleInput:"(titleInput_[-\w]+)"/)?.[1] ?? "";
   return {
     unit: mgr,
     pos: ctor.value.body.end - 1,
@@ -17803,6 +17819,7 @@ function sessionCardsFind(c: string): ScardSite | null {
     chat,
     body,
     input,
+    name,
   };
 }
 
@@ -17828,6 +17845,7 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
     const cfg: ScardCfg = {
       body: site.body,
       input: site.input,
+      name: site.name,
       css: scardCss(site.chat, look),
       store: SCARD_STORE,
       cap: SCARD_STORE_CAP,

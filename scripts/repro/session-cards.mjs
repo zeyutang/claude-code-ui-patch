@@ -148,7 +148,14 @@
 //             screen to its own, while a session open in an editor tab is
 //             left to that tab; within the view a press still leaves the
 //             focus to Claude Code (the input box of the session it opens,
-//             or a text box of the view's own that holds it)
+//             or a text box of the view's own that holds it, other than the
+//             header's, see name)
+//   name      with the session's name being edited in the header, a card
+//             that opens another session saves the edit to the session it was
+//             typed for, the header then showing the name of the one opened,
+//             whose input box takes the focus, in both looks; the card on
+//             screen leaves the edit open, and a name left as it was is
+//             saved nowhere
 //   selection the session a card opens shows the editor's selection as it
 //             stands (lines, or a caret's file by name), as the session on
 //             screen does, rather than the one it last had or none; one
@@ -433,7 +440,7 @@ window.acquireVsCodeApi = () => ({
     if (!msg || msg.type !== "request") return;
     const r = msg.request;
     window.__sent.push({ type: "request:" + r.type, sessionId: r.sessionId, entryPoint: r.entryPoint,
-      message: r.message });
+      message: r.message, title: r.title });
     let resp = {};
     // A request a host still running its pre-patch code would not know.
     if (window.__unknown.includes(r.type)) resp = { type: "error", error: "Unknown request type." };
@@ -3686,6 +3693,71 @@ export async function run(ctx) {
       JSON.stringify({ card: viaCard.posted, list: viaList.posted }),
     );
 
+    // Name: a press leaves the focus in the header's box for the session's
+    // name, and the header outlives a switch, so an edit there would stay
+    // open over the next session and then be dropped. A card that opens
+    // another session has it saved first, to the session it was typed for;
+    // the card on screen leaves it open; and a name left as it was goes
+    // nowhere, as natively.
+    const NAME = `.${cls("titleInput")}`;
+    const editName = async (text) => {
+      const at = await box(q(TITLE));
+      if (!at) return false;
+      await click(center(at));
+      const open = await until(`document.activeElement===${q(NAME)}`, 2000);
+      if (open && text) await ctx.insertText(text);
+      return !!open;
+    };
+    const header = async () => ({
+      ...(await json(
+        `(function(){var n=${q(NAME)},t=${q(TITLE)},a=document.activeElement;return{box:n&&n.value,name:t&&t.textContent,` +
+          `on:a===${q(INPUT)}?"input":n&&a===n?"box":a&&a.tagName,card:${cardEl("A")}.lastChild.textContent}})()`,
+      )),
+      saved: (await sent())
+        .filter((m) => m.type === "request:rename_session")
+        .map((m) => `${LETTER[m.sessionId]}: ${m.title}`)
+        .join(),
+    });
+    const names = async (group, query) => {
+      const NEW = "A name typed for A";
+      await ctx.navigate(base + "__fresh");
+      const up = !!(await boot(query));
+      await ctx.sleep(400);
+      const typed = await editName(NEW);
+      await clickCard("A");
+      await ctx.sleep(300);
+      const n1 = await header();
+      check(
+        `${group}: the card on screen leaves a name being edited open, the focus in its box`,
+        up && typed && n1.box === NEW && n1.on === "box" && !n1.saved,
+        JSON.stringify({ up, typed, ...n1 }),
+      );
+      await go("B");
+      const n2 = await header();
+      check(
+        `${group}: a card that opens another session saves the name to the session it was typed for, the header and the focus going to the one it opens`,
+        n2.saved === `A: ${NEW}` &&
+          n2.card === NEW &&
+          n2.box === null &&
+          n2.name === TITLES.B &&
+          n2.on === "input",
+        JSON.stringify(n2),
+      );
+      const opened = await editName();
+      await go("D");
+      const n3 = await header();
+      check(
+        `${group}: a name left as it was is saved nowhere`,
+        opened &&
+          n3.saved === n2.saved &&
+          n3.box === null &&
+          n3.name === TITLES.D &&
+          n3.on === "input",
+        JSON.stringify({ opened, ...n3 }),
+      );
+    };
+    await names("name", "");
+
     // Editor tab: no strip at all.
     await ctx.navigate(base + "?editor=1");
     const tab = await until(`!!${q(INPUT)}`);
@@ -4105,6 +4177,9 @@ export async function run(ctx) {
           amL.other,
         JSON.stringify(amL),
       );
+      // A name being edited, as in the old look, though the new look holds an
+      // edit open where the window loses the focus.
+      await names("look", "?look=new");
       await fetch(base + "__look/line");
     }
   } finally {

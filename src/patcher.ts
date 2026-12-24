@@ -17988,12 +17988,20 @@ export const SCARD_LOOK_KEYS = [
 function scardLook(): ScardLook {
   try {
     const c = vscode.workspace.getConfiguration();
-    const modern = c.get<boolean>("workbench.experimental.modernUI") === true;
-    return modern && c.get<string>("window.density.layout") !== "compact"
+    return modernUI() && c.get<string>("window.density.layout") !== "compact"
       ? "seamless"
       : "line";
   } catch {
     return "line"; // outside VS Code: the repro scenarios pass a look
+  }
+}
+// Whether VS Code draws its modern UI, false outside VS Code.
+function modernUI(): boolean {
+  try {
+    const c = vscode.workspace.getConfiguration();
+    return c.get<boolean>("workbench.experimental.modernUI") === true;
+  } catch {
+    return false;
   }
 }
 
@@ -18323,7 +18331,9 @@ export function sessionCardsLookWebview(
 //           end of the chat header, centered on the header's button row and
 //           overhanging the row's end by as much as above and below, so the
 //           New session button there stays wholly behind it. Where no header
-//           shows (the editor tab hides it), it keeps the top-right corner
+//           shows (the editor tab hides it), it keeps the top-right corner.
+//           In the new look it lines up with VS Code's title bar above the
+//           view instead (see findBarPlaceCss)
 //   options Match Case, Match Whole Word, and Use Regular Expression, toggles
 //           inside the input as in the editor's find widget: its codicon
 //           glyphs (read out of the font the bundle ships, see
@@ -21546,9 +21556,13 @@ function findBarCfgBuild(c: string): string | undefined {
   for (const m of c.matchAll(FINDBAR_NOTE_RE)) {
     if (!note.includes(m[2])) note.push(m[2]);
   }
-  // The chat header, whose right end the bar covers, named by the hash its
-  // module's headerSpacer key carries; "" keeps the bar in its corner.
-  const hs = c.match(/headerSpacer:"headerSpacer_([-\w]+)"/)?.[1];
+  // The chat header, whose right end the bar covers in the old look, named by
+  // the hash its module's headerSpacer key carries; "" leaves the bar where
+  // the stylesheet puts it, as in the new look (see findBarPlaceCss).
+  const hs =
+    settingsLook === "old"
+      ? c.match(/headerSpacer:"headerSpacer_([-\w]+)"/)?.[1]
+      : undefined;
   const head = hs && c.includes(`header:"header_${hs}"`) ? `header_${hs}` : "";
   // The hash the classes of the module that cuts a long prompt short share
   // (its container, its collapsed content box, and its Show more button),
@@ -21643,7 +21657,11 @@ function findBarSet(c: string, on: boolean): string {
 // painted in the toggle's color through masks of the glyphs read out of the
 // bundle's codicon font (codiconGlyphSvgs), or text look-alikes when there is
 // no font to read.
-function findBarCssBuild(css: string, bytes?: BytesReader): string | undefined {
+function findBarCssBuild(
+  css: string,
+  bytes?: BytesReader,
+  modern = modernUI(),
+): string | undefined {
   if (!FINDBAR_CSS_ANCHOR_RE.test(css)) return undefined;
   const ghost = "var(--app-ghost-button-hover-background,rgba(128,128,128,.2))";
   const svgs = codiconGlyphSvgs(codiconFont(css, bytes));
@@ -21687,23 +21705,52 @@ function findBarCssBuild(css: string, bytes?: BytesReader): string | undefined {
     glyphs +
     ".ccup-find-msg{display:none;position:absolute;top:calc(100% + 2px);box-sizing:border-box;padding:4px 6px;border:1px solid var(--vscode-inputValidation-errorBorder,#be1100);background:var(--vscode-inputValidation-errorBackground,#5a1d1d);color:var(--vscode-inputValidation-errorForeground,inherit);line-height:1.4;white-space:normal;overflow-wrap:anywhere;pointer-events:none}" +
     ".ccup-find-bar[data-err] .ccup-find-msg{display:block}" +
-    ".ccup-find-ruler{position:fixed;display:none;width:5px;border-radius:5px;background:var(--vscode-editor-findMatchBackground,var(--vscode-editor-findMatchHighlightBackground,rgba(234,92,0,.8)));z-index:1199;pointer-events:none}"
+    ".ccup-find-ruler{position:fixed;display:none;width:5px;border-radius:5px;background:var(--vscode-editor-findMatchBackground,var(--vscode-editor-findMatchHighlightBackground,rgba(234,92,0,.8)));z-index:1199;pointer-events:none}" +
+    (settingsLook === "new" ? findBarPlaceCss(modern) : "")
+  );
+}
+
+// The bar's place in the new look, after the rules above. In the side bar that
+// look leaves its header's buttons to VS Code's title bar right above the
+// view, so the bar goes by that title bar: its close button sits on the center
+// line of the last button there, the side bar's own X. That line runs 14px in
+// from the view's right edge under VS Code's modern UI and 23px in without it
+// (measured on VS Code 1.151, where an editor tab's last button is within a
+// pixel of it), and no page can read it, so the setting is read at patch time,
+// as the session cards read it (see ScardLook).
+// The bar keeps about 4px, the gap between the modern UI's own panels, from
+// everything around it: the title bar above, the view's edges (3px on the
+// right under the modern UI, where the view ends a pixel short of the side
+// bar's edge), and a prompt pinned below, whose bubble starts 38px down in the
+// side bar, hence a bar 30px tall instead of 34px. Under the modern UI that
+// leaves the close button 16px of width, still 30px from its neighbor, and in
+// a narrow view, where the bar's other buttons give up width, it keeps its own,
+// so it stays on the line.
+function findBarPlaceCss(modern: boolean): string {
+  const right = modern ? 3 : 5;
+  return (
+    `.ccup-find-bar{top:4px;right:${right}px;box-sizing:border-box;max-width:calc(100vw - ${right + 4}px);padding:2px${modern ? "" : " 6px"}}` +
+    `.ccup-find-bar button[aria-label=Close]{flex:none${modern ? ";width:16px;margin-left:7px" : ""}}`
   );
 }
 
 // The webview bundle and stylesheet with the find bar in, as an apply writes
-// them (any find bar already there replaced), or null when its anchor is gone.
-// scripts/repro's find-math.mjs serves this, so it runs exactly what the
-// patcher writes.
+// them for a look (any find bar already there replaced), or null when its
+// anchor is gone. The find scenarios of scripts/repro serve this, so they run
+// exactly what the patcher writes.
 export function findBarWebview(
   js: string,
   css: string,
   bytes?: BytesReader,
+  look: Look = "old",
+  modern?: boolean,
 ): { js: string; css: string } | null {
-  const bar = findBarCssBuild(css, bytes);
-  const out = findBarSet(js, true);
-  if (!bar || findBarCurrentOn(out) !== true) return null;
-  return { js: out, css: cssApplyLine(css, FINDBAR_CSS_MARKER, bar) };
+  return withLook(look, () => {
+    const bar = findBarCssBuild(css, bytes, modern);
+    const out = findBarSet(js, true);
+    if (!bar || findBarCurrentOn(out) !== true) return null;
+    return { js: out, css: cssApplyLine(css, FINDBAR_CSS_MARKER, bar) };
+  });
 }
 
 // The chat message "Show more" (.expandButton_<hash>) and "Show less"
@@ -29950,8 +29997,9 @@ export function knobStanding(k: Knob): KnobStanding {
 // from, read at patch time and never written. The plan comment box takes
 // claudeCode.useCtrlEnterToSend through the commentCtrlEnter fold
 // (readToggles). The session cards bake how the card on screen stands out
-// from VS Code's own layout density (see ScardLook). The editor scrollbar
-// fix bakes VS Code's own scrollbar visibility.
+// from VS Code's own layout density (see ScardLook), and the new look's find
+// bar its place from the same modern UI setting (see findBarPlaceCss). The
+// editor scrollbar fix bakes VS Code's own scrollbar visibility.
 const FOREIGN_PATCH_KEYS: string[] = [
   "claudeCode.useCtrlEnterToSend",
   ...SCARD_LOOK_KEYS,

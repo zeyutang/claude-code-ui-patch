@@ -526,6 +526,7 @@ export async function run(ctx) {
         "utf8",
       ),
       bytes,
+      look,
     );
   }
   console.log(`bundle: ${dir} (looks: ${looks.join(", ")})`);

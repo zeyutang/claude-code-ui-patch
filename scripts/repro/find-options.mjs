@@ -5,7 +5,13 @@
 //   place    in the sidebar the bar covers the header's New session button
 //            whole, centered on it and overhanging its right edge as much as
 //            above and below, and in the editor tab (no header) it keeps the
-//            top-right corner
+//            top-right corner. In the new look, in the side bar and an editor
+//            tab alike, it goes by VS Code's title bar above the view: its
+//            close button on the center line of the last button there (14px
+//            in from the view's right edge under VS Code's modern UI, 23px
+//            in the classic layout), 4px of room above it, as much below it
+//            down to a pinned prompt, and room at both edges of a view too
+//            narrow for its full width
 //   toggles  Match Case, Match Whole Word and Use Regular Expression sit
 //            inside the input box as unchecked checkboxes whose codicon
 //            glyphs paint under the webview's content security policy (which
@@ -26,7 +32,7 @@
 // (findBarWebview, out/, so compile first), as in find-math.mjs. The live
 // bundle is found under ~/.vscode/extensions (newest Claude Code install) or
 // via $CCUP_BUNDLE (the webview directory).
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -76,7 +82,10 @@ const REPLY = [
   "Literal a.b(c) here.",
 ].join("\n\n");
 
-function transcript() {
+// The new look's pass adds lines enough to scroll by, for its prompt to pin.
+const MORE = Array.from({ length: 40 }, (_, i) => `More line ${i}.`);
+
+function transcript(reply = REPLY) {
   const now = Date.now();
   const base = (type, n) => ({
     type,
@@ -100,7 +109,7 @@ function transcript() {
         type: "message",
         role: "assistant",
         model: "claude-fable-5",
-        content: [{ type: "text", text: REPLY }],
+        content: [{ type: "text", text: reply }],
         stop_reason: "end_turn",
         usage: { input_tokens: 1, output_tokens: 1 },
       },
@@ -112,14 +121,17 @@ function transcript() {
 // Claude Code gives its webview, the stub's origin standing in for the
 // webview's source: no font loads from a data: URI, and no fetch at all.
 // ?editor=1 boots the editor tab's layout, whose header renders empty and
-// hidden.
+// hidden in the old look.
 const NONCE = "ccupfindoptions";
 const CSP =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
   `img-src 'self' data:; script-src 'nonce-${NONCE}'; worker-src 'self';`;
-const page = (editor) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (
+  look,
+  editor,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
-<link rel="stylesheet" href="/wv/index.css">
+<link rel="stylesheet" href="/wv/${look === "new" ? "newLook.css" : "index.css"}">
 <style>
 :root{--vscode-editor-font-family:monospace;--vscode-editor-font-size:12px;
 --vscode-chat-font-size:13px;--vscode-font-family:system-ui;--vscode-font-size:13px;
@@ -128,7 +140,7 @@ const page = (editor) => `<!doctype html><html><head><meta charset="utf-8">
 --vscode-inputOption-activeForeground:#ffffff;--vscode-inputOption-hoverBackground:rgba(90,93,94,.5);
 --vscode-inputValidation-errorBorder:#be1100;--vscode-inputValidation-errorBackground:#5a1d1d}
 body{background:var(--vscode-sideBar-background);color:var(--vscode-foreground)}
-</style></head><body class="vscode-dark">
+</style></head><body class="vscode-dark"${look === "new" ? ' data-look="new"' : ""}>
 <pre id="claude-error"></pre>
 <div id="root" data-initial-auth-status='{"authMethod":"claude_ai"}' data-initial-session="${R}"></div>
 <script nonce="${NONCE}" src="/messages.js"></script>
@@ -141,7 +153,8 @@ const SESSION = { id: R, summary: "Options", customTitle: "Options", lastModifie
 const deliver = (message) => window.dispatchEvent(
   new MessageEvent("message", { data: { type: "from-extension", message }, origin: location.origin }));
 const MODEL = { value: "default", label: "Default", resolvedModel: "claude-fable-5",
-  supportsAutoMode: true, supportsFastMode: false, supportedEffortLevels: [] };
+  displayName: "Default", description: "", supportsAutoMode: true, supportsFastMode: false,
+  supportedEffortLevels: [] };
 window.acquireVsCodeApi = () => ({
   getState() { return undefined; },
   setState() {},
@@ -164,6 +177,9 @@ window.acquireVsCodeApi = () => ({
         break;
       case "get_session_groups":
         resp = { type: "get_session_groups_response", groups: [] };
+        break;
+      case "get_code_colors":
+        resp = { type: "get_code_colors_response", colors: {}, boldKeywords: false, thumbColors: {}, ownColors: {} };
         break;
       case "engine_ui_state":
         resp = { available: false };
@@ -223,19 +239,36 @@ const PROBES = `(() => {
 
 export async function run(ctx) {
   const dir = liveBundleDir();
-  const built = loadPatcher().findBarWebview(
-    readFileSync(join(dir, "index.js"), "utf8"),
-    readFileSync(join(dir, "index.css"), "utf8"),
-    // The install's own files, for the codicon font the toggles derive glyphs
-    // from (in the Monaco chunk's fonts since Claude Code 2.1.331).
-    (rel) => {
-      try {
-        return readFileSync(join(dir, "..", rel));
-      } catch {
-        return undefined;
-      }
-    },
-  );
+  const patcher = loadPatcher();
+  const read = (file) => readFileSync(join(dir, file), "utf8");
+  // The install's own files, for the codicon font the toggles derive glyphs
+  // from (in the Monaco chunk's fonts since Claude Code 2.1.331).
+  const bytes = (rel) => {
+    try {
+      return readFileSync(join(dir, "..", rel));
+    } catch {
+      return undefined;
+    }
+  };
+  // The old look, and the new one where the install ships it, as the patcher
+  // builds it for each of VS Code's layouts, on the look's own script where an
+  // apply derived it.
+  const builds = {
+    old: patcher.findBarWebview(read("index.js"), read("index.css"), bytes),
+  };
+  const layouts = existsSync(join(dir, "newLook.css"))
+    ? ["modern", "classic"]
+    : [];
+  for (const layout of layouts) {
+    const own = existsSync(join(dir, "ccup-new-look.js"));
+    builds[layout] = patcher.findBarWebview(
+      read(own ? "ccup-new-look.js" : "index.js"),
+      read("newLook.css"),
+      bytes,
+      "new",
+      layout === "modern",
+    );
+  }
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -246,12 +279,22 @@ export async function run(ctx) {
     if (!cond) ok = false;
     return cond;
   };
-  if (!check("the patcher builds the find bar", !!built)) return false;
-  const msgs = `window.MESSAGES = ${JSON.stringify(transcript())};`;
+  if (
+    !check(
+      "the patcher builds the find bar",
+      Object.values(builds).every(Boolean),
+      Object.keys(builds).join(", "),
+    )
+  )
+    return false;
 
+  let form = "old"; // the build served
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
-    if (url.pathname === "/wv/index.js" || url.pathname === "/wv/index.css") {
+    const look = form === "old" ? "old" : "new";
+    const built = builds[form];
+    const sheet = look === "new" ? "/wv/newLook.css" : "/wv/index.css";
+    if (url.pathname === "/wv/index.js" || url.pathname === sheet) {
       const js = url.pathname.endsWith(".js");
       res
         .writeHead(200, {
@@ -260,7 +303,10 @@ export async function run(ctx) {
         })
         .end(js ? built.js : built.css);
     } else if (url.pathname === "/messages.js") {
-      res.writeHead(200, { "content-type": TYPES[".js"] }).end(msgs);
+      const reply = look === "new" ? [REPLY, ...MORE].join("\n\n") : REPLY;
+      res
+        .writeHead(200, { "content-type": TYPES[".js"] })
+        .end(`window.MESSAGES = ${JSON.stringify(transcript(reply))};`);
     } else if (url.pathname.startsWith("/wv/")) {
       // Read before writing the head: a bundle dir without its fonts must
       // answer 404, not throw on headers already sent.
@@ -280,7 +326,7 @@ export async function run(ctx) {
     } else {
       res
         .writeHead(200, { "content-type": "text/html" })
-        .end(page(url.searchParams.get("editor") === "1"));
+        .end(page(look, url.searchParams.get("editor") === "1"));
     }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -738,6 +784,83 @@ export async function run(ctx) {
       J(q),
     );
     await ctx.shot("find-options-editor");
+
+    // place, the new look: by VS Code's title bar above the view, whose last
+    // button's center line runs 14px in from the view's right edge under the
+    // modern UI and 23px in the classic layout. This page has no title bar
+    // above it, so both come from VS Code 1.151's own workbench.
+    const spot = () =>
+      ev(`(() => {
+        const vw = document.documentElement.clientWidth, b = __fo.box(__fo.bar());
+        const x = __fo.box(document.querySelector('.ccup-find-bar button[aria-label="Close"]'));
+        const tops = [...document.querySelectorAll('[class*="userMessage_"]')]
+          .map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0 && r.bottom > b.b).map((r) => r.top);
+        return { above: b.t, tall: b.h, left: b.l, right: vw - b.r, line: vw - x.l - x.w / 2,
+          inside: x.l >= b.l && x.r <= b.r - 1, below: tops.length ? Math.min(...tops) - b.b : null };
+      })()`);
+    const near = (a, b) => a !== null && Math.abs(a - b) < 0.6;
+    for (const layout of layouts) {
+      form = layout;
+      const line = layout === "modern" ? 14 : 23;
+      for (const where of ["side bar", "editor tab"]) {
+        const at = `new look, ${layout} VS Code, ${where}`;
+        const up = await boot(`${base}?editor=${where === "side bar" ? 0 : 1}`);
+        if (!check(`${at}: mounts`, up)) continue;
+        await openChord();
+        // Into the reply, so its prompt pins at the top.
+        await ev(
+          `(() => { const s = document.querySelector('[class*="messagesContainer_"]'); s.scrollTop = 400; })()`,
+        );
+        await ctx.sleep(400);
+        const s = await spot();
+        check(
+          `${at}: the close button is on the line of the title bar's last button`,
+          near(s.line, line) && s.inside,
+          J(s),
+        );
+        check(
+          `${at}: the bar keeps 4px off the title bar and some room at the view's right edge`,
+          near(s.above, 4) && s.right >= 3 && s.right <= 5,
+          J(s),
+        );
+        check(
+          `${at}: and at least as much off the prompt pinned below it`,
+          s.below !== null && s.below > 3.4,
+          J(s),
+        );
+        if (where === "editor tab") {
+          const over = await ev(`["Session history", "New session"].map((l) => {
+            const e = document.querySelector('[class*="header_"] > button[aria-label="' + l + '"]');
+            if (!e) return null;
+            const r = __fo.box(e);
+            return __fo.bar().contains(document.elementFromPoint(r.l + r.w / 2, r.t + r.h / 2));
+          })`);
+          check(
+            `${at}: the header's buttons stay behind the bar`,
+            J(over) === J([true, true]),
+            J(over),
+          );
+        }
+        await ctx.shot(`find-options-new-${layout}-${where.replace(" ", "-")}`);
+        if (where !== "side bar") continue;
+        const metrics = (width) =>
+          ctx.cdp("Emulation.setDeviceMetricsOverride", {
+            width,
+            height: ctx.viewport.height,
+            deviceScaleFactor: 2,
+            mobile: false,
+          });
+        await metrics(440);
+        await ctx.sleep(300);
+        const n = await spot();
+        check(
+          `${at}: a view too narrow for the whole bar keeps room at both its edges`,
+          near(n.left, 4) && near(n.right, s.right) && near(n.line, line),
+          J(n),
+        );
+        await metrics(ctx.viewport.width);
+      }
+    }
   } finally {
     server.close();
   }

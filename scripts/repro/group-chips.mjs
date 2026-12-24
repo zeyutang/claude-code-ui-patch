@@ -621,7 +621,9 @@ export async function run(ctx) {
   const chips = P.foldChipsWebview(nativeJs);
   const patched = chips ? P.faultPageWebview(chips, "new") : null;
   // The chips with the find bar, for the find pass.
-  const found = patched ? P.findBarWebview(patched, nativeCss, bytes) : null;
+  const found = patched
+    ? P.findBarWebview(patched, nativeCss, bytes, "new")
+    : null;
   const files = {
     native: { js: nativeJs, css: nativeCss },
     patched: { js: patched ?? nativeJs, css: nativeCss },

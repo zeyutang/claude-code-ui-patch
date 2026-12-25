@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.4
 
 - In the new look, the find bar (`newLook.chatFindBar`) sits a little below the title bar instead of touching it, and its close button lines up with the side bar's own.
 - In a narrow view, such as the side bar at its default width, the find bar (`chatFindBar`, `newLook.chatFindBar`) moves its counter and match buttons to a second row, instead of running past the right edge with its close button.

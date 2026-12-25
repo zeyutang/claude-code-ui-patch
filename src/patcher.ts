@@ -16668,7 +16668,15 @@ export const stitchFrames = ccupStitchHost;
 //            shown here, until you open it; for any other one, the state the
 //            host relays from the surface holding it (waiting_input, or a
 //            terminal or window holding it waiting); and for every session,
-//            Claude Code's unread mark. The session on screen never shows one
+//            Claude Code's unread mark. The session on screen shows no
+//            request, which is in front of you, and no unread mark, which
+//            Claude Code takes back the moment its window is in front again,
+//            but it does show a turn that ended while the chat was out of
+//            your sight (its view hidden, or its window left, such as for
+//            another desktop), and coming back alone does not end that: it
+//            lasts until you press, type or scroll in the chat, press its
+//            card, or start a turn (see act), and through a move to another
+//            session, until you open it again
 // The strip holds every such session and scrolls sideways like the editor's
 // tab row, the wheel included, spanning the sidebar's whole width as that
 // row spans its editor group's, and bringing the card on screen into view
@@ -16818,6 +16826,11 @@ const SCARD_SPRING_MS = 2000;
 // so one the list never takes stops asking.
 const SCARD_RELIST_MS = 2000;
 const SCARD_RELIST_MAX = 8;
+// How long the chat is back in your sight, and the wheel at rest, before what
+// you do there counts as seeing the turn that ended meanwhile. Whatever comes
+// sooner belongs to the way back: the click that raises the window, or a
+// smoothed wheel still coasting from the desktop you left.
+const SCARD_BACK_MS = 500;
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -16856,6 +16869,7 @@ interface ScardCfg {
   springMs: number; // the wait, once left alone, before a scroll springs back
   relistMs: number; // the wait before reading again for a session left out
   relistMax: number; // the most reads one such session asks for
+  backMs: number; // the wait, once back in sight, before what you do counts
   hover: string; // a hover a cursor hidden by typing does not count for
 }
 
@@ -17074,12 +17088,31 @@ function ccupSessionCardsWeb(
     });
   };
 
-  // Turns that ended in a held session while another one was on screen, and
-  // whether every other session was last reported at work or idle, for its
-  // sends.
+  // Turns that ended unseen in a held session, with another one on screen or
+  // with the chat out of your sight, and whether every other session was last
+  // reported at work or idle, for its sends.
   const worked = new WeakMap<object, boolean>();
   const done = new WeakSet<object>();
   const seen = new Map<string, string>();
+  // Whether the chat is out of your sight, by the signals Claude Code marks a
+  // finished turn unread by: its view hidden, or its window left. Builds
+  // before 2.1.333 tell only the window's focus, those before 2.1.332 nothing
+  // of the window, and there the page itself being hidden, as on a desktop
+  // you are not on, stands in for it.
+  const gone = (): boolean => {
+    const c = mgr.comms.connection?.value;
+    return (
+      (c?.isWindowLeft?.value ??
+        (c?.windowState?.value?.focused === false && !doc.hasFocus())) ||
+      c?.isVisible?.value === false ||
+      doc.visibilityState === "hidden"
+    );
+  };
+  // The session on screen, whether the chat was out of sight at the last
+  // count, and when it came back (see act).
+  let front: any = null;
+  let out = false;
+  let backAt = -Infinity;
   // Sessions the host reports that the list has not read, by id: where the
   // session is held and its state there as last reported, the reads still
   // owed for that state (one at once and one more cfg.relistMs after it, the
@@ -17151,6 +17184,14 @@ function ccupSessionCardsWeb(
 
   const compute = (): any[] => {
     const active = mgr.activeSession.value;
+    if (active !== front) {
+      // opened, so whatever ended there is seen
+      front = active;
+      done.delete(active);
+    }
+    const back = out;
+    out = gone();
+    if (back && !out) backAt = g.performance.now();
     const feed = mgr.comms;
     const unread = new Set<string>(feed.unreadSessionKeys.value || []);
     const tabs = new Set<string>(feed.openSessionIds.value || []);
@@ -17223,8 +17264,8 @@ function ccupSessionCardsWeb(
           [...(s.backgroundTasks?.value?.values() ?? [])].some(
             (t: any) => !t.isAmbient,
           );
-        if (ongoing || s === active) done.delete(s);
-        else if (worked.get(s)) done.add(s);
+        if (ongoing) done.delete(s);
+        else if (worked.get(s) && (s !== active || out)) done.add(s);
         worked.set(s, ongoing);
         ended = done.has(s);
         note(id, promptAt(s));
@@ -17257,11 +17298,14 @@ function ccupSessionCardsWeb(
       // nothing of you (breathing orange), a turn that ended unseen (solid
       // green), a draft in its input box (a still dot, the session on
       // screen's in its own color), else a ring. The session on screen takes
-      // neither the amber nor the green, what it asks being in front of you.
+      // no amber, what it asks being in front of you, and the green only of
+      // a turn that ended with the chat out of your sight.
       const working = ongoing && !waiting;
       const pending =
         s === active
-          ? ""
+          ? done.has(s) && !ongoing
+            ? "done"
+            : ""
           : waiting
             ? "input"
             : (ended || unread.has(id)) && !ongoing
@@ -17732,6 +17776,7 @@ function ccupSessionCardsWeb(
     const away = !doc.hasFocus();
     try {
       if (r.active) {
+        if (done.delete(r.s)) refresh();
         if (away) {
           g.focus();
           mgr.context?.atMentionEvents?.emit?.("");
@@ -17929,10 +17974,54 @@ function ccupSessionCardsWeb(
     if (!itemAt(e.relatedTarget)) hideTip();
   });
 
+  // What you do in the chat ends the green of the session on screen, as
+  // opening it does for any other: a press, a key, or a turn of the wheel.
+  // Coming back to the window does not, nor what comes with it: anything in
+  // the first cfg.backMs (the click that raised the window), a wheel that has
+  // not rested that long since (one still coasting from the desktop you
+  // left), and the keys that switch desktops and windows, a modifier by
+  // itself or a Cmd or Ctrl chord, which may as well take you off again. The
+  // strip is no part of the chat: a card pressed there acts on its own
+  // session alone, so moving off leaves the one on screen its green.
+  const MODIFIERS = [
+    "Meta",
+    "Control",
+    "Alt",
+    "AltGraph",
+    "Shift",
+    "CapsLock",
+    "Fn",
+  ];
+  let wheelAt = -Infinity;
+  const act = (e: any): void => {
+    if (!done.has(front) || e.target?.closest?.(".ccup-cards")) return;
+    // When it happened by its own account, which a page busy drawing itself
+    // again does not put off, unless it gives none, as an event a wheel
+    // smoother or another tool makes up may not.
+    const now = g.performance.now();
+    const at = e.timeStamp > 0 && e.timeStamp < now ? e.timeStamp : now;
+    let since = backAt;
+    if (e.type === "wheel") {
+      since = Math.max(since, wheelAt);
+      wheelAt = at;
+    } else if (
+      e.type === "keydown" &&
+      (e.metaKey || e.ctrlKey || MODIFIERS.includes(e.key))
+    )
+      return;
+    if (gone() || at - since < cfg.backMs) return;
+    done.delete(front);
+    refresh();
+  };
+  for (const type of ["pointerdown", "keydown", "wheel"])
+    g.addEventListener(type, act, { capture: true, passive: true });
+  // No signal tells the page itself hidden or shown again (see gone).
+  doc.addEventListener("visibilitychange", () => refresh());
+
   // The rows counted again and drawn: whenever a signal they read changes,
   // after a session switch remounts the chat (see mount), as the box on
-  // screen comes and goes or gains or loses its text, and when you answer a
-  // request.
+  // screen comes and goes or gains or loses its text, when you answer a
+  // request, and when you see a turn that ended out of your sight.
   function refresh(): void {
     try {
       rows = compute();
@@ -18251,6 +18340,7 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       springMs: SCARD_SPRING_MS,
       relistMs: SCARD_RELIST_MS,
       relistMax: SCARD_RELIST_MAX,
+      backMs: SCARD_BACK_MS,
       hover: HOVER,
     };
     const edit: Edit = {

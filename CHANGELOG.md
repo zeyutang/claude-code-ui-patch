@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With `chatSessionCards` or `newLook.chatSessionCards` on, the open session's card turns green when its turn ends while you are on another desktop or in another window, and stays green until you click, type or scroll in the chat, instead of going back to a ring as you return.
+
 ## 1.9.4
 
 - In the new look, the find bar (`newLook.chatFindBar`) sits a little below the title bar instead of touching it, and its close button lines up with the side bar's own.

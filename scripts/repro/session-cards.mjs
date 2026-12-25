@@ -18,8 +18,9 @@
 //             does a session reported leaving idle in an editor tab or in a
 //             terminal, while a model change's echo, a slash command, and an
 //             interruption marker landing in a session leave it in place
-//   active    the session on screen is marked, never shows pending, and its
-//             text takes the input box's color
+//   active    the session on screen is marked, shows neither a request nor
+//             Claude Code's unread mark, and its text takes the input box's
+//             color
 //   pending   the host's feed: awaiting input in a tab, and Claude Code's
 //             unread mark, each mark the card, its reason in the label read
 //             out to assistive tech
@@ -64,7 +65,9 @@
 //   held      a turn that ends in a session this view holds while another
 //             is on screen turns its circle green until you open it, a grey
 //             ring once you move on, and a permission request arriving there
-//             turns it amber, its title breathing in step
+//             turns it amber, its title breathing in step (what a turn that
+//             ends on screen while you are away shows is
+//             session-cards-away.mjs's, on this page)
 //   keys      the strip is one tab stop, arrows move between its cards
 //             (Home and End reaching the first and the last), and Enter opens
 //             a card
@@ -191,7 +194,7 @@ import { fileURLToPath } from "node:url";
 
 // The compiled patcher. It reads vscode only inside functions, so an empty
 // stand-in is enough to load the module.
-function loadPatcher() {
+export function loadPatcher() {
   const require = createRequire(import.meta.url);
   const Module = require("node:module");
   const load = Module._load;
@@ -205,7 +208,7 @@ function loadPatcher() {
   }
 }
 
-function liveBundleDir() {
+export function liveBundleDir() {
   if (process.env.CCUP_BUNDLE) return process.env.CCUP_BUNDLE;
   const root = join(homedir(), ".vscode", "extensions");
   const dirs = readdirSync(root)
@@ -225,7 +228,7 @@ const id = (d) =>
 // an editor tab, T held by a terminal of this project and O by one of
 // another, K a session the list never takes, and I one reported while a read
 // is in flight.
-const S = {
+export const S = {
   A: id("1"),
   B: id("2"),
   C: id("3"),
@@ -241,7 +244,7 @@ const S = {
   O: id("d"),
   I: id("e"),
 };
-const TITLES = {
+export const TITLES = {
   A: "Cards below the composer",
   B: "Fix the regex toggle in the find bar and its whole word rule",
   C: "Bookmark notes",
@@ -285,7 +288,7 @@ const PROMPT = {
   I: 0.3,
 };
 
-const page = `<!doctype html><html><head><meta charset="utf-8">
+export const page = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/wv/look.css">
 <style>
 :root{--vscode-editor-font-family:"SF Mono",monospace;--vscode-editor-font-size:12px;
@@ -433,7 +436,7 @@ window.acquireVsCodeApi = () => ({
     if (!msg || msg.type !== "request") return;
     const r = msg.request;
     window.__sent.push({ type: "request:" + r.type, sessionId: r.sessionId, entryPoint: r.entryPoint,
-      message: r.message });
+      message: r.message, unread: r.unread });
     let resp = {};
     // A request a host still running its pre-patch code would not know.
     if (window.__unknown.includes(r.type)) resp = { type: "error", error: "Unknown request type." };
@@ -512,7 +515,7 @@ const fresh = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script>localStorage.removeItem("ccup-session-cards");</script>
 </body></html>`;
 
-const TYPES = {
+export const TYPES = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".ttf": "font/ttf",
@@ -521,19 +524,19 @@ const TYPES = {
 
 const BAR = ".ccup-cards";
 const LIST = ".ccup-cards-scroll";
-const CARD = ".ccup-card";
+export const CARD = ".ccup-card";
 // The header's own New session button (the old look's; 2.1.339 moved the new
 // look's to VS Code's title bar).
 const HEAD_NEW = 'button[aria-label="New session"]';
-const INPUT = '[aria-label="Message input"]';
+export const INPUT = '[aria-label="Message input"]';
 // The circle's colors as computed: amber (Claude Code's warning accent) for a
 // session waiting on you, orange (its context gauge's used arc) for one at
 // work, green (the transcript's dot for a tool call that succeeded) for a turn
 // that ended unseen; and the names of the breathing keyframes, a circle's and
 // a title's.
-const AMBER = "rgb(229, 165, 75)";
+export const AMBER = "rgb(229, 165, 75)";
 const RUN = "rgb(198, 97, 63)";
-const GREEN = "rgb(116, 201, 145)";
+export const GREEN = "rgb(116, 201, 145)";
 const BREATH = "ccup-card-breathe";
 const TITLE_BREATH = "ccup-card-breathe-title";
 

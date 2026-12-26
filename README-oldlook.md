@@ -71,8 +71,8 @@ Behavior
    ├── chatSessionCards                # sidebar: recent session cards below the input box, if On
    │                                   #   (unsent drafts first, with a still dot; breathes orange
    │                                   #   while working, background tasks included, amber with a
-   │                                   #   breathing title when it needs you, green when a finished
-   │                                   #   turn is unseen)
+   │                                   #   breathing title when it needs you, green once a turn
+   │                                   #   finishes, until you do something in the session)
    ├── chatShowMoreAndLessAlign        # "left" / "right", empty "" -> native
    ├── chatPermissionCodeMatchChatCodeBlock  # permission cmd: IN block's .85em (On) or .9em (Off)
    ├── chatPermissionCodeNoWrap        # permission cmd: no-wrap + h-scroll (On) or wrap (Off)

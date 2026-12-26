@@ -66,8 +66,8 @@
 //             is on screen turns its circle green until you open it, a grey
 //             ring once you move on, and a permission request arriving there
 //             turns it amber, its title breathing in step (what a turn that
-//             ends on screen while you are away shows is
-//             session-cards-away.mjs's, on this page)
+//             finishes on screen shows is session-cards-finish.mjs's, on this
+//             page)
 //   keys      the strip is one tab stop, arrows move between its cards
 //             (Home and End reaching the first and the last), and Enter opens
 //             a card
@@ -410,6 +410,43 @@ window.__finish = (sid) => {
     num_turns: 1, result: LIVE, session_id: sid, total_cost_usd: 0,
     usage: { input_tokens: 1, output_tokens: 1 }, uuid: crypto.randomUUID() });
   return true;
+};
+// The same turn stopped by you, as the CLI ends one: what Claude had said, a
+// row that says you interrupted it (while a tool ran, or not), then the result.
+window.__stop = (sid, tool) => {
+  const ch = window.__chan[sid], L = window.__lives[ch];
+  if (!L) return false;
+  delete window.__lives[ch];
+  const row = (type, o) => io(ch, { type, uuid: crypto.randomUUID(), session_id: sid, parent_tool_use_id: null, ...o });
+  row("assistant", { message: { id: "msg_live", type: "message", role: "assistant", model: "claude-fable-5",
+    content: [{ type: "text", text: LIVE }], stop_reason: null, usage: USAGE } });
+  row("user", { message: { role: "user", content: [{ type: "text",
+    text: "[Request interrupted by user" + (tool ? " for tool use" : "") + "]" }] } });
+  io(ch, { type: "result", subtype: "error_during_execution", is_error: true, duration_ms: 10, duration_api_ms: 10,
+    num_turns: 2, stop_reason: null, terminal_reason: tool ? "aborted_tools" : "aborted_streaming", session_id: sid,
+    total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, errors: [], uuid: crypto.randomUUID() });
+  return true;
+};
+// A turn the CLI starts by itself, as a background task that finished has it
+// do, which __finish ends as any other.
+window.__wake = (sid) => {
+  const ch = window.__chan[sid];
+  window.__lives[ch] = { sid };
+  io(ch, { type: "system", subtype: "init", session_id: sid, model: "claude-fable-5",
+    permissionMode: "default", tools: [], mcp_servers: [], slash_commands: [], uuid: crypto.randomUUID() });
+};
+// What the CLI sends as it resumes a session whose background task a reload
+// cut short: the task's end, and a turn it opens and closes at once.
+window.__resumed = (sid) => {
+  const ch = window.__chan[sid], sys = (subtype, o) =>
+    io(ch, { type: "system", subtype, session_id: sid, uuid: crypto.randomUUID(), ...o });
+  sys("task_notification", { task_id: "bash_9", tool_use_id: "toolu_9", status: "stopped",
+    reason: "unfinished_at_resume", output_file: "",
+    summary: "Background shell command didn't finish before the previous session ended" });
+  sys("init", { model: "claude-fable-5", permissionMode: "default", tools: [], mcp_servers: [], slash_commands: [] });
+  io(ch, { type: "result", subtype: "success", is_error: false, duration_ms: 0, duration_api_ms: 0, num_turns: 0,
+    stop_reason: null, origin: { kind: "task-notification" }, session_id: sid, total_cost_usd: 0, usage: USAGE,
+    permission_denials: [], uuid: crypto.randomUUID() });
 };
 // A permission prompt, and its withdrawal as the host cancels one.
 window.__permit = (sid) => { const requestId = "q" + Math.random();
@@ -1574,7 +1611,7 @@ export async function run(ctx) {
       JSON.stringify({ pOld, dx3, end: push.end }),
     );
     await ctx.evaluate(`window.__finish(window.__minted[0])`);
-    await ctx.sleep(300);
+    await ctx.sleep(500);
     await backToA();
 
     // A press keeps focus: the input box keeps it through a click on the
@@ -2013,7 +2050,7 @@ export async function run(ctx) {
     const s4 = await strip();
     const w4 = await fills();
     await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
-    await ctx.sleep(300);
+    await ctx.sleep(500);
     const s5 = await strip();
     const w5 = await fills();
     check(
@@ -2537,7 +2574,7 @@ export async function run(ctx) {
     await ctx.evaluate(
       `window.__early=null;window.__finish(${JSON.stringify(M)})`,
     );
-    await ctx.sleep(300);
+    await ctx.sleep(500);
 
     // Draft: a new session you move off with a message left unsent in its
     // input box keeps it (Claude Code 2.1.300 and later keep one per
@@ -2661,7 +2698,7 @@ export async function run(ctx) {
         await ctx.evaluate(
           `window.__finish(window.__minted[window.__minted.length-1])`,
         );
-        await ctx.sleep(300);
+        await ctx.sleep(500);
         await leaveForA();
         const stays = await ctx.evaluate(`window.__draft.isConnected`);
         check(
@@ -3272,7 +3309,7 @@ export async function run(ctx) {
       await go("B");
       const dq10 = { order: await strip(), fill: await fills() };
       await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
-      await ctx.sleep(300);
+      await ctx.sleep(500);
       const dq11 = await strip();
       await go("A");
       const dq12 = {
@@ -3347,7 +3384,7 @@ export async function run(ctx) {
     await ctx.sleep(200);
     await go("C");
     await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
-    await ctx.sleep(400);
+    await ctx.sleep(500);
     const bg1 = {
       strip: await strip(),
       fill: await fills(),
@@ -3360,7 +3397,7 @@ export async function run(ctx) {
       ),
     };
     await tasksA([]);
-    await ctx.sleep(300);
+    await ctx.sleep(500);
     const bg2 = { strip: await strip(), fill: await fills() };
     check(
       "at work: a turn that ends while a background shell of its runs keeps the card breathing orange, not green, until the shell is gone",
@@ -3413,10 +3450,10 @@ export async function run(ctx) {
     ]);
     await go("C");
     await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
-    await ctx.sleep(400);
+    await ctx.sleep(500);
     const am1 = { ...(await watchA()), fill: await fills() };
     await tasksA([WATCH]);
-    await ctx.sleep(300);
+    await ctx.sleep(500);
     const am2 = { ...(await watchA()), strip: await strip() };
     await go("A");
     const am3 = { ...(await watchA()), fill: await fills() };
@@ -4085,8 +4122,10 @@ export async function run(ctx) {
         );
       }
       // The turn over with the watch on an artifact still running (see
-      // Ambient), the card on screen is a ring again, while the other one
-      // keeps its dots.
+      // Ambient), the card on screen has a circle again, its turn finished,
+      // while the other one keeps its dots. Work over within 0.3 s would be no
+      // turn to the card.
+      await ctx.sleep(330);
       await tasksA([WATCH]);
       await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
       await until(`!${cardEl("A")}.hasAttribute("data-working")`, 1000);
@@ -4104,7 +4143,7 @@ export async function run(ctx) {
           amL.tasks.join() === "monitor_ws" &&
           !amL.works &&
           amL.w === 8 &&
-          amL.why === TITLES.A &&
+          amL.why === `${TITLES.A} — turn finished` &&
           amL.other,
         JSON.stringify(amL),
       );

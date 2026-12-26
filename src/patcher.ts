@@ -16580,9 +16580,9 @@ export const stitchFrames = ccupStitchHost;
 // session is idle, a still dot while its input box holds a draft, a dot
 // breathing in the orange of Claude Code's context gauge while it works, an
 // amber one under a breathing title while it needs you, and a green one
-// while a turn that ended is unseen. The new look draws the working dot as
-// the three dots of its working line, moving as they do there, and rings the
-// amber one with a halo (see scardCss).
+// once a turn has finished, until you do something in the session. The new
+// look draws the working dot as the three dots of its working line, moving as
+// they do there, and rings the amber one with a halo (see scardCss).
 //
 // One fragment, /*ccup:scard*/.../*ccup:scardEnd*/, at the end of the webview
 // session manager's constructor (the class with doListSessions, one per
@@ -16664,19 +16664,20 @@ export const stitchFrames = ccupStitchHost;
 //            host ran, so neither leaves a session that stopped reading as at
 //            work
 //   pending  for a session this view holds, its own pending permission and
-//            question requests, and a turn that ended while another session was
-//            shown here, until you open it; for any other one, the state the
-//            host relays from the surface holding it (waiting_input, or a
-//            terminal or window holding it waiting); and for every session,
-//            Claude Code's unread mark. The session on screen shows no
-//            request, which is in front of you, and no unread mark, which
-//            Claude Code takes back the moment its window is in front again,
-//            but it does show a turn that ended while the chat was out of
-//            your sight (its view hidden, or its window left, such as for
-//            another desktop), and coming back alone does not end that: it
-//            lasts until you press, type or scroll in the chat, press its
-//            card, or start a turn (see act), and through a move to another
-//            session, until you open it again
+//            question requests, and a turn that finished, on screen or behind
+//            another session, though not one you stopped yourself; for any
+//            other one, the state the host relays from the surface holding it
+//            (waiting_input, or a terminal or window holding it waiting); and
+//            for every session, Claude Code's unread mark. A finished turn
+//            shows until you do something in its session: open it, or with it
+//            on screen press, type or scroll in the chat, press its card, or
+//            start a turn (see act). Seeing the chat does not end it, however
+//            you came to (it finished in front of you, with the cursor in the
+//            input box say, or you came back to its window from another one
+//            or another desktop), nor does moving to another session. The
+//            session on screen shows no request, which is in front of you,
+//            and no unread mark, which Claude Code itself takes back as soon
+//            as the chat is in front of you
 // The strip holds every such session and scrolls sideways like the editor's
 // tab row, the wheel included, spanning the sidebar's whole width as that
 // row spans its editor group's, and bringing the card on screen into view
@@ -16826,11 +16827,20 @@ const SCARD_SPRING_MS = 2000;
 // so one the list never takes stops asking.
 const SCARD_RELIST_MS = 2000;
 const SCARD_RELIST_MAX = 8;
-// How long the chat is back in your sight, and the wheel at rest, before what
-// you do there counts as seeing the turn that ended meanwhile. Whatever comes
-// sooner belongs to the way back: the click that raises the window, or a
+// How long a session rests before the turn it had counts as finished. The next
+// one can follow within moments (a prompt you queued, or the turn that a
+// finished background task starts, about 100ms on), and its card goes on
+// working through them rather than flashing green in between. Work over
+// sooner than that was no turn of Claude's: the CLI opens and closes one at
+// once, with nothing in it, as it resumes a session whose background task a
+// reload cut short.
+const SCARD_SETTLE_MS = 300;
+// How long after a turn finished on screen, after the chat came back into your
+// sight, and after the last act of its kind, what you do in the chat counts as
+// an answer to the finish. Whatever comes sooner was under way before it: what
+// you are typing as the turn ends, the click that raises the window, or a
 // smoothed wheel still coasting from the desktop you left.
-const SCARD_BACK_MS = 500;
+const SCARD_ACT_MS = 500;
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -16869,7 +16879,8 @@ interface ScardCfg {
   springMs: number; // the wait, once left alone, before a scroll springs back
   relistMs: number; // the wait before reading again for a session left out
   relistMax: number; // the most reads one such session asks for
-  backMs: number; // the wait, once back in sight, before what you do counts
+  settleMs: number; // the rest that finishes a turn, and the least one lasts
+  actMs: number; // the pause before what you do counts as new
   hover: string; // a hover a cursor hidden by typing does not count for
 }
 
@@ -17088,12 +17099,22 @@ function ccupSessionCardsWeb(
     });
   };
 
-  // Turns that ended unseen in a held session, with another one on screen or
-  // with the chat out of your sight, and whether every other session was last
-  // reported at work or idle, for its sends.
-  const worked = new WeakMap<object, boolean>();
+  // Held sessions whose turn finished with nothing done in them since, when
+  // the work of each began and when it came to rest, the wait for that rest to
+  // last, and whether every other session was last reported at work or idle,
+  // for its sends.
   const done = new WeakSet<object>();
+  const workAt = new WeakMap<object, number>();
+  const restAt = new WeakMap<object, number>();
+  let restT = 0;
   const seen = new Map<string, string>();
+  // Whether you stopped the turn that just ended (Esc, the Stop button, or a
+  // permission prompt refused): Claude Code closes such a turn with a row that
+  // says so, which is in by the time the session stops being busy.
+  const stopped = (s: any): boolean => {
+    const c = s.messages.value.at(-1)?.content?.at?.(-1)?.content;
+    return `${c?.text ?? ""}`.startsWith("[Request interrupted by user");
+  };
   // Whether the chat is out of your sight, by the signals Claude Code marks a
   // finished turn unread by: its view hidden, or its window left. Builds
   // before 2.1.333 tell only the window's focus, those before 2.1.332 nothing
@@ -17109,10 +17130,12 @@ function ccupSessionCardsWeb(
     );
   };
   // The session on screen, whether the chat was out of sight at the last
-  // count, and when it came back (see act).
+  // count, and when it came back and when a turn last finished on screen (see
+  // act).
   let front: any = null;
   let out = false;
   let backAt = -Infinity;
+  let endAt = -Infinity;
   // Sessions the host reports that the list has not read, by id: where the
   // session is held and its state there as last reported, the reads still
   // owed for that state (one at once and one more cfg.relistMs after it, the
@@ -17185,7 +17208,7 @@ function ccupSessionCardsWeb(
   const compute = (): any[] => {
     const active = mgr.activeSession.value;
     if (active !== front) {
-      // opened, so whatever ended there is seen
+      // opened, which answers a turn that finished there
       front = active;
       done.delete(active);
     }
@@ -17264,10 +17287,35 @@ function ccupSessionCardsWeb(
           [...(s.backgroundTasks?.value?.values() ?? [])].some(
             (t: any) => !t.isAmbient,
           );
-        if (ongoing) done.delete(s);
-        else if (worked.get(s) && (s !== active || out)) done.add(s);
-        worked.set(s, ongoing);
-        ended = done.has(s);
+        // The turn it had is finished once it has rested for cfg.settleMs,
+        // the card at work until then, unless you stopped it, which shows at
+        // once, or it was over too soon to be one, which changes nothing.
+        const now = g.performance.now();
+        const from = workAt.get(s);
+        if (ongoing) {
+          restAt.delete(s);
+          if (from === undefined) workAt.set(s, now);
+        } else if (from !== undefined) {
+          const at = restAt.get(s) ?? now;
+          restAt.set(s, at);
+          const cut = stopped(s);
+          const brief = at - from < cfg.settleMs;
+          if (!cut && !brief && now - at < cfg.settleMs) {
+            ongoing = true;
+            restT ||= g.setTimeout(() => {
+              restT = 0;
+              refresh();
+            }, cfg.settleMs + 10);
+          } else {
+            workAt.delete(s);
+            if (cut) done.delete(s);
+            else if (!brief) {
+              done.add(s);
+              if (s === active) endAt = now;
+            }
+          }
+        }
+        ended = done.has(s) && !ongoing;
         note(id, promptAt(s));
       } else {
         // Held elsewhere: the state an editor tab here reports, else what a
@@ -17295,11 +17343,10 @@ function ccupSessionCardsWeb(
       }
       // The circle, by the first of these that holds: a prompt or question
       // waiting on you (solid amber, the title breathing), work that asks
-      // nothing of you (breathing orange), a turn that ended unseen (solid
-      // green), a draft in its input box (a still dot, the session on
-      // screen's in its own color), else a ring. The session on screen takes
-      // no amber, what it asks being in front of you, and the green only of
-      // a turn that ended with the chat out of your sight.
+      // nothing of you (breathing orange), a turn that finished with nothing
+      // done there since (solid green), a draft in its input box (a still dot,
+      // the session on screen's in its own color), else a ring. The session on
+      // screen takes no amber, what it asks being in front of you.
       const working = ongoing && !waiting;
       const pending =
         s === active
@@ -17976,13 +18023,14 @@ function ccupSessionCardsWeb(
 
   // What you do in the chat ends the green of the session on screen, as
   // opening it does for any other: a press, a key, or a turn of the wheel.
-  // Coming back to the window does not, nor what comes with it: anything in
-  // the first cfg.backMs (the click that raised the window), a wheel that has
-  // not rested that long since (one still coasting from the desktop you
-  // left), and the keys that switch desktops and windows, a modifier by
-  // itself or a Cmd or Ctrl chord, which may as well take you off again. The
-  // strip is no part of the chat: a card pressed there acts on its own
-  // session alone, so moving off leaves the one on screen its green.
+  // Being there does not, nor does what was under way before the turn
+  // finished or before you came back, so an act counts once it comes
+  // cfg.actMs after both, and after the last of its kind: typing or a wheel
+  // that runs on through either has to pause first. The keys that switch
+  // desktops and windows, a modifier by itself or a Cmd or Ctrl chord, never
+  // count, since they may as well take you off again. The strip is no part of
+  // the chat: a card pressed there acts on its own session alone, so moving
+  // off leaves the one on screen its green.
   const MODIFIERS = [
     "Meta",
     "Control",
@@ -17992,24 +18040,22 @@ function ccupSessionCardsWeb(
     "CapsLock",
     "Fn",
   ];
-  let wheelAt = -Infinity;
+  const lastAct: Record<string, number> = {};
   const act = (e: any): void => {
     if (!done.has(front) || e.target?.closest?.(".ccup-cards")) return;
+    if (
+      e.type === "keydown" &&
+      (e.metaKey || e.ctrlKey || MODIFIERS.includes(e.key))
+    )
+      return;
     // When it happened by its own account, which a page busy drawing itself
     // again does not put off, unless it gives none, as an event a wheel
     // smoother or another tool makes up may not.
     const now = g.performance.now();
     const at = e.timeStamp > 0 && e.timeStamp < now ? e.timeStamp : now;
-    let since = backAt;
-    if (e.type === "wheel") {
-      since = Math.max(since, wheelAt);
-      wheelAt = at;
-    } else if (
-      e.type === "keydown" &&
-      (e.metaKey || e.ctrlKey || MODIFIERS.includes(e.key))
-    )
-      return;
-    if (gone() || at - since < cfg.backMs) return;
+    const since = Math.max(endAt, backAt, lastAct[e.type] ?? -Infinity);
+    lastAct[e.type] = at;
+    if (gone() || at - since < cfg.actMs) return;
     done.delete(front);
     refresh();
   };
@@ -18021,7 +18067,8 @@ function ccupSessionCardsWeb(
   // The rows counted again and drawn: whenever a signal they read changes,
   // after a session switch remounts the chat (see mount), as the box on
   // screen comes and goes or gains or loses its text, when you answer a
-  // request, and when you see a turn that ended out of your sight.
+  // request, as a session comes to rest, and when you do something in one
+  // whose turn finished.
   function refresh(): void {
     try {
       rows = compute();
@@ -18115,9 +18162,9 @@ function modernUI(): boolean {
 // breathing, while it works with nothing asked of you; solid amber, Claude
 // Code's warning accent, under a title breathing in the same time but only
 // down to .55, while a prompt or question waits on you; and solid green, the
-// transcript's own dot for a tool call that succeeded, while a turn that
-// ended is unseen, each over a draft's dot; a breath moves opacity alone,
-// which the compositor runs by itself), the card on screen in the chat's
+// transcript's own dot for a tool call that succeeded, once a turn has
+// finished, each over a draft's dot; a breath moves opacity alone, which the
+// compositor runs by itself), the card on screen in the chat's
 // background with its corners and shoulders and the look's line, its text
 // in the input box's color (the editor tab's white read as distracting, and
 // the others' grey would not set it apart), and the input box's lowered gap.
@@ -18340,7 +18387,8 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       springMs: SCARD_SPRING_MS,
       relistMs: SCARD_RELIST_MS,
       relistMax: SCARD_RELIST_MAX,
-      backMs: SCARD_BACK_MS,
+      settleMs: SCARD_SETTLE_MS,
+      actMs: SCARD_ACT_MS,
       hover: HOVER,
     };
     const edit: Edit = {

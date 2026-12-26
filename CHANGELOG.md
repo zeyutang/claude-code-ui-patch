@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- With `chatSessionCards` or `newLook.chatSessionCards` on, the open session's card turns green when its turn ends while you are on another desktop or in another window, and stays green until you click, type or scroll in the chat, instead of going back to a ring as you return.
+- With `chatSessionCards` or `newLook.chatSessionCards` on, the open session's card turns green when its turn finishes, as the other cards do, instead of going back to a ring, and stays green until you click, type or scroll in the chat, even after you leave for another desktop or window and come back.
 
 ## 1.9.4
 

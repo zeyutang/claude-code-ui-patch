@@ -591,7 +591,7 @@ export const FIGURES = {
       note:
         (await mark("data-working", "at work")) +
         (await mark("data-pending=input", "waiting on you")) +
-        (await mark("data-pending=done", "finished, not seen yet")),
+        (await mark("data-pending=done", "finished")),
     };
   },
 

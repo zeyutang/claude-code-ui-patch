@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.6
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on:
   - a card that a finished turn turned green is still green after a window reload or a restart of the extensions, until you do something in its session

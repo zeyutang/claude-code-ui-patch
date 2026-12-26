@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.5
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on, the open session's card turns green when its turn finishes, as the other cards do, instead of going back to a ring, and stays green until you click, type or scroll in the chat, even after you leave for another desktop or window and come back.
 - A drag across the chat's text selects it even when the focus was elsewhere, such as in a file or the terminal, instead of only putting the cursor in the input box (always applied).

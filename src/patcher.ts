@@ -174,6 +174,7 @@ const NEW_LOOK_POINTS: ReadonlySet<string> = new Set([
   "inputSeed",
   "viewKeep",
   "selectionFollows",
+  "dragSelect",
   "nameBlur",
   "nameLeave",
   "sessionDelete",
@@ -7994,6 +7995,204 @@ export function sideBarFocusInert(host: string, web: string): boolean {
 }
 // The context key, for the scenario's check against package.json.
 export const sideBarFocusKey = SBF_KEY;
+
+// ---------------------------------------------------------------------------
+// Drag selection from outside (always on): a drag across the chat's text
+// selects it even where the focus was outside the chat as the drag began, in a
+// file or in the terminal, as a drag across a file does. Claude Code answers
+// its window getting the focus by handing the focus on to the input box (or to
+// the card, where one waits for an answer), a moment after the event, unless
+// something else in the chat took it. In such a drag the press is what brings
+// the focus, so the input box took it some ten milliseconds in, and Blink
+// selects nothing more once the focus moves under a press: the first drag only
+// put the cursor in the input box, and it took a second one to select.
+//
+// Now a press under way puts that step off until it ends. One that selected
+// text leaves the focus where the press put it, as a drag in a chat that has
+// the focus does. Any other, a plain click above all, hands the focus on once
+// it is released, by Claude Code's own test asked again then, so what a click
+// opened keeps the focus. A press with Ctrl held, which opens the context menu
+// on macOS, and the other buttons stay as they are.
+//
+// Two fragments around the one function that hands the focus on,
+// `<hand>=(<why>)=>{setTimeout(()=>{...if(<test>(document.activeElement,
+// document.body,<classes>.messagesContainer,<...>,document.hasFocus()))
+// <box>.emit("")},0)}`, which the listener of the window's focus calls with
+// "window":
+//
+//   watch  a declarator ahead of <hand>, the compiled ccupDragSelectWeb, which
+//          follows the main button's press
+//   hold   ahead of `<box>.emit("")`, which waits where a press is under way
+//
+// The same from 2.1.302 through 2.1.358.
+// ---------------------------------------------------------------------------
+const DSEL_WATCH = "/*ccup:dragSelect:watch*/";
+const DSEL_HOLD = "/*ccup:dragSelect:hold*/";
+const DSEL_END = "/*ccup:dragSelectEnd*/";
+const DSEL_FRAG_RE =
+  /\/\*ccup:dragSelect:(?:watch|hold)\*\/[\s\S]*?\/\*ccup:dragSelectEnd\*\//g;
+const DSEL_FILE = "webview/index.js";
+// How the test begins, which nothing else in the bundle does, how far back the
+// page's boot function can start from it, and how many functions can lie in
+// between.
+const DSEL_TEST = "(document.activeElement,document.body,";
+const DSEL_REACH = 60000;
+const DSEL_TRIES = 60;
+
+// Follows the main button's press, and gives the function that puts a step off
+// until the press under way ends, false where there is none. Compiled into the
+// webview bundle by toString, so it may use only the page's globals.
+function ccupDragSelectWeb(): (step: () => void) => boolean {
+  const g = globalThis as Record<string, any>;
+  // When the press began, the selection it found, and the step that waits.
+  let press: { at: number; found: unknown[]; step?: () => void } | null = null;
+  const ends = (): unknown[] => {
+    const s = g.getSelection();
+    return [s?.anchorNode, s?.anchorOffset, s?.focusNode, s?.focusOffset];
+  };
+  const over = (): void => {
+    const was = press;
+    press = null;
+    if (!was?.step) return;
+    // Asked once the release has run its course: a click on selected text
+    // clears the selection only then.
+    g.setTimeout(() => {
+      const now = ends();
+      const selected =
+        g.getSelection()?.isCollapsed === false &&
+        now.some((x, i) => x !== was.found[i]);
+      if (!selected) was.step!();
+    }, 0);
+  };
+  const on = (type: string, act: (e: any) => void): void =>
+    g.addEventListener(type, act, true);
+  on("mousedown", (e) => {
+    if (!e.button && !e.ctrlKey)
+      press = { at: g.performance.now(), found: ends() };
+  });
+  on("mouseup", (e) => {
+    if (!e.button) over();
+  });
+  // Text dragged off ends in no release, and a release the page never heard of
+  // shows in the next move.
+  on("dragend", over);
+  on("mousemove", (e) => {
+    if (press && !(e.buttons & 1)) over();
+  });
+  return (step) => {
+    // The focus a press brings comes right after it, so one whose release went
+    // unheard keeps no later focus waiting.
+    if (!press || g.performance.now() - press.at > 1000) return false;
+    press.step = step;
+    return true;
+  };
+}
+
+// The boot function and the two insertions, or null.
+function dragSelectFind(c: string): { unit: N; edits: Edit[] } | null {
+  const boots = unitsWith(
+    c,
+    DSEL_TEST,
+    "function",
+    isFn,
+    DSEL_REACH,
+    DSEL_TRIES,
+  );
+  if (boots.length !== 1) return null;
+  const boot = boots[0];
+  const gate = nameOne(
+    boot,
+    (n) =>
+      n.type === "IfStatement" &&
+      !n.alternate &&
+      n.test.type === "CallExpression" &&
+      c.startsWith(DSEL_TEST, n.test.callee.end) &&
+      (n.test.arguments as N[]).some(
+        (a) => memberProp(a) === "messagesContainer",
+      ) &&
+      (n.test.arguments as N[]).some((a) =>
+        isCallOf(a, "document", "hasFocus"),
+      ),
+  );
+  // <box>.emit("")
+  const body = gate?.consequent;
+  const does = body?.type === "BlockStatement" ? body.body[0] : body;
+  const emit = does?.type === "ExpressionStatement" ? does.expression : null;
+  if (
+    !gate ||
+    (body.type === "BlockStatement" && body.body.length !== 1) ||
+    emit?.type !== "CallExpression" ||
+    memberProp(emit.callee) !== "emit" ||
+    emit.arguments.length !== 1 ||
+    !isStr(emit.arguments[0], "")
+  )
+    return null;
+  // The timer's callback, then <hand>, the declarator the timer is set in.
+  const around = (n: N): N | null => {
+    let f = n.parent;
+    while (f && !isFn(f)) f = f.parent;
+    return f ?? null;
+  };
+  const late = around(gate);
+  const timer = late?.parent;
+  const hand = timer ? around(timer)?.parent : null;
+  const name = hand?.type === "VariableDeclarator" ? idName(hand.id) : null;
+  if (
+    timer?.type !== "CallExpression" ||
+    idName(timer.callee) !== "setTimeout" ||
+    !name ||
+    // window.addEventListener("focus",()=>{...<hand>("window")...})
+    !nameOne(
+      boot,
+      (n) =>
+        n.type === "CallExpression" &&
+        isMember(n.callee, "window", "addEventListener") &&
+        isStr(n.arguments[0], "focus") &&
+        !!nameOne(
+          n.arguments[1],
+          (k) =>
+            k.type === "CallExpression" &&
+            idName(k.callee) === name &&
+            isStr(k.arguments[0], "window"),
+        ),
+    )
+  )
+    return null;
+  const test = c.slice(gate.test.start, gate.test.end);
+  const go = c.slice(emit.start, emit.end);
+  return {
+    unit: boot,
+    edits: [
+      {
+        pos: hand!.start,
+        text: `${DSEL_WATCH}ccupDragSelect=(${ccupDragSelectWeb.toString()})(),${DSEL_END}`,
+      },
+      {
+        pos: emit.start,
+        text: `${DSEL_HOLD}ccupDragSelect(()=>${test}&&${go})||${DSEL_END}`,
+      },
+    ],
+  };
+}
+
+// The native webview bundle with both fragments in, or null when the site is
+// missing or an edit would not parse.
+const dragSelectBuild = sdelMemo((native) => {
+  const site = dragSelectFind(native);
+  if (!site) return null;
+  const out = applyEdits(native, site.edits);
+  return unitsReparse(out, site.edits, [[site.unit, isFn]]) ? out : null;
+});
+function dragSelectPatch(native: string): string | null {
+  return dragSelectBuild(native);
+}
+
+// The webview bundle, patched or not, as an apply writes this point into it,
+// or null when its site is gone. scripts/repro's drag-select.mjs serves this,
+// so it runs exactly what the patcher writes and doubles as the drift canary.
+export function dragSelectWebview(web: string): string | null {
+  return dragSelectBuild(web.replace(DSEL_FRAG_RE, ""));
+}
 
 // ---------------------------------------------------------------------------
 // Patch fault reports (always on, two halves): a patch can sit in Claude
@@ -26780,6 +26979,14 @@ const ALWAYS_POINTS: AlwaysPoint[] = [
     file: SFOLLOW_FILE,
     frags: SFOLLOW_FRAG_RE,
     patch: selectionFollowsPatch,
+  },
+  {
+    kind: "inline",
+    id: "dragSelect",
+    label: "drag selection from outside the chat",
+    file: DSEL_FILE,
+    frags: DSEL_FRAG_RE,
+    patch: dragSelectPatch,
   },
   {
     kind: "inline",

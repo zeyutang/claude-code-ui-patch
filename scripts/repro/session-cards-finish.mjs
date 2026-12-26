@@ -15,9 +15,11 @@
 //             dot back in its place
 //   stopped   a turn you stop, or whose permission prompt you refuse, leaves a
 //             ring, and the next one that finishes a green dot
-//   native    Claude Code marks a turn that ends while you are away unread and
-//             takes the mark back as the window returns, by itself (2.1.333
-//             and later), which is what the card must outlast
+//   native    on the bundle without the strip, Claude Code marks a turn that
+//             ends while you are away unread and takes the mark back as the
+//             window returns (2.1.333 and later), which is what the card must
+//             outlast, and marks none that ends in front of you, so the strip
+//             sets the mark itself (see session-cards-mark.mjs)
 //   away      a turn that finishes while you are away, by any of the ways,
 //             turns the card green, and it is green still once you are back
 //   lasts     through the pointer crossing the chat, a modifier key by itself,
@@ -94,13 +96,15 @@ export async function run(ctx) {
   if (!ok) return false;
 
   let look = "old";
+  let bare = false; // the bundle without the strip
   const server = createServer((req, res) => {
     const rel = req.url.split("?")[0];
     const send = (type, body) =>
       res
         .writeHead(200, { "content-type": type, "cache-control": "no-store" })
         .end(body);
-    if (rel === "/wv/index.js") send(TYPES[".js"], looks[look][0]);
+    if (rel === "/wv/index.js")
+      send(TYPES[".js"], bare ? native : looks[look][0]);
     else if (rel === "/wv/look.css")
       send(TYPES[".css"], readFileSync(join(dir, looks[look][1])));
     else if (rel.startsWith("/wv/")) {
@@ -269,6 +273,52 @@ export async function run(ctx) {
   };
   const said = (o) => JSON.stringify(o);
 
+  // What Claude Code says of its own mark, by itself, for a turn that ends in
+  // front of you and for one that ends in each way of being away.
+  const alone = async () => {
+    bare = true;
+    await ctx.navigate(base + (look === "new" ? "?look=new" : ""));
+    bare = false;
+    if (!(await until(`!!${q(INPUT)}&&!!${q(`.${chat}`)}`)))
+      throw new Error("the chat never came up");
+    await push({
+      type: "session_states_update",
+      sessions: [],
+      activeSessionId: S.A,
+      openSessionIds: [],
+      unreadSessionKeys: [],
+    });
+    await ctx.sleep(300);
+    const turn = async (leave, back) => {
+      await ctx.evaluate(`window.__sent.length=0;${q(INPUT)}.focus()`);
+      await ctx.insertText("Go on.");
+      await key("Enter", "Enter", 13, { text: "\r" });
+      await until(`Object.keys(window.__lives).length===1`, 4000);
+      await ctx.sleep(200);
+      await leave?.();
+      await end();
+      await ctx.sleep(200);
+      await back?.();
+      await ctx.sleep(200);
+      return JSON.parse(
+        await ctx.evaluate(
+          `JSON.stringify(window.__sent.filter(function(m){return m.type==="request:set_session_unread"}).map(function(m){return m.unread}))`,
+        ),
+      );
+    };
+    const sent = { "in front of you": await turn() };
+    for (const [name, way] of Object.entries(ways))
+      sent[name] = await turn(way.leave, way.back);
+    check(
+      `${look} look, native: Claude Code by itself marks a turn that ends while you are away unread, takes the mark back on your return, and marks none that ends in front of you`,
+      Object.entries(sent).every(
+        ([name, words]) =>
+          words.join() === (name === "in front of you" ? "" : "true,false"),
+      ),
+      said(sent),
+    );
+  };
+
   const pass = async () => {
     const at = `${look} look`;
     await ctx.navigate(base + (look === "new" ? "?look=new" : ""));
@@ -368,13 +418,6 @@ export async function run(ctx) {
     );
     await clear();
 
-    const marks = async () =>
-      JSON.parse(
-        await ctx.evaluate(
-          `JSON.stringify(window.__sent.filter(function(m){return m.type==="request:set_session_unread"}).map(function(m){return m.unread}))`,
-        ),
-      );
-    const from = (await marks()).length;
     const seen = {};
     for (const [name, way] of Object.entries(ways)) {
       if (name === "another window" && !told) continue;
@@ -382,14 +425,6 @@ export async function run(ctx) {
       await ctx.sleep(400);
       seen[name].push(await mark());
       await clear();
-    }
-    if (follows) {
-      const sent = (await marks()).slice(from);
-      check(
-        `${at}, native: Claude Code marks each such turn unread and takes the mark back on your return, by itself`,
-        said(sent) === said(Object.keys(ways).flatMap(() => [true, false])),
-        said(sent),
-      );
     }
     check(
       `${at}, away: a turn that finishes while you are away leaves the card green once you are back, its label saying so`,
@@ -622,7 +657,10 @@ export async function run(ctx) {
   };
 
   try {
-    for (look of Object.keys(looks)) await pass();
+    for (look of Object.keys(looks)) {
+      if (follows) await alone();
+      await pass();
+    }
     const err = await ctx.evaluate(
       `document.getElementById("claude-error").textContent`,
     );

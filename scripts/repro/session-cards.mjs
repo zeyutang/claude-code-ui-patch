@@ -18,9 +18,9 @@
 //             does a session reported leaving idle in an editor tab or in a
 //             terminal, while a model change's echo, a slash command, and an
 //             interruption marker landing in a session leave it in place
-//   active    the session on screen is marked, shows neither a request nor
-//             Claude Code's unread mark, and its text takes the input box's
-//             color
+//   active    the session on screen is marked, shows neither a request nor an
+//             unread mark that comes while it is there, and its text takes the
+//             input box's color
 //   pending   the host's feed: awaiting input in a tab, and Claude Code's
 //             unread mark, each mark the card, its reason in the label read
 //             out to assistive tech
@@ -66,8 +66,9 @@
 //             is on screen turns its circle green until you open it, a grey
 //             ring once you move on, and a permission request arriving there
 //             turns it amber, its title breathing in step (what a turn that
-//             finishes on screen shows is session-cards-finish.mjs's, on this
-//             page)
+//             finishes on screen shows is session-cards-finish.mjs's, and what
+//             it does to Claude Code's unread mark session-cards-mark.mjs's,
+//             both on this page)
 //   keys      the strip is one tab stop, arrows move between its cards
 //             (Home and End reaching the first and the last), and Enter opens
 //             a card
@@ -1022,7 +1023,12 @@ export async function run(ctx) {
 
     // Pending from the host's feed: B awaits input in a tab, D and A unread.
     // E runs in a surface the feed reports, first seen running there, so it
-    // keeps its place.
+    // keeps its place. A feed before it says nothing is unread, so A's mark
+    // comes while A is on screen, and not as the view comes up, where it tells
+    // of a finished turn (see session-cards-mark.mjs).
+    await ctx.evaluate(
+      `window.__push({type:"session_states_update",sessions:[],activeSessionId:"${S.A}",openSessionIds:[],unreadSessionKeys:[]})`,
+    );
     await ctx.evaluate(
       `window.__push({type:"session_states_update",sessions:[{sessionId:"${S.A}",state:"idle",title:"x"},` +
         `{sessionId:"${S.B}",state:"waiting_input",title:"${TITLES.B}"},{sessionId:"${S.E}",state:"running",title:"${TITLES.E}"}],` +

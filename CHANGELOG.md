@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- With `chatSessionCards` or `newLook.chatSessionCards` on:
+  - a card that a finished turn turned green is still green after a window reload or a restart of the extensions, until you do something in its session
+  - a green session is marked unread in Claude Code too, so its Session history and its list of sessions show a dot for it, and in the new look the count on its icon now includes a green session that is not on screen
+  - a finished session that Claude Code brings on screen, such as one you pick in its list of sessions in another view, stays green until you do something in it
+
 ## 1.9.5
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on, the open session's card turns green when its turn finishes, as the other cards do, instead of going back to a ring, and stays green until you click, type or scroll in the chat, even after you leave for another desktop or window and come back.

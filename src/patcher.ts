@@ -16872,11 +16872,24 @@ export const stitchFrames = ccupStitchHost;
 //            on screen press, type or scroll in the chat, press its card, or
 //            start a turn (see act). Seeing the chat does not end it, however
 //            you came to (it finished in front of you, with the cursor in the
-//            input box say, or you came back to its window from another one
-//            or another desktop), nor does moving to another session. The
-//            session on screen shows no request, which is in front of you,
-//            and no unread mark, which Claude Code itself takes back as soon
-//            as the chat is in front of you
+//            input box say, you came back to its window from another one or
+//            another desktop, or Claude Code brought the session on screen, as
+//            it does after a reload or for one you pick in its list in another
+//            view), nor does moving to another session. The session on screen
+//            shows no request, which is in front of you
+//
+// The unread mark is the one state of these that the strip sets as well (see
+// share). A turn that finishes marks its session unread wherever you are, and
+// whatever ends its green takes the mark back. So the card says what Claude
+// Code's Session history, its list of sessions and the count on its icon say,
+// and after a reload, which ends the page's memory, the green is read off the
+// mark. Claude Code marks no turn that ends in front of you, and takes a mark
+// back as the chat comes back in sight, as it shows a session, and as the
+// session's CLI names it, so the strip sets the mark again after each of these.
+// A mark that goes for any other reason does not end a green the page knows of
+// itself, since two windows that write at the same moment can undo each
+// other's marks.
+//
 // The strip holds every such session and scrolls sideways like the editor's
 // tab row, the wheel included, spanning the sidebar's whole width as that
 // row spans its editor group's, and bringing the card on screen into view
@@ -16928,7 +16941,10 @@ export const stitchFrames = ccupStitchHost;
 // input box's entry (messageInput) the card on screen shows no draft, while
 // the others still do; without the manager's listSessionsAfterInFlight (in
 // every build from 2.1.286) a read for a session just reported can join one
-// in flight that began before it, and the next read takes the session.
+// in flight that began before it, and the next read takes the session. And
+// without the connection's setSessionUnread or activateSessionEvents (both in
+// every build from 2.1.286) the green lives in the page's memory alone, or a
+// session the host asks for counts as one you opened.
 // ---------------------------------------------------------------------------
 const SCARD_MARKER = "/*ccup:scard*/";
 const SCARD_END = "/*ccup:scardEnd*/";
@@ -17035,11 +17051,17 @@ const SCARD_RELIST_MAX = 8;
 // reload cut short.
 const SCARD_SETTLE_MS = 300;
 // How long after a turn finished on screen, after the chat came back into your
-// sight, and after the last act of its kind, what you do in the chat counts as
-// an answer to the finish. Whatever comes sooner was under way before it: what
-// you are typing as the turn ends, the click that raises the window, or a
-// smoothed wheel still coasting from the desktop you left.
+// sight or Claude Code brought a session on screen, and after the last act of
+// its kind, what you do in the chat counts as an answer to the finish. Whatever
+// comes sooner was under way before it: what you are typing as the turn ends,
+// the click that raises the window, or a smoothed wheel still coasting from the
+// desktop you left.
 const SCARD_ACT_MS = 500;
+// How long the unread mark of a green session on screen is set again when it
+// goes, counted from what has Claude Code take it back: the session coming on
+// screen or back into your sight, its host asking for it, or its CLI naming it,
+// which can come well after the session does.
+const SCARD_BACK_MS = 10000;
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -17080,6 +17102,7 @@ interface ScardCfg {
   relistMax: number; // the most reads one such session asks for
   settleMs: number; // the rest that finishes a turn, and the least one lasts
   actMs: number; // the pause before what you do counts as new
+  backMs: number; // how long a mark Claude Code takes back is set again
   hover: string; // a hover a cursor hidden by typing does not count for
 }
 
@@ -17307,12 +17330,77 @@ function ccupSessionCardsWeb(
   const restAt = new WeakMap<object, number>();
   let restT = 0;
   const seen = new Map<string, string>();
+  // A session's id, without the effect following it where that can be.
+  const idOf = (s: any): string | undefined =>
+    s?.sessionId.peek?.() ?? s?.sessionId.value;
+  // Claude Code's unread mark set or taken back, as the green stands (see the
+  // point's comment). The host is told as Claude Code's own list tells it, once
+  // the effect that found the change is through and Claude Code's own effects
+  // with it, which take the mark back as the chat comes back in sight. It is
+  // told once more as it answers: VS Code keeps an extension's state as one
+  // value and hands every write back to the extension, which can undo one made
+  // a moment later, and a second word costs nothing where the first was kept.
+  // No timer does this, since those of a page out of sight run once a second.
+  const share = (s: any): void => {
+    const id = idOf(s);
+    const tell = (): unknown => {
+      const c = mgr.comms.connection?.peek?.() ?? mgr.comms.connection?.value;
+      return id ? c?.setSessionUnread?.(id, done.has(s)) : undefined;
+    };
+    void Promise.resolve()
+      .then(tell)
+      .then(tell)
+      .catch(() => {});
+  };
+  // A session that Claude Code brings on screen by itself is one you came to
+  // and did nothing in yet, so its green stays. That is (1) the one the view
+  // comes up with, which it waits for (booting) until a session has come, or
+  // until you did something in the new one it came up with, (2) the one its
+  // host asks for, picked in its list in another view, by a command or anywhere
+  // else outside the chat, whose id it says ahead of the switch (asked), even
+  // before the view has come up with its own, and (3) one that comes while the
+  // chat is out of your sight, as a click on Claude Code's system notification
+  // has it. Any other one you opened, as you did the one whose card you pressed
+  // (picked), whatever else holds.
+  let booting = true;
+  let asked = "";
+  let picked: any = null;
+  const linked = new WeakSet<object>();
+  const link = (c: any): void => {
+    if (!c || linked.has(c)) return;
+    linked.add(c);
+    c.activateSessionEvents?.add?.((e: any) => {
+      asked = e?.sessionId || "";
+      backAt = clearAt = g.performance.now();
+      if (asked !== idOf(front)) return;
+      // On screen already, so no switch comes. Saying the mark again keeps the
+      // host from taking it back at the session's next change.
+      asked = "";
+      if (done.has(front)) share(front);
+    });
+  };
+  // The session brought on screen, until the host has told of its mark. Then
+  // whether the one on screen was green and marked at the last count, whether
+  // its CLI had named it, and when Claude Code last had a reason to take its
+  // mark back (see SCARD_BACK_MS).
+  let arrived: any = null;
+  let marked = false;
+  let named = false;
+  let clearAt = -Infinity;
   // Whether you stopped the turn that just ended (Esc, the Stop button, or a
   // permission prompt refused): Claude Code closes such a turn with a row that
   // says so, which is in by the time the session stops being busy.
   const stopped = (s: any): boolean => {
     const c = s.messages.value.at(-1)?.content?.at?.(-1)?.content;
     return `${c?.text ?? ""}`.startsWith("[Request interrupted by user");
+  };
+  // Whether a turn under way is one you started: what you sent, a slash command
+  // included, is the last row until Claude's first. A turn the CLI starts by
+  // itself, as when a background task has finished, follows a row that is not
+  // yours.
+  const yours = (s: any): boolean => {
+    const m = s.messages.value.at(-1);
+    return m?.type === "user" && m.origin?.kind === "human";
   };
   // Whether the chat is out of your sight, by the signals Claude Code marks a
   // finished turn unread by: its view hidden, or its window left. Builds
@@ -17406,16 +17494,57 @@ function ccupSessionCardsWeb(
 
   const compute = (): any[] => {
     const active = mgr.activeSession.value;
-    if (active !== front) {
-      // opened, which answers a turn that finished there
+    const feed = mgr.comms;
+    const told = feed.unreadSessionKeys.value;
+    const unread = new Set<string>(told || []);
+    const shown = active?.sessionId.value;
+    link(feed.connection?.value);
+    if (active !== front || (booting && shown)) {
+      // The one left is green still, and Claude Code takes back the mark of
+      // each session it shows, however briefly, such as the one the view comes
+      // up with ahead of the one its host asked for.
+      if (active !== front && done.has(front)) share(front);
       front = active;
-      done.delete(active);
+      marked = false;
+      arrived = null;
+      if (shown && active !== picked && (booting || shown === asked || gone()))
+        arrived = active;
+      else if (done.delete(active) || unread.has(shown))
+        // opened by you, which answers a turn that finished there
+        share(active);
+      if (shown) booting = false;
+      if (shown === asked) asked = "";
+      picked = null;
+    }
+    // One that comes on screen by itself is green still, by the mark where
+    // this view does not know of its turn, as after a reload.
+    if (arrived && told !== undefined) {
+      if (unread.has(shown)) done.add(arrived);
+      if (done.has(arrived)) {
+        marked = true;
+        backAt = clearAt = g.performance.now();
+      }
+      arrived = null;
     }
     const back = out;
     out = gone();
-    if (back && !out) backAt = g.performance.now();
-    const feed = mgr.comms;
-    const unread = new Set<string>(feed.unreadSessionKeys.value || []);
+    if (back && !out) {
+      backAt = clearAt = g.performance.now();
+      if (done.has(active)) share(active);
+    }
+    const byCli = active?.sessionIdFromCli?.value === true;
+    if (byCli && !named) clearAt = g.performance.now();
+    named = byCli;
+    // Taken back by Claude Code since the last count.
+    const has = done.has(active) && unread.has(shown);
+    if (
+      marked &&
+      !has &&
+      done.has(active) &&
+      g.performance.now() - clearAt < cfg.backMs
+    )
+      share(active);
+    marked = has;
     const tabs = new Set<string>(feed.openSessionIds.value || []);
     const away = new Map<string, any>();
     for (const x of feed.liveElsewhereSessions.value || [])
@@ -17464,7 +17593,6 @@ function ccupSessionCardsWeb(
       // A conversation begun here gets its card with its id.
       if (!key) continue;
       let waiting = false;
-      let ended = false;
       let ongoing = false;
       // Held here: it has a channel. The signal, since the session's own
       // claudeChannelId getter peeks, which an effect would not follow.
@@ -17494,6 +17622,9 @@ function ccupSessionCardsWeb(
         if (ongoing) {
           restAt.delete(s);
           if (from === undefined) workAt.set(s, now);
+          // A turn you start answers the one before it, though what you typed
+          // to start it ran on from that one's end (see act).
+          if (yours(s) && done.delete(s)) share(s);
         } else if (from !== undefined) {
           const at = restAt.get(s) ?? now;
           restAt.set(s, at);
@@ -17507,14 +17638,17 @@ function ccupSessionCardsWeb(
             }, cfg.settleMs + 10);
           } else {
             workAt.delete(s);
-            if (cut) done.delete(s);
-            else if (!brief) {
+            if (cut) {
+              // Claude Code itself marks it unread where you had moved off.
+              done.delete(s);
+              share(s);
+            } else if (!brief) {
               done.add(s);
+              share(s);
               if (s === active) endAt = now;
             }
           }
         }
-        ended = done.has(s) && !ongoing;
         note(id, promptAt(s));
       } else {
         // Held elsewhere: the state an editor tab here reports, else what a
@@ -17539,6 +17673,8 @@ function ccupSessionCardsWeb(
         )
           note(id, Date.now());
         if (phase) seen.set(id, phase);
+        // Another surface's to answer now, which its mark alone tells of.
+        if (s !== active && (tabs.has(id) || away.has(id))) done.delete(s);
       }
       // The circle, by the first of these that holds: a prompt or question
       // waiting on you (solid amber, the title breathing), work that asks
@@ -17547,16 +17683,9 @@ function ccupSessionCardsWeb(
       // the session on screen's in its own color), else a ring. The session on
       // screen takes no amber, what it asks being in front of you.
       const working = ongoing && !waiting;
-      const pending =
-        s === active
-          ? done.has(s) && !ongoing
-            ? "done"
-            : ""
-          : waiting
-            ? "input"
-            : (ended || unread.has(id)) && !ongoing
-              ? "done"
-              : "";
+      const ended =
+        !ongoing && (done.has(s) || (s !== active && unread.has(id)));
+      const pending = s !== active && waiting ? "input" : ended ? "done" : "";
       rows.push({
         s,
         id: key,
@@ -18022,7 +18151,10 @@ function ccupSessionCardsWeb(
     const away = !doc.hasFocus();
     try {
       if (r.active) {
-        if (done.delete(r.s)) refresh();
+        if (done.delete(r.s)) {
+          share(r.s);
+          refresh();
+        }
         if (away) {
           g.focus();
           mgr.context?.atMentionEvents?.emit?.("");
@@ -18032,6 +18164,7 @@ function ccupSessionCardsWeb(
       if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) return;
       if (away) g.focus();
       carry(r.s);
+      picked = r.s;
       mgr.activeSession.value = r.s;
     } catch {
       // the session stays where it was
@@ -18241,6 +18374,7 @@ function ccupSessionCardsWeb(
   ];
   const lastAct: Record<string, number> = {};
   const act = (e: any): void => {
+    if (front) booting = false; // the view has come up, if with a new session
     if (!done.has(front) || e.target?.closest?.(".ccup-cards")) return;
     if (
       e.type === "keydown" &&
@@ -18256,6 +18390,7 @@ function ccupSessionCardsWeb(
     lastAct[e.type] = at;
     if (gone() || at - since < cfg.actMs) return;
     done.delete(front);
+    share(front);
     refresh();
   };
   for (const type of ["pointerdown", "keydown", "wheel"])
@@ -18588,6 +18723,7 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       relistMax: SCARD_RELIST_MAX,
       settleMs: SCARD_SETTLE_MS,
       actMs: SCARD_ACT_MS,
+      backMs: SCARD_BACK_MS,
       hover: HOVER,
     };
     const edit: Edit = {

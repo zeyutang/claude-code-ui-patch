@@ -16843,29 +16843,26 @@ export const stitchFrames = ccupStitchHost;
 //            a session's latest time, so a session that leaves this view
 //            keeps its place; one seen in neither way sorts by Claude Code's
 //            own activity time, which is at least as late as its last prompt
-//   at work  for a session this view holds, a turn in progress (one waiting
-//            on you included) or a background task of its still running,
-//            whose report is still to come: an agent or a workflow, as
-//            Claude Code itself counts a session running, and also a shell,
-//            a monitor, or any other kind, which it does not (a turn that
-//            ended with one still running would otherwise read as finished
-//            before the task reports back). A task the CLI marks ambient is
-//            none of these: the watch a session keeps on an artifact it
-//            published, for comments sent to it, or housekeeping of Claude
-//            Code's own. It has no report to come and can last as long as
-//            the session's process, and Claude Code leaves it out of its own
-//            marks too (builds before 2.1.333, and the old look before
-//            2.1.341, drop the CLI's flag, so there it counts). For any other
-//            session, the state the host relays from the surface holding it
-//            (running or waiting_input, or a terminal or window holding it
-//            running or waiting), which counts no such task. A reload closes
-//            every channel the view held, and a host restart every CLI the
-//            host ran, so neither leaves a session that stopped reading as at
-//            work
+//   at work  by Claude Code's own rule, the one behind the state it reports
+//            for a session, its row's dot in Session history and the number on
+//            the side bar's icon: for a session this view holds, a turn in
+//            progress (one waiting on you included), or an agent or a workflow
+//            in the background. A shell, a monitor and any other task there
+//            count for nothing, so a turn that ends with one still running is
+//            over: Claude is not at work, and what the task waits for may be
+//            you, such as a script it asked you to start. For any other
+//            session, or one at rest here that another surface has open too,
+//            the state the host relays from that surface (running or
+//            waiting_input, or a terminal or window holding it running or
+//            waiting), told by the same rule there. A reload closes every
+//            channel the view held, and a host restart every CLI the host ran,
+//            so neither leaves a session that stopped reading as at work
 //   pending  for a session this view holds, its own pending permission and
-//            question requests, and a turn that finished, on screen or behind
-//            another session, though not one you stopped yourself; for any
-//            other one, the state the host relays from the surface holding it
+//            question requests, by the same rule a message from another
+//            session held for your review and, at rest, a sandbox request left
+//            open, and a turn that finished, on screen or behind another
+//            session, though not one you stopped yourself; for any other one,
+//            the state the host relays from the surface holding it
 //            (waiting_input, or a terminal or window holding it waiting); and
 //            for every session, Claude Code's unread mark. A finished turn
 //            shows until you do something in its session: open it, or with it
@@ -17044,7 +17041,7 @@ const SCARD_RELIST_MS = 2000;
 const SCARD_RELIST_MAX = 8;
 // How long a session rests before the turn it had counts as finished. The next
 // one can follow within moments (a prompt you queued, or the turn that a
-// finished background task starts, about 100ms on), and its card goes on
+// finished background agent starts, about 100ms on), and its card goes on
 // working through them rather than flashing green in between. Work over
 // sooner than that was no turn of Claude's: the CLI opens and closes one at
 // once, with nothing in it, as it resumes a session whose background task a
@@ -17603,17 +17600,20 @@ function ccupSessionCardsWeb(
           ...s.userDialogRequests.value,
         ];
         for (const q of asks) follow(s, q);
-        waiting = asks.length > 0;
-        // A turn, or a background task still to report: the agents and
-        // workflows Claude Code counts as running, and the rest it lists
-        // (a shell, a monitor), which it does not, less the ambient ones,
-        // which have nothing to report (see the point's comment).
+        // By Claude Code's own rule (see the point's comment): at work with a
+        // turn, or an agent or a workflow in the background, and nothing else
+        // it runs there; waiting on you with a request, with a message from
+        // another session held for your review, or, once it rests, with a
+        // sandbox request left open. A held message stops no turn, so the
+        // session on screen shows the turn.
         ongoing =
-          s.busy.value ||
-          s.backgroundTaskIds.value.size > 0 ||
-          [...(s.backgroundTasks?.value?.values() ?? [])].some(
-            (t: any) => !t.isAmbient,
-          );
+          (s.busy.value && s.heldElsewhere?.value !== true) ||
+          s.backgroundTaskIds.value.size > 0;
+        waiting =
+          asks.length > 0 ||
+          (!(ongoing && s === active) &&
+            s.heldPeerMessages?.value.length > 0) ||
+          (!ongoing && s.sandboxAsk?.value !== undefined);
         // The turn it had is finished once it has rested for cfg.settleMs,
         // the card at work until then, unless you stopped it, which shows at
         // once, or it was over too soon to be one, which changes nothing.
@@ -17650,9 +17650,11 @@ function ccupSessionCardsWeb(
           }
         }
         note(id, promptAt(s));
-      } else {
-        // Held elsewhere: the state an editor tab here reports, else what a
-        // terminal or another window holding it shows.
+      }
+      // Held elsewhere, or at rest here and held elsewhere too: the state an
+      // editor tab here reports, else what a terminal or another window
+      // holding it shows.
+      if (!held || (!ongoing && !waiting && (tabs.has(id) || away.has(id)))) {
         const now = states.get(id)?.state;
         const act = tabs.has(id) ? undefined : away.get(id)?.activity;
         waiting = now === "waiting_input" || act === "waiting";

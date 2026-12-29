@@ -565,6 +565,16 @@ export const FIGURES = {
       unreadSessionKeys: [D],
     };
     await k.ev(`__host.push(${JSON.stringify(states)})`);
+    // The session on screen has left a command running, which the pill under
+    // its input box counts.
+    const tasks = {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        { task_id: "b1", task_type: "local_bash", description: "npm test" },
+      ],
+    };
+    await k.ev(`__host.io("${A}",${JSON.stringify(tasks)})`);
     await k.sleep(600);
     const box = await k.box(BOX);
     const view = { x: 0, y: box.y - 12, w: W, h: 620 - box.y + 12 };
@@ -582,7 +592,7 @@ export const FIGURES = {
     // a working one draws its dots on (its ::before) inside.
     const mark = async (state, text) => {
       const styles = await k.ev(
-        `[null,"::before"].map(p=>{const s=getComputedStyle(document.querySelector(".ccup-card[${state}] .ccup-card-dot"),p);return ["display","overflow","width","height","margin","border-radius","background-color","box-shadow","clip-path"].map(q=>q+":"+s.getPropertyValue(q)).join(";").replaceAll('"',"&quot;")})`,
+        `[null,"::before"].map(p=>{const s=getComputedStyle(document.querySelector(".ccup-card[${state}] .ccup-card-dot"),p);return ["display","overflow","width","height","margin","border-radius","background-color","box-shadow","clip-path","mask"].map(q=>q+":"+s.getPropertyValue(q)).join(";").replaceAll('"',"&quot;")})`,
       );
       return `<span><i style="${styles[0]}"><b style="${styles[1]}"></b></i>${text}</span>`;
     };
@@ -591,7 +601,8 @@ export const FIGURES = {
       note:
         (await mark("data-working", "at work")) +
         (await mark("data-pending=input", "waiting on you")) +
-        (await mark("data-pending=done", "finished")),
+        (await mark("data-pending=done", "finished")) +
+        (await mark("data-task", "command still running")),
     };
   },
 

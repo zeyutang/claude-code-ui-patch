@@ -39,11 +39,14 @@
 //             to .4, a dot's depth, every breathing circle in step, a card
 //             that moves or remounts included; one waiting on you holds still
 //             (solid amber, or in the card's color on screen), a finished one
-//             turns green, though a shell of its, or the watch on an artifact
-//             it published, still runs in the background, in both looks, while
-//             an agent there keeps it breathing until it is gone, and after a
-//             reload every card is a ring (session-cards-state.mjs holds the
-//             cards against Claude Code's own word for each of these)
+//             turns green, though a shell of its still runs in the background,
+//             in both looks, while an agent there keeps it breathing until it
+//             is gone, and after a reload every card is a ring; the shell's
+//             card is the orange mark standing still once you have seen to the
+//             turn, though not for the watch on an artifact the session
+//             published, and a session a terminal holds has a hollow mark
+//             (session-cards-state.mjs holds the cards against Claude Code's
+//             own word for each of these)
 //   seamless  the card on screen is the chat's own background, joined to
 //             the chat above with no edge, its bottom corners rounded and the
 //             strip curving into it at the top, on the screen's pixels, and
@@ -176,8 +179,11 @@
 //             in place of the working dot the three dots of its working line
 //             ("Percolating…"), running the same wave as that line's canvas
 //             draws, step for step at its pace, though with Reduce motion on
-//             too, and around the amber dot the halo of a running call's dot
-//             in the transcript, no title moving with its card's state
+//             too, around the amber dot the halo of a running call's dot in
+//             the transcript, for a shell left running the still dots of the
+//             pill that counts it, and for a session at work in a terminal the
+//             ring of dots of its row, turning, no title moving with its
+//             card's state
 //
 //   node scripts/cdp-driver.mjs scripts/repro/session-cards.mjs 420 700
 //
@@ -731,20 +737,23 @@ export async function run(ctx) {
     }
   };
   // The cards as shown: session letter, then * for the one on screen, ! for a
-  // solid amber circle (waiting on you) and + for a solid green one (a turn
-  // that ended unseen).
+  // solid amber circle (waiting on you), ^ for a hollow one (waiting on you in
+  // a terminal or another window) and + for a solid green one (a turn that
+  // ended unseen).
   const LETTER = Object.fromEntries(Object.entries(S).map(([k, v]) => [v, k]));
   const strip = async () =>
     (
       await json(
-        `[].map.call(document.querySelectorAll(${JSON.stringify(CARD)}),function(b){var c=getComputedStyle(b.firstChild).backgroundColor;` +
-          `return[b.dataset.id,b.hasAttribute("data-active"),c===${JSON.stringify(AMBER)}?"!":c===${JSON.stringify(GREEN)}?"+":""]})`,
+        `[].map.call(document.querySelectorAll(${JSON.stringify(CARD)}),function(b){var s=getComputedStyle(b.firstChild),c=s.backgroundColor;` +
+          `return[b.dataset.id,b.hasAttribute("data-active"),c===${JSON.stringify(AMBER)}?"!":c===${JSON.stringify(GREEN)}?"+":` +
+          `s.borderTopColor===${JSON.stringify(AMBER)}?"^":""]})`,
       )
     )
       .map(([i, a, p]) => `${LETTER[i] ?? "?"}${a ? "*" : ""}${p}`)
       .join(" ");
   // Each card's letter, then its circle: - a ring, + filled and still, ~
-  // filled and breathing (? breathing unfilled, which should never show).
+  // filled and breathing, ? hollow and breathing (at work in a terminal or
+  // another window).
   const fills = async () =>
     (
       await json(
@@ -1045,6 +1054,12 @@ export async function run(ctx) {
       `(function(){var b=${cardEl("E")},d=b.firstChild,s=getComputedStyle(d),c=getComputedStyle(b);` +
         `return{bg:s.backgroundColor,edge:s.borderTopColor,w:s.width,mask:s.maskImage,ink:c.color,aria:b.getAttribute("aria-label")}})()`,
     );
+    // A card's edge: how wide, its color, what it encloses, and the label.
+    const edge = (k) =>
+      json(
+        `(function(){var b=${cardEl(k)},s=getComputedStyle(b.firstChild);` +
+          `return[s.borderTopWidth,s.borderTopColor,s.backgroundColor,b.getAttribute("aria-label").split(" \u2014 ")[1]||""]})()`,
+      );
     // A color as the live stylesheet resolves a variable, on a probe.
     const resolve = (v) =>
       ctx.evaluate(
@@ -1720,7 +1735,11 @@ export async function run(ctx) {
     );
     const slidF = await landSlides();
     await ctx.sleep(150);
-    const o2 = { order: await strip(), fill: await fills() };
+    const o2 = {
+      order: await strip(),
+      fill: await fills(),
+      edge: await edge("F"),
+    };
     check(
       "slide: a card moving first goes over every card it crosses, all the way, while a reveal shifts the others",
       crossF.seen > 3 &&
@@ -1730,7 +1749,10 @@ export async function run(ctx) {
         slidF.start.some((f) => f.id !== S.F && slidF.end[f.id] < f.x),
       JSON.stringify({ crossF, slidF: slidF.start }),
     );
-    const o3 = await step(tabC("idle"), termF("waiting"));
+    const o3 = {
+      ...(await step(tabC("idle"), termF("waiting"))),
+      edge: await edge("F"),
+    };
     const o4 = await step(tabC("idle"), termF("idle"));
     check(
       "order: a session reported leaving idle in an editor tab moves first, breathing while it runs",
@@ -1740,16 +1762,19 @@ export async function run(ctx) {
       JSON.stringify({ o0, o1 }),
     );
     check(
-      "order: so does one a terminal holds, breathing while it runs there",
+      "order: so does one a terminal holds, a hollow circle breathing while it runs there",
       o2.order.startsWith("F C ") &&
-        o2.fill.includes("F~") &&
-        o2.fill.includes("C-"),
+        o2.fill.includes("F?") &&
+        o2.fill.includes("C-") &&
+        o2.edge.join() === `2px,${RUN},rgba(0, 0, 0, 0),running in a terminal`,
       JSON.stringify(o2),
     );
     check(
-      "at work: waiting on you in a terminal holds the circle still in solid amber, a ring again once idle",
-      o3.order.startsWith("F! ") &&
-        o3.fill.includes("F+") &&
+      "at work: waiting on you in a terminal holds the circle still in hollow amber, an idle ring again once idle",
+      o3.order.startsWith("F^ ") &&
+        o3.fill.includes("F-") &&
+        o3.edge.join() ===
+          `2px,${AMBER},rgba(0, 0, 0, 0),awaiting input in a terminal` &&
         o4.order.startsWith("F ") &&
         o4.fill.includes("F-"),
       JSON.stringify({ o3, o4 }),
@@ -3429,8 +3454,12 @@ export async function run(ctx) {
 
     // Shell: a turn that ends with a shell of its still running, and with the
     // watch for comments that publishing an artifact starts, which lasts as
-    // long as the session's process, is over. Its card turns green unseen, is a
-    // ring on screen, and stays one behind another session, both still running.
+    // long as the session's process, is over. Its card turns green unseen, is
+    // an orange dot standing still on screen and then behind another session,
+    // and a ring once the shell has ended, though the watch runs on: the CLI
+    // marks it ambient, no activity. A view that drops that mark (before
+    // 2.1.333, and in the old look before 2.1.341) takes the watch for a
+    // monitor; one that keeps it, by whatever name, has a true in its entry.
     const WATCH = {
       task_id: "watch_1",
       task_type: "monitor_ws",
@@ -3442,6 +3471,8 @@ export async function run(ctx) {
         `(function(){var s=window.__ccupSessionCards.rows.find(function(r){return r.id===${JSON.stringify(S.A)}}).s,` +
           `t=s.backgroundTasks?[...s.backgroundTasks.value.values()]:[];` +
           `return{busy:s.busy.value,agents:s.backgroundTaskIds.value.size,tasks:t.map(function(x){return x.taskType}),` +
+          `told:t.every(function(x){return x.taskId!=="watch_1"||Object.values(x).includes(true)}),` +
+          `bg:getComputedStyle(${cardEl("A")}.firstChild).backgroundColor,` +
           `works:${cardEl("A")}.hasAttribute("data-working")}})()`,
       )),
       why: await aria("A"),
@@ -3462,8 +3493,11 @@ export async function run(ctx) {
     const am2 = { ...(await watchA()), fill: await fills() };
     await go("C");
     const am3 = { ...(await watchA()), fill: await fills() };
+    await tasksA([WATCH]);
+    await ctx.sleep(500);
+    const am4 = { ...(await watchA()), fill: await fills() };
     check(
-      "at work: a turn that ends with a shell and the watch on an artifact running turns the card green, then a ring on screen and behind",
+      "at work: a turn that ends with a shell and the watch on an artifact running turns the card green, then a still orange dot on screen and behind, and a ring once the shell is gone",
       !!amRan &&
         [am1, am2, am3].every(
           (v) =>
@@ -3473,9 +3507,15 @@ export async function run(ctx) {
             !v.works,
         ) &&
         am1.strip.includes("A+") &&
-        am1.why.endsWith("turn finished") &&
-        [am2, am3].every((v) => v.fill.includes("A-") && v.why === TITLES.A),
-      JSON.stringify({ amRan: !!amRan, am1, am2, am3 }),
+        am1.why === `${TITLES.A} — turn finished, a task still running` &&
+        [am2, am3, ...(am4.told ? [] : [am4])].every(
+          (v) =>
+            v.fill.includes("A+") &&
+            v.bg === RUN &&
+            v.why === `${TITLES.A} — a task still running`,
+        ) &&
+        (!am4.told || (am4.fill.includes("A-") && am4.why === TITLES.A)),
+      JSON.stringify({ amRan: !!amRan, am1, am2, am3, am4 }),
     );
 
     // Unlisted: sessions the host reports before the list can take them. A
@@ -4068,6 +4108,84 @@ export async function run(ctx) {
         JSON.stringify({ dotsPx, workRgb, haloPx, over }),
       );
       await ctx.shot("session-cards-look");
+      // Held elsewhere: E at work in a terminal and B waiting on you in
+      // another window, beside the ring of dots E's row in Session history has
+      // for it (from its rule, in builds that draw one).
+      const inTab = (sessions, live) =>
+        ctx.evaluate(
+          `window.__push({type:"session_states_update",sessions:${JSON.stringify(sessions)},activeSessionId:"${S.A}",` +
+            `openSessionIds:${JSON.stringify(sessions.map((x) => x.sessionId))},unreadSessionKeys:["${S.D}"],liveElsewhereSessions:${JSON.stringify(live)}});true`,
+        );
+      await inTab(
+        [],
+        [
+          { sessionId: S.E, holder: "terminal", activity: "running" },
+          { sessionId: S.B, holder: "vscode", activity: "waiting" },
+        ],
+      );
+      await ctx.sleep(200);
+      const { path: ringPath, ...turning } = await film("E");
+      const ringDots = [
+        ...ringPath.matchAll(/M ?([\d.]+)[ ,]([\d.]+) ?[Aa] ?([\d.]+)/g),
+      ].map(([, left, y, r]) => ({ x: +left + +r - 6, y: +y - 6, r: +r }));
+      const RING = sheet.match(
+        /circle cx='6' cy='6' r='([\d.]+)' fill='none' stroke='black' stroke-width='([\d.]+)'[^/]*pathLength='(\d+)'/,
+      );
+      const [ringR, ringW, ringN] = RING?.slice(1).map(Number) ?? [4, 2.4, 6];
+      const angles = ringDots
+        .map(({ x, y }) => (Math.atan2(y, x) * 180) / Math.PI)
+        .sort((a, b) => a - b);
+      const far = await json(
+        `(function(){var o={};["B","C","E"].forEach(function(k){var b=document.querySelector(${JSON.stringify(CARD)}+'[data-id="'+S[k]+'"]'),` +
+          `d=b.firstChild,s=getComputedStyle(d),r=d.getBoundingClientRect(),x=b.getBoundingClientRect().x;` +
+          `o[k]={w:r.width,mid:r.x+r.width/2-x,title:b.lastChild.getBoundingClientRect().x-x,bg:s.backgroundColor,` +
+          `edge:s.borderTopWidth+" "+s.borderTopColor,halo:s.boxShadow,name:getComputedStyle(b.lastChild).animationName}});return o})()`,
+      );
+      check(
+        "look: a session at work in a terminal shows its row's ring of dots, turning by one dot in the time of the wave, in step with it",
+        ringDots.length === ringN &&
+          ringDots.every(
+            ({ x, y, r }) =>
+              Math.abs(Math.hypot(x, y) - ringR) < 0.02 &&
+              Math.abs(r - ringW / 2) < 0.01,
+          ) &&
+          angles.every(
+            (a, i) => !i || Math.abs(a - angles[i - 1] - 360 / ringN) < 0.5,
+          ) &&
+          turning.bg === m.row.bg &&
+          turning.w === `${far.E.w}px` &&
+          turning.dur === run.dur &&
+          turning.ease === "linear" &&
+          turning.count === "infinite" &&
+          turning.start === 0 &&
+          turning.runs === 1 &&
+          JSON.stringify(turning.moves) ===
+            `[[0,"none"],[1,"rotate(${360 / ringN}deg)"]]`,
+        JSON.stringify({ turning, ringDots, RING: RING?.slice(1) }),
+      );
+      check(
+        "look: one waiting on you in another window has a hollow amber circle with no halo, its title breathing, no title moving",
+        far.B.bg === "rgba(0, 0, 0, 0)" &&
+          far.B.edge === `2px ${AMBER}` &&
+          far.B.halo === "none" &&
+          far.B.name === TITLE_BREATH &&
+          far.B.w === 8 &&
+          far.E.w === 12 &&
+          ["B", "E"].every(
+            (k) =>
+              Math.abs(far[k].mid - far.C.mid) < 0.01 &&
+              Math.abs(far[k].title - far.C.title) < 0.01,
+          ),
+        JSON.stringify(far),
+      );
+      await inTab(
+        [
+          { sessionId: S.B, state: "waiting_input", title: "" },
+          { sessionId: S.E, state: "running", title: "" },
+        ],
+        [],
+      );
+      await ctx.sleep(200);
       // A turn run here puts the card on screen at work beside the other one,
       // in step with it, Reduce motion on, which the cards' motion ignores.
       const motion = (value) =>
@@ -4125,29 +4243,64 @@ export async function run(ctx) {
         );
       }
       // The turn over with a shell and the watch on an artifact still running
-      // (see Shell), the card on screen has a circle again, its turn finished,
-      // while the other one keeps its dots. Work over within 0.3 s would be no
-      // turn to the card.
+      // (see Shell), the card on screen has the look's still dots, green until
+      // you press in the chat and then in the working color, as the pill above
+      // it has them, while the other card keeps its moving ones. Work over
+      // within 0.3 s would be no turn to the card.
       await ctx.sleep(330);
       await tasksA([WATCH, SHELL]);
       await ctx.evaluate(`window.__finish(${JSON.stringify(S.A)})`);
       await until(`!${cardEl("A")}.hasAttribute("data-working")`, 1000);
-      const amL = {
-        ...(await watchA()),
-        w: (await box(`${cardEl("A")}.firstChild`)).w,
-        other: await ctx.evaluate(
-          `${cardEl("E")}.hasAttribute("data-working")`,
-        ),
+      const still = async () => {
+        const at = await box(`${cardEl("A")}.firstChild`);
+        return {
+          ...(await watchA()),
+          w: at.w,
+          mask: await ctx.evaluate(
+            `getComputedStyle(${cardEl("A")}.firstChild).maskImage`,
+          ),
+          moves: await ctx.evaluate(
+            `${cardEl("A")}.firstChild.getAnimations({subtree:true}).length`,
+          ),
+          px: await colorsAt(
+            [1.3, 3.1, 6, 8.9, 10.7].map((x) => [at.x + x, at.y + at.h / 2]),
+          ),
+          other: await ctx.evaluate(
+            `${cardEl("E")}.hasAttribute("data-working")`,
+          ),
+        };
       };
+      const inks = (px, ink) =>
+        px.map((c) => (near(c, ink) ? "o" : ".")).join("");
+      // Before 2.1.337 the look's own mark is a spark, which the cards never
+      // were.
+      const DOTS = sheet.includes("--app-working-dots-mask:");
+      const amL = [await still()];
+      await ctx.sleep(530);
+      const chatBox = await box(q(`.messagesContainer_${chat}`));
+      await click({ x: chatBox.x + chatBox.w / 2, y: chatBox.y + 60 });
+      await until(`!${cardEl("A")}.hasAttribute("data-pending")`, 1000);
+      await ctx.sleep(100);
+      amL.push(await still());
       check(
-        "look: a turn that ends with a shell and the watch on an artifact running leaves no dots on its card",
-        amL.busy === false &&
-          amL.tasks.join() === "monitor_ws,local_bash" &&
-          !amL.works &&
-          amL.w === 8 &&
-          amL.why === `${TITLES.A} — turn finished` &&
-          amL.other,
-        JSON.stringify(amL),
+        "look: a turn that ends with a shell running leaves the look's three dots standing still, green until you press in the chat, then in its working color",
+        amL.every(
+          (v) =>
+            v.busy === false &&
+            v.tasks.join() === "monitor_ws,local_bash" &&
+            !v.works &&
+            v.w === 12 &&
+            v.moves === 0 &&
+            (!DOTS || v.mask === m.row.mask) &&
+            v.other,
+        ) &&
+          amL[0].bg === GREEN &&
+          inks(amL[0].px, nums(GREEN)) === "o.o.o" &&
+          amL[0].why === `${TITLES.A} — turn finished, a task still running` &&
+          amL[1].bg === m.row.bg &&
+          inks(amL[1].px, workRgb) === "o.o.o" &&
+          amL[1].why === `${TITLES.A} — a task still running`,
+        JSON.stringify({ amL, row: m.row }),
       );
       await fetch(base + "__look/line");
     }

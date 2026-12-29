@@ -1,28 +1,33 @@
 // Scenario for scripts/cdp-driver.mjs: what each session card says of its
 // session beside what Claude Code says of the same session, by the dot of its
-// row in Session history and by the number on the side bar's icon, on the REAL
-// webview bundle and the page of session-cards.mjs. The cards go by Claude
-// Code's own rule for a session at work, waiting on you or unread, so each
-// check puts sessions in a state, reads Claude Code's word for each and holds
-// the cards against it, and a release that changes the rule fails here. The
-// stub host relays what the page reports of its sessions and keeps the unread
-// marks, as Claude Code's extension host does. The checks assert, with A on
-// screen and the others behind it:
+// row in Session history, by the number on the side bar's icon and by the pill
+// that counts the open session's tasks, on the REAL webview bundle and the page
+// of session-cards.mjs. The cards go by Claude Code's own rule for a session at
+// work, waiting on you or unread, so each check puts sessions in a state, reads
+// Claude Code's word for each and holds the cards against it, and a release
+// that changes the rule fails here. The stub host relays what the page reports
+// of its sessions and keeps the unread marks, as Claude Code's extension host
+// does. The checks assert, with A on screen and the others behind it:
 //   tasks     a turn that ends with a shell, a monitor, an MCP task or a cloud
 //             session still running in the background is over: the session is
 //             unread and its card green, while one that leaves an agent or a
 //             workflow at work stays at work
-//   opened    one of the former is a ring once you have opened it, though its
-//             shell runs on
-//   woken     and the turn that takes the shell's report puts its card at work
-//             again, then green
+//   pill      a session at rest shows on its card that it left a task running
+//             just where the pill, once it is open, counts one (a shell or a
+//             monitor), and by the pill's own mark, in green until you have
+//             opened it
+//   woken     the turn that takes the shell's report puts its card at work
+//             again, then green, with nothing else shown in between
+//   ended     a task that ends with no turn after it leaves the card as one
+//             that left none, green or a ring
 //   requests  a permission prompt waits on you mid-turn, and so does a message
 //             from another session held for your review, which the number
 //             counts at once though the row goes on as at work (on screen the
 //             card does too), and a sandbox request folded out of sight does
 //             once the session rests
 //   relayed   a session an editor tab, a terminal or another window holds goes
-//             by what is said of it there
+//             by what is said of it there, its mark hollow where the row's is,
+//             in a terminal or another window
 //   both      and so does one this view has open as well and at rest, or with
 //             a prompt that waits for the terminal to let go of the session
 // and with each, that the number on the icon counts the amber cards, or where
@@ -79,12 +84,16 @@ const HOST = `<script>
 </script>
 `;
 
-// What the card shows for Claude Code's word, the name of a row's dot.
+// What the card shows for Claude Code's word, the name of a row's dot, with
+// "hollow" where the dot is one.
 const CARD_FOR = {
   waiting: "amber",
+  "waiting hollow": "hollow amber",
   running: "working",
+  "running hollow": "hollow working",
   unread: "green",
   idle: "ring",
+  "idle hollow": "ring",
 };
 
 export async function run(ctx) {
@@ -101,6 +110,13 @@ export async function run(ctx) {
   const holds = native.includes("heldPeerMessages=");
   const folds = native.includes("noteSandboxAskFolded(");
   const counts = isNew && native.includes("} unread`");
+  // Whether the pill's mark is the three dots the cards take, not the spark
+  // the look had before 2.1.337.
+  const dotted =
+    isNew &&
+    readFileSync(join(dir, "newLook.css"), "utf8").includes(
+      "--app-working-dots-mask:",
+    );
   console.log(`live bundle: ${dir}`);
 
   let ok = true;
@@ -165,6 +181,7 @@ export async function run(ctx) {
       ))
     )
       throw new Error("the chat never came up");
+    await ctx.evaluate(MARK);
     await ctx.sleep(300);
   };
   const open = async (k) => {
@@ -235,15 +252,32 @@ export async function run(ctx) {
     }
     return json(
       `(function(){var o={};${row}.forEach(function(e){for(var k in TITLES)` +
-        `if(k!=="A"&&e.textContent.indexOf(TITLES[k])===0)o[k]=(e.querySelector("[data-status-dot]")||{dataset:{}}).dataset.statusDot||"idle"});return o})()`,
+        `if(k!=="A"&&e.textContent.indexOf(TITLES[k])===0){var d=e.querySelector("[data-status-dot]");` +
+        `o[k]=d?d.dataset.statusDot+(/statusDotElsewhere/.test(d.className)?" hollow":""):"idle"}});return o})()`,
     );
   };
   const cards = () =>
     json(
       `(function(){var o={};window.__ccupSessionCards.rows.forEach(function(r){var k=KEY[r.id];if(!k||k==="A")return;` +
-        `var b=document.querySelector(${JSON.stringify(CARD)}+'[data-id="'+r.id+'"]'),c=getComputedStyle(b.firstChild).backgroundColor;` +
-        `o[k]=c===${JSON.stringify(GREEN)}?"green":c===${JSON.stringify(AMBER)}?"amber":b.hasAttribute("data-working")?"working":` +
-        `c==="rgba(0, 0, 0, 0)"?"ring":"dot"});return o})()`,
+        `o[k]=window.__mark(r.id)});return o})()`,
+    );
+  // A card's mark by name: at work, amber, green or a ring, hollow where a
+  // color is its edge's alone, with "task" for the still one of a task left
+  // running, which in the old look is a dot like the others.
+  const MARK =
+    `window.__mark=function(id){var b=document.querySelector(${JSON.stringify(CARD)}+'[data-id="'+id+'"]'),s=getComputedStyle(b.firstChild),c=s.backgroundColor,` +
+    `task=(${isNew}?s.maskImage!=="none":b.hasAttribute("data-task"))?" task":"";` +
+    `if(b.hasAttribute("data-working"))return(b.hasAttribute("data-elsewhere")?"hollow working":"working")+task;` +
+    `if(c===${JSON.stringify(GREEN)})return"green"+task;if(c===${JSON.stringify(AMBER)})return"amber"+task;` +
+    `if(c==="rgba(0, 0, 0, 0)")return(s.borderTopColor===${JSON.stringify(AMBER)}?"hollow amber":"ring")+task;` +
+    `return task?"task":"dot"};true`;
+  // The pill that counts the open session's tasks, by its words, and whether
+  // the card on screen has the mark it leads with (its shape and its color).
+  const pill = () =>
+    json(
+      `(function(){var p=document.querySelector("[data-agents-dot]"),d=p&&p.querySelector("[data-status-dot=running]"),` +
+        `c=document.querySelector(${JSON.stringify(CARD)}+"[data-active]").firstChild,look=function(e){var s=getComputedStyle(e);return s.maskImage+s.backgroundColor};` +
+        `return{says:p&&d?p.textContent.trim():"",same:!!d&&look(d)===look(c)}})()`,
     );
   // Every session as wanted, by Claude Code's word: its rows say so, the cards
   // show as much (but where but says otherwise), and the number is that of the
@@ -256,8 +290,9 @@ export async function run(ctx) {
       Object.entries(want).map(([k, v]) => [k, but[k] ?? CARD_FOR[v]]),
     );
     const of = (mark) =>
-      Object.entries(shown).filter(([k, v]) => v === mark && !far.includes(k))
-        .length;
+      Object.entries(shown).filter(
+        ([k, v]) => v.startsWith(mark) && !far.includes(k),
+      ).length;
     const [n, text] = of("amber")
       ? [
           of("amber"),
@@ -291,13 +326,13 @@ export async function run(ctx) {
 
   try {
     // Tasks: B left a shell running, C two monitors, D an MCP task and a cloud
-    // session, E an agent and F a workflow.
+    // session, E an agent beside a shell and F a workflow.
     await load();
     await start(["B", "C", "D", "E", "F"]);
     await tasks("B", "local_bash");
     await tasks("C", "monitor_mcp", "monitor_ws");
     await tasks("D", "mcp_task", "remote_agent");
-    await tasks("E", "local_agent");
+    await tasks("E", "local_agent", "local_bash");
     await tasks("F", "local_workflow");
     await finish(["B", "C", "D", "E", "F"]);
     await holdsTo(
@@ -309,21 +344,44 @@ export async function run(ctx) {
         E: "running",
         F: "running",
       },
+      { but: { B: "green task", C: "green task" } },
     );
-    await open("B");
+    // Pill: each of them opened, and A again. A build that counts no tasks
+    // under the input box (before 2.1.333, and in the old look before 2.1.341)
+    // is held to the kinds as written here.
+    const counted = {};
+    for (const k of ["B", "C", "D"]) {
+      await open(k);
+      await ctx.sleep(100);
+      counted[k] = { card: (await cards())[k], ...(await pill()) };
+    }
     await open("A");
+    const pills = isNew
+      ? counted.B.says === "1 task" &&
+        counted.C.says === "2 tasks" &&
+        counted.D.says === "" &&
+        [counted.B, counted.C].every((v) => v.same || !dotted)
+      : true;
+    check(
+      "pill: the card of a session at rest shows a task left running just where the pill counts one, by the pill's own mark",
+      pills &&
+        ["B", "C", "D"].map((k) => counted[k].card).join() === "task,task,ring",
+      JSON.stringify(counted),
+    );
     await holdsTo(
-      "opened: once you have opened it, a session whose shell runs on is a ring",
-      { B: "idle", C: "unread", D: "unread", E: "running", F: "running" },
+      "pill: and goes on showing it behind another session, for as long as the task runs",
+      { B: "idle", C: "idle", D: "idle", E: "running", F: "running" },
+      { but: { B: "task", C: "task" } },
     );
     // Woken: the shell ends, and the turn that takes its report follows 100ms
     // on, as it does for the agent and the workflow, whose cards stay at work.
     const seen = `window.__seen`;
-    await ctx.evaluate(
-      `(function(){var o=${seen}={B:[],E:[]};(function f(){for(var k in o){var b=document.querySelector(${JSON.stringify(CARD)}+'[data-id="'+S[k]+'"]'),` +
-        `c=getComputedStyle(b.firstChild).backgroundColor,v=c===${JSON.stringify(GREEN)}?"green":b.hasAttribute("data-working")?"working":"ring";` +
-        `if(o[k][o[k].length-1]!==v)o[k].push(v)}requestAnimationFrame(f)})()})();true`,
-    );
+    const watch = (...ks) =>
+      ctx.evaluate(
+        `(function(){var o=${seen}=${JSON.stringify(Object.fromEntries(ks.map((k) => [k, []])))};(function f(){if(o!==${seen})return;` +
+          `for(var k in o){var v=window.__mark(S[k]);if(o[k][o[k].length-1]!==v)o[k].push(v)}requestAnimationFrame(f)})()})();true`,
+      );
+    await watch("B", "E");
     for (const k of ["B", "E", "F"]) await tasks(k);
     await ctx.sleep(100);
     await ctx.evaluate(
@@ -331,37 +389,48 @@ export async function run(ctx) {
     );
     await holdsTo(
       "woken: the turn that takes a finished task's report puts its card at work",
-      {
-        B: "running",
-        C: "unread",
-        D: "unread",
-        E: "running",
-        F: "running",
-      },
+      { B: "running", C: "idle", D: "idle", E: "running", F: "running" },
+      { but: { C: "task" } },
     );
     await ctx.sleep(330);
+    await tasks("E", "local_bash");
     await finish(["B", "E", "F"]);
-    await holdsTo("woken: and its end turns the card green", {
-      B: "unread",
-      C: "unread",
-      D: "unread",
-      E: "unread",
-      F: "unread",
-    });
+    await holdsTo(
+      "woken: and its end turns the card green",
+      { B: "unread", C: "idle", D: "idle", E: "unread", F: "unread" },
+      { but: { C: "task", E: "green task" } },
+    );
     await ctx.sleep(60);
     const went = await json(seen);
     check(
       "woken: nothing else shows in between, for a session at rest or one whose agent had it at work",
-      went.B.join() === "ring,working,green" &&
-        went.E.join() === "working,green",
+      went.B.join() === "task,working,green" &&
+        went.E.join() === "working,green task",
       JSON.stringify(went),
+    );
+    // Ended: with no turn after it, as when you stop a task.
+    await watch("C", "E");
+    await tasks("C");
+    await tasks("E");
+    await holdsTo(
+      "ended: a task that ends with no turn after it leaves the card green or a ring, as one that left none",
+      { B: "unread", C: "idle", D: "idle", E: "unread", F: "unread" },
+    );
+    await ctx.sleep(60);
+    const over = await json(seen);
+    check(
+      "ended: and nothing else shows in between",
+      over.C.join() === "task,ring" && over.E.join() === "green task,green",
+      JSON.stringify(over),
     );
 
     // Requests: C's and D's come mid-turn, D's a message, E's sandbox request
-    // waits for the turn to end, and B and F have none. A sandbox request shows
-    // at the call it is about, which E's chat drew and then folded away.
+    // waits for the turn to end, and B and F have none. A shell runs in each of
+    // the three, which a request goes before. A sandbox request shows at the
+    // call it is about, which E's chat drew and then folded away.
     await load();
     await start(["C", "D", "E"]);
+    for (const k of ["C", "D", "E"]) await tasks(k, "local_bash");
     await ctx.evaluate(`window.__permit(${id("C")});true`);
     if (holds)
       await frame("D", {
@@ -408,6 +477,12 @@ export async function run(ctx) {
         E: folds ? "waiting" : "unread",
         F: "idle",
       },
+      {
+        but: {
+          ...(!holds && { D: "green task" }),
+          ...(!folds && { E: "green task" }),
+        },
+      },
     );
 
     // Relayed: none of these sessions is this view's.
@@ -429,7 +504,13 @@ export async function run(ctx) {
     );
     await holdsTo(
       "relayed: a session held in an editor tab, a terminal or another window goes by what is said of it there",
-      { B: "running", C: "waiting", D: "idle", E: "running", F: "waiting" },
+      {
+        B: "running",
+        C: "waiting",
+        D: "idle",
+        E: "running hollow",
+        F: "waiting hollow",
+      },
       { far: ["E", "F"] },
     );
 
@@ -460,7 +541,13 @@ export async function run(ctx) {
     );
     await holdsTo(
       "both: one this view has open too, at rest or waiting for a terminal to let go of it, goes by what is said of it there",
-      { B: "running", C: "running", D: "waiting", E: "idle", F: "idle" },
+      {
+        B: "running",
+        C: "running hollow",
+        D: "waiting hollow",
+        E: "idle hollow",
+        F: "idle",
+      },
       { far: ["C", "D", "E"] },
     );
 

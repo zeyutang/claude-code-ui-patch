@@ -4,7 +4,9 @@
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on, the cards go by Claude Code's own rule for which sessions are working or need you, as the count on its icon does in the new look:
   - a session whose turn is over turns green even while a command or a monitor it started still runs, instead of showing as working until that ends
+  - from when you do something in that session until the command or monitor ends, its card shows the working mark standing still, in the new look the three dots of the task count under the input box, which are green before that
   - a message from another session that waits for your review turns its card amber
+  - a session at work or waiting on you in a terminal or another window has a hollow mark
 
 ## 1.9.6
 

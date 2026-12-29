@@ -16781,7 +16781,10 @@ export const stitchFrames = ccupStitchHost;
 // amber one under a breathing title while it needs you, and a green one
 // once a turn has finished, until you do something in the session. The new
 // look draws the working dot as the three dots of its working line, moving as
-// they do there, and rings the amber one with a halo (see scardCss).
+// they do there, and rings the amber one with a halo. The working mark
+// standing still says that a shell or a monitor of the session runs on after
+// its turn, once you have seen to that turn, and a hollow mark that a terminal
+// or another window holds the session (see scardCss).
 //
 // One fragment, /*ccup:scard*/.../*ccup:scardEnd*/, at the end of the webview
 // session manager's constructor (the class with doListSessions, one per
@@ -16850,13 +16853,23 @@ export const stitchFrames = ccupStitchHost;
 //            in the background. A shell, a monitor and any other task there
 //            count for nothing, so a turn that ends with one still running is
 //            over: Claude is not at work, and what the task waits for may be
-//            you, such as a script it asked you to start. For any other
-//            session, or one at rest here that another surface has open too,
-//            the state the host relays from that surface (running or
+//            you, such as a script it asked you to start (see left). For any
+//            other session, or one at rest here that another surface has open
+//            too, the state the host relays from that surface (running or
 //            waiting_input, or a terminal or window holding it running or
 //            waiting), told by the same rule there. A reload closes every
 //            channel the view held, and a host restart every CLI the host ran,
 //            so neither leaves a session that stopped reading as at work
+//   left     a shell or a monitor that a session this view holds left running,
+//            as the pill under the open session's input box counts its tasks
+//            (the kinds are read out of that count, and a task the CLI marks
+//            ambient, such as the watch on an artifact the session published,
+//            is none). It changes only how a session at rest is marked: by the
+//            working mark standing still, in place of the ring, and in the new
+//            look, while its turn is green, by that mark in green. It lasts
+//            SCARD_SETTLE_MS past the last one's end, since the turn that
+//            takes its report follows within moments. Nothing tells this view
+//            of the tasks of a session held elsewhere
 //   pending  for a session this view holds, its own pending permission and
 //            question requests, by the same rule a message from another
 //            session held for your review and, at rest, a sandbox request left
@@ -17011,16 +17024,24 @@ const SCARD_BREATH_MS = 1600;
 // scardCss).
 const SCARD_WAVE_STEPS = 10;
 const SCARD_WAVE_STEP_MS = 144;
+const dotPath = (x: number, y: number, r: number): string =>
+  `M${+(x - r).toFixed(2)} ${+y.toFixed(2)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 -${2 * r} 0`;
 const SCARD_WAVE = Array.from({ length: SCARD_WAVE_STEPS }, (_, step) =>
   [0, 1, 2].map((dot) => {
     const turn = step / SCARD_WAVE_STEPS - dot / 4;
     const r = +(1.35 + 0.45 * Math.cos(turn * 2 * Math.PI)).toFixed(2);
-    const left = +(12 * step + 2 + 4 * dot - r).toFixed(2);
-    return `M${left} 6a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 -${2 * r} 0`;
+    return dotPath(12 * step + 2 + 4 * dot, 6, r);
   }),
 )
   .flat()
   .join("");
+// The same for a session at work in a terminal or another window: the ring of
+// six dots its row in Session history has, evenly spaced, so that a turn by
+// one dot ends as it began.
+const SCARD_RING = Array.from({ length: 6 }, (_, dot) => {
+  const at = ((dot + 0.5) * Math.PI) / 3;
+  return dotPath(6 + 4 * Math.cos(at), 6 + 4 * Math.sin(at), 1.2);
+}).join("");
 // A card's slide to a new place, about the length of Claude Code's own
 // transform transitions (.15s to .2s), quick to start and easing into place,
 // so a card moving first reads as a jump.
@@ -17047,6 +17068,16 @@ const SCARD_RELIST_MAX = 8;
 // once, with nothing in it, as it resumes a session whose background task a
 // reload cut short.
 const SCARD_SETTLE_MS = 300;
+// The background tasks a session at rest shows on its card, by kind: those the
+// pill under the open session's input box counts, as that count names them, or
+// for a build that counts none there (before 2.1.333) these, which every later
+// one names. An agent or a workflow has the session at work instead.
+const SCARD_TASKS = [
+  "local_bash",
+  "monitor_mcp",
+  "monitor_ws",
+  "local_workflow",
+];
 // How long after a turn finished on screen, after the chat came back into your
 // sight or Claude Code brought a session on screen, and after the last act of
 // its kind, what you do in the chat counts as an answer to the finish. Whatever
@@ -17098,6 +17129,7 @@ interface ScardCfg {
   relistMs: number; // the wait before reading again for a session left out
   relistMax: number; // the most reads one such session asks for
   settleMs: number; // the rest that finishes a turn, and the least one lasts
+  tasks: string[]; // the kinds of background task a session at rest shows
   actMs: number; // the pause before what you do counts as new
   backMs: number; // how long a mark Claude Code takes back is set again
   hover: string; // a hover a cursor hidden by typing does not count for
@@ -17325,7 +17357,17 @@ function ccupSessionCardsWeb(
   const done = new WeakSet<object>();
   const workAt = new WeakMap<object, number>();
   const restAt = new WeakMap<object, number>();
+  // And when the last shell or monitor it left running ended, or Infinity
+  // while one runs.
+  const taskTill = new WeakMap<object, number>();
+  // The rows counted again once what now rests has rested for cfg.settleMs.
   let restT = 0;
+  const recount = (): void => {
+    restT ||= g.setTimeout(() => {
+      restT = 0;
+      refresh();
+    }, cfg.settleMs + 10);
+  };
   const seen = new Map<string, string>();
   // A session's id, without the effect following it where that can be.
   const idOf = (s: any): string | undefined =>
@@ -17412,6 +17454,12 @@ function ccupSessionCardsWeb(
       c?.isVisible?.value === false ||
       doc.visibilityState === "hidden"
     );
+  };
+  // What holds a session elsewhere, as Claude Code names it.
+  const HOLDERS: Record<string, string> = {
+    terminal: "a terminal",
+    vscode: "another editor window",
+    desktop: "Claude Desktop",
   };
   // The session on screen, whether the chat was out of sight at the last
   // count, and when it came back and when a turn last finished on screen (see
@@ -17591,6 +17639,8 @@ function ccupSessionCardsWeb(
       if (!key) continue;
       let waiting = false;
       let ongoing = false;
+      let task = false;
+      let where = "";
       // Held here: it has a channel. The signal, since the session's own
       // claudeChannelId getter peeks, which an effect would not follow.
       const held = s.claudeChannelIdSignal.value !== undefined;
@@ -17632,10 +17682,7 @@ function ccupSessionCardsWeb(
           const brief = at - from < cfg.settleMs;
           if (!cut && !brief && now - at < cfg.settleMs) {
             ongoing = true;
-            restT ||= g.setTimeout(() => {
-              restT = 0;
-              refresh();
-            }, cfg.settleMs + 10);
+            recount();
           } else {
             workAt.delete(s);
             if (cut) {
@@ -17650,7 +17697,18 @@ function ccupSessionCardsWeb(
           }
         }
         note(id, promptAt(s));
-      }
+        // What it left running, for as long as the point's comment says.
+        const runs = [...(s.backgroundTasks?.value?.values() ?? [])].some(
+          (x: any) => cfg.tasks.includes(x.taskType) && !x.isAmbient,
+        );
+        const till = Math.min(taskTill.get(s) ?? -Infinity, now);
+        task = runs || now - till < cfg.settleMs;
+        if (runs) taskTill.set(s, Infinity);
+        else if (task) {
+          taskTill.set(s, till);
+          recount();
+        } else taskTill.delete(s);
+      } else taskTill.delete(s);
       // Held elsewhere, or at rest here and held elsewhere too: the state an
       // editor tab here reports, else what a terminal or another window
       // holding it shows.
@@ -17659,6 +17717,9 @@ function ccupSessionCardsWeb(
         const act = tabs.has(id) ? undefined : away.get(id)?.activity;
         waiting = now === "waiting_input" || act === "waiting";
         ongoing = now === "running" || waiting || act === "running";
+        // In a terminal or another window, by Claude Code's own words.
+        if (act === "waiting" || act === "running")
+          where = ` in ${HOLDERS[away.get(id).holder] ?? "another Claude process"}`;
         // Leaving idle there: the turn your message starts; and going from
         // waiting on you to work: your answer.
         const phase = waiting
@@ -17681,13 +17742,17 @@ function ccupSessionCardsWeb(
       // The circle, by the first of these that holds: a prompt or question
       // waiting on you (solid amber, the title breathing), work that asks
       // nothing of you (breathing orange), a turn that finished with nothing
-      // done there since (solid green), a draft in its input box (a still dot,
-      // the session on screen's in its own color), else a ring. The session on
-      // screen takes no amber, what it asks being in front of you.
+      // done there since (solid green), a shell or a monitor left running (the
+      // working mark, still, and in green over such a turn), a draft in its
+      // input box (a still dot, the session on screen's in its own color), else
+      // a ring. The session on screen takes no amber, what it asks being in
+      // front of you. An amber or working mark is hollow for a session held in
+      // a terminal or another window.
       const working = ongoing && !waiting;
       const ended =
         !ongoing && (done.has(s) || (s !== active && unread.has(id)));
       const pending = s !== active && waiting ? "input" : ended ? "done" : "";
+      const left = task && !ongoing && pending !== "input";
       rows.push({
         s,
         id: key,
@@ -17696,16 +17761,16 @@ function ccupSessionCardsWeb(
         pending,
         ongoing,
         working,
+        left,
+        elsewhere: where !== "",
         draft,
         why: waiting
-          ? "awaiting input"
+          ? `awaiting input${where}`
           : working
-            ? "running"
-            : pending
-              ? "turn finished"
-              : draft
-                ? "draft"
-                : "",
+            ? `running${where}`
+            : [pending && "turn finished", left && "a task still running"]
+                .filter(Boolean)
+                .join(", ") || (draft ? "draft" : ""),
         tab,
         since,
         at: (id && sent[id]) || s.lastModifiedTime.value || 0,
@@ -17861,11 +17926,7 @@ function ccupSessionCardsWeb(
       return;
     try {
       for (const a of list.getAnimations({ subtree: true }))
-        if (
-          (a.animationName === "ccup-card-breathe" ||
-            a.animationName === "ccup-card-breathe-title") &&
-          a.startTime !== 0
-        )
+        if (a.animationName?.startsWith("ccup-card-") && a.startTime !== 0)
           a.startTime = 0;
     } catch {
       // each keeps its own
@@ -17990,6 +18051,8 @@ function ccupSessionCardsWeb(
       b.setAttribute("data-pending", r.pending);
     b.toggleAttribute("data-ongoing", r.ongoing);
     b.toggleAttribute("data-working", r.working);
+    b.toggleAttribute("data-task", r.left);
+    b.toggleAttribute("data-elsewhere", r.elsewhere);
     b.toggleAttribute("data-draft", r.draft);
     if (r.active) b.setAttribute("aria-current", "true");
     else b.removeAttribute("aria-current");
@@ -18027,6 +18090,8 @@ function ccupSessionCardsWeb(
           r.why,
           r.ongoing,
           r.working,
+          r.left,
+          r.elsewhere,
           r.draft,
           r.tab,
         ]),
@@ -18517,7 +18582,10 @@ function modernUI(): boolean {
 // goes over them, in the strip's own color unless it is the card on screen,
 // so their titles never show through it. The text takes SCARD_TEXT. In the
 // new look three moving dots stand in for the working dot, and the amber one
-// has a halo (see work and halo).
+// has a halo (see work and halo). In both looks the working mark stands still
+// for a shell or a monitor left running, green over a finished turn, and a
+// session held in a terminal or another window has hollow marks (see still and
+// turn).
 function scardCss(chat: string, look: ScardLook): string {
   const tab = (k: string, d: string) => `var(--vscode-tab-${k},${d})`;
   // Claude Code's own colors: the orange of its context gauge's used arc
@@ -18535,10 +18603,18 @@ function scardCss(chat: string, look: ScardLook): string {
   // moves as a session starts or stops. The dot is the window that the wave's
   // steps (SCARD_WAVE) pass behind, so a transform is all that moves, which
   // the compositor runs by itself, as it does the old look's breath. The
-  // keyframes keep the breath's name in both looks, since that is the one the
-  // script keeps in step (see beat). Forced colors would blank a clipped
-  // fill, so it keeps its own. The halo is the one around a running call's
-  // dot in the transcript, in amber.
+  // keyframes keep the breath's name in both looks. Forced colors would blank
+  // a clipped fill, so it keeps its own. The halo is the one around a running
+  // call's dot in the transcript, in amber.
+  //
+  // A shell or a monitor left running takes the working mark standing still:
+  // in the new look the dots of the pill that counts it under the open
+  // session's input box (the look's own mask, drawn here the same for a build
+  // without it, such as 2.1.334), in the old look the dot. A session held in a
+  // terminal or another window has a hollow mark, as on its row in Session
+  // history: a circle for the dot, thicker than the idle ring, and for the
+  // three dots that row's ring of six, turning by one dot in the time of the
+  // wave, since a mark that stands still says that nothing is at work.
   const move: Record<Look, string> = {
     old: "0%,to{opacity:1}50%{opacity:.4}",
     new: "to{transform:translateX(-100%)}",
@@ -18553,6 +18629,20 @@ function scardCss(chat: string, look: ScardLook): string {
   const halo: Record<Look, string> = {
     old: "",
     new: `;box-shadow:0 0 0 2.5px color-mix(in srgb,${amber} 35%,transparent)`,
+  };
+  const dots =
+    "var(--app-working-dots-mask,url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='1.3' cy='6' r='1.2'/%3E%3Ccircle cx='6' cy='6' r='2.5'/%3E%3Ccircle cx='10.7' cy='6' r='1.2'/%3E%3C/svg%3E\") center/contain no-repeat)";
+  const left = ".ccup-card[data-task] .ccup-card-dot";
+  const still: Record<Look, string> = {
+    old: `${left}{border-color:${run};background:${run}}`,
+    new: `${left}{width:12px;height:12px;margin:0 -2px;border:none;border-radius:0;background:var(--app-working-mark,${run});mask:${dots};forced-color-adjust:none}`,
+  };
+  const far = ".ccup-card[data-working][data-elsewhere] .ccup-card-dot";
+  const turn: Record<Look, string> = {
+    old: `${far}{border-width:2px;background:none}`,
+    new:
+      "@keyframes ccup-card-turn{to{transform:rotate(60deg)}}" +
+      `${far}::before{width:100%;clip-path:path('${SCARD_RING}');animation-name:ccup-card-turn;animation-timing-function:linear}`,
   };
   const grey = tab("inactiveForeground", "var(--app-secondary-foreground)");
   const hover = `background:var(--app-ghost-button-hover-background);color:${tab("hoverForeground", "var(--app-primary-foreground)")}`;
@@ -18585,7 +18675,10 @@ function scardCss(chat: string, look: ScardLook): string {
     `@keyframes ccup-card-breathe{${move[settingsLook]}}` +
     "@keyframes ccup-card-breathe-title{0%,to{opacity:1}50%{opacity:.55}}" +
     work[settingsLook] +
+    turn[settingsLook] +
+    still[settingsLook] +
     `.ccup-card[data-pending=input] .ccup-card-dot{border-color:${amber};background:${amber}${halo[settingsLook]}}` +
+    ".ccup-card[data-pending=input][data-elsewhere] .ccup-card-dot{border-width:2px;background:none;box-shadow:none}" +
     `.ccup-card[data-pending=input] .ccup-card-label{animation:${SCARD_BREATH_MS}ms ease-in-out infinite ccup-card-breathe-title}` +
     `.ccup-card[data-pending=done] .ccup-card-dot{border-color:${green};background:${green}}` +
     `.ccup-card:not([data-active])${HOVER}{${hover}}` +
@@ -18610,6 +18703,7 @@ interface ScardSite {
   chat: string;
   body: string;
   input: string;
+  tasks: string[];
 }
 function sessionCardsFind(c: string): ScardSite | null {
   const chat = c.match(JUMP_MSG_CHAT_HASH_RE)?.[1];
@@ -18680,6 +18774,10 @@ function sessionCardsFind(c: string): ScardSite | null {
 
   // The input box, whose text the card on screen reads; optional.
   const input = c.match(/messageInput:"(messageInput_[-\w]+)"/)?.[1] ?? "";
+  // The kinds of task that Claude Code's own count under the input box takes.
+  const kinds = c.match(
+    /=\[("local_bash"(?:,"\w+")*)\];function [\w$]+\([\w$]+\)\{let [^{}]{0,80}\.includes\([\w$]+\.taskType\)&&![\w$]+\.isAmbient/,
+  )?.[1];
   return {
     unit: mgr,
     pos: ctor.value.body.end - 1,
@@ -18687,6 +18785,7 @@ function sessionCardsFind(c: string): ScardSite | null {
     chat,
     body,
     input,
+    tasks: kinds ? JSON.parse(`[${kinds}]`) : SCARD_TASKS,
   };
 }
 
@@ -18724,6 +18823,7 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       relistMs: SCARD_RELIST_MS,
       relistMax: SCARD_RELIST_MAX,
       settleMs: SCARD_SETTLE_MS,
+      tasks: site.tasks,
       actMs: SCARD_ACT_MS,
       backMs: SCARD_BACK_MS,
       hover: HOVER,

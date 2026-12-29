@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.7
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on, the cards go by Claude Code's own rule for which sessions are working or need you, as the count on its icon does in the new look:
   - a session whose turn is over turns green even while a command or a monitor it started still runs, instead of showing as working until that ends

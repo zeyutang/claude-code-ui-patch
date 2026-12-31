@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the new look, the find bar (`newLook.chatFindBar`) is a little roomier and fully covers Claude Code's count of changed lines, whose top edge used to show above it.
+
 ## 1.9.7
 
 - With `chatSessionCards` or `newLook.chatSessionCards` on, the cards go by Claude Code's own rule for which sessions are working or need you, as the count on its icon does in the new look:

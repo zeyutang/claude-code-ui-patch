@@ -9,9 +9,13 @@
 //            tab alike, it goes by VS Code's title bar above the view: its
 //            close button on the center line of the last button there (14px
 //            in from the view's right edge under VS Code's modern UI, 23px
-//            in the classic layout), 4px of room above it, as much below it
+//            in the classic layout), 2px of room above it, as much below it
 //            down to a pinned prompt, and room at both edges of a view too
 //            narrow for its full width
+//   cover    nothing the header keeps behind the bar shows above it or takes
+//            the pointer there, in both looks: the session's diff count and
+//            the Bookmarks button, in the new look at a chat font of 13px and
+//            of 24px, which the count grows with
 //   rows     where one row no longer fits, and only there, the bar takes two
 //            in both looks. At 300px, VS Code's default for a side bar: every
 //            button inside the bar and taking a real press, the close button
@@ -184,7 +188,12 @@ window.acquireVsCodeApi = () => ({
       case "init":
         resp = { type: "init_response", state: { sweptStaleChannels: false,
           authStatus: { authMethod: "claude_ai" }, claudeSettings: { effective: {}, errors: [], sources: [] },
-          experimentGates: {}, useCtrlEnterToSend: false, speechToTextEnabled: false } };
+          experimentGates: {}, useCtrlEnterToSend: false, speechToTextEnabled: false,
+          bookmarksSupported: true } };
+        break;
+      case "follow_session_changes":
+        if (r.sessionId) setTimeout(() => deliver({ type: "session_changes",
+          sessionId: r.sessionId, files: 8, added: 697, removed: 112 }));
         break;
       case "get_claude_state":
         resp = { type: "get_claude_state_response",
@@ -288,6 +297,18 @@ const PROBES = `(() => {
       }
       return null;
     },
+    // The header's buttons the bar sits over, by name, with how many of each
+    // one's pixels take the pointer instead of the bar.
+    behind: () => ({ count: '[aria-label^="Review changes"]', bookmarks: '[class*="header_"] > [aria-label="Bookmarks"]' }),
+    reach(sel) {
+      const e = document.querySelector(sel), r = box(e);
+      if (!r) return null;
+      let n = 0;
+      for (let y = Math.ceil(r.t); y < r.b; y++)
+        for (let x = Math.ceil(r.l); x < r.r; x++)
+          if (e.contains(document.elementFromPoint(x, y))) n++;
+      return n;
+    },
     // The active match's top.
     top() {
       for (const r of CSS.highlights.get("ccup-find-active") || []) return r.getBoundingClientRect().top;
@@ -350,6 +371,9 @@ export async function run(ctx) {
   )
     return false;
 
+  // Whether the release has the header's diff count and Bookmarks button at all.
+  const counts = read("index.js").includes("Review changes: ");
+  const marks = read("index.js").includes('"Bookmarks"');
   let form = "old"; // the build served
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
@@ -657,6 +681,46 @@ export async function run(ctx) {
     );
     await metrics(ctx.viewport.width);
   };
+  // cover, in the open bar of whatever page is up. What shows is read off the
+  // pixels between the view's top and the bar: hiding the header's buttons
+  // must change none of them.
+  const above = async () => {
+    const b = await ev("__fo.box(__fo.bar())");
+    const clip = { x: b.l, y: 0, width: b.w, height: b.t, scale: 1 };
+    return (await ctx.cdp("Page.captureScreenshot", { format: "png", clip }))
+      .data;
+  };
+  const cover = async (at, sizes) => {
+    for (const px of sizes) {
+      await ev(
+        `document.documentElement.style.setProperty("--vscode-chat-font-size", "${px}px")`,
+      );
+      await ctx.sleep(150);
+      const reach = await ev(
+        `Object.fromEntries(Object.entries(__fo.behind()).map(([k, s]) => [k, __fo.reach(s)]))`,
+      );
+      const shown = await above();
+      await ev(`(() => {
+        const s = document.head.appendChild(document.createElement("style"));
+        s.id = "bare";
+        s.textContent = Object.values(__fo.behind()).join(",") + "{visibility:hidden!important}";
+      })()`);
+      await ctx.sleep(80);
+      const bare = await above();
+      await ev(`document.getElementById("bare").remove()`);
+      check(
+        `${at}: at a ${px}px chat font nothing of the header shows above the bar or takes the pointer`,
+        shown === bare &&
+          (!counts || reach.count === 0) &&
+          (!marks || reach.bookmarks === 0),
+        `${J(reach)} px reached, ${shown === bare ? "none" : "some"} showing`,
+      );
+    }
+    await ev(
+      `document.documentElement.style.removeProperty("--vscode-chat-font-size")`,
+    );
+    await ctx.sleep(150);
+  };
   const boot = async (url) => {
     await ctx.navigate(url);
     const up = await until(
@@ -717,6 +781,7 @@ export async function run(ctx) {
       `above ${above}, below ${below}, beyond ${beyond}`,
     );
     await ctx.shot("find-options-sidebar");
+    await cover("sidebar", [13]);
 
     // toggles: inside the input box, unchecked, each glyph a mask image.
     const t = await ev(`(() => {
@@ -1056,15 +1121,16 @@ export async function run(ctx) {
           J(s),
         );
         check(
-          `${at}: the bar keeps 4px off the title bar and some room at the view's right edge`,
-          near(s.above, 4) && s.right >= 3 && s.right <= 5,
+          `${at}: the bar keeps 2px off the title bar and some room at the view's right edge`,
+          near(s.above, 2) && s.right >= 1 && s.right <= 3,
           J(s),
         );
         check(
           `${at}: and at least as much off the prompt pinned below it`,
-          s.below !== null && s.below > 3.4,
+          s.below !== null && s.below > 1.4,
           J(s),
         );
+        await cover(at, [13, 24]);
         if (where === "editor tab") {
           const over = await ev(`["Session history", "New session"].map((l) => {
             const e = document.querySelector('[class*="header_"] > button[aria-label="' + l + '"]');
@@ -1084,11 +1150,11 @@ export async function run(ctx) {
         const n = await spot();
         check(
           `${at}: a view too narrow for the whole bar keeps room at both its edges`,
-          near(n.left, 4) && near(n.right, s.right) && near(n.line, line),
+          near(n.left, 2) && near(n.right, s.right) && near(n.line, line),
           J(n),
         );
         await metrics(ctx.viewport.width);
-        const fits = await rows(at, 46, true);
+        const fits = await rows(at, 48, true);
         if (layout === "modern") await long("new look", fits);
       }
     }

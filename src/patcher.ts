@@ -19086,6 +19086,9 @@ const FINDBAR_CSS_MARKER = "/*ccup:findBarCss*/";
 const FINDBAR_CHAT_HASH_RE = /messagesContainer:"messagesContainer_([-\w]+)"/;
 const FINDBAR_INPUT_HASH_RE = /messageInput:"messageInput_([-\w]+)"/;
 const FINDBAR_CSS_ANCHOR_RE = /\.messagesContainer_[-\w]+/;
+// The chat header's button that opens the session's changes and shows their
+// line counts, which the new look's bar sits over (see findBarPlaceCss).
+const FINDBAR_DIFF_COUNT_RE = /\.reviewButton_[-\w]+/;
 // Set by native math's formula component alone (its scroll helpers only read
 // it), on a span it keeps while swapping raw source and KaTeX inside.
 const FINDBAR_MATH_ATTR = "data-redrawn";
@@ -22331,7 +22334,7 @@ function findBarCssBuild(
     ".ccup-find-bar[data-two] .ccup-find-count{flex:1 1 auto;align-items:flex-start;min-width:0}" +
     ".ccup-find-bar[data-two] .ccup-find-count span{max-width:100%;overflow:hidden;text-overflow:ellipsis}" +
     ".ccup-find-bar[data-two] .ccup-find-count-size{display:none}" +
-    (settingsLook === "new" ? findBarPlaceCss(modern) : "")
+    (settingsLook === "new" ? findBarPlaceCss(css, modern) : "")
   );
 }
 
@@ -22343,21 +22346,30 @@ function findBarCssBuild(
 // (measured on VS Code 1.151, where an editor tab's last button is within a
 // pixel of it), and no page can read it, so the setting is read at patch time,
 // as the session cards read it (see ScardLook).
-// The bar keeps about 4px, the gap between the modern UI's own panels, from
-// everything around it: the title bar above, the view's edges (3px on the
-// right under the modern UI, where the view ends a pixel short of the side
-// bar's edge), and a prompt pinned below, whose bubble starts 38px down in the
-// side bar, hence a bar 30px tall instead of 34px. Under the modern UI that
-// leaves the close button 16px of width, still 30px from its neighbor, and in
-// a narrow view, where the bar's other buttons give up width, it keeps its own,
-// so it stays on the line. In two rows the bar is 46px tall, over the top edge
-// of that prompt's bubble and clear of its text.
-function findBarPlaceCss(modern: boolean): string {
-  const right = modern ? 3 : 5;
+// The bar keeps about 2px from everything around it: the title bar above, the
+// view's edges (1px on the right under the modern UI, where the view ends a
+// pixel short of the side bar's edge), and a prompt pinned below, whose bubble
+// starts 38px down in the side bar. That makes it 34px tall, with 4px between
+// its border and the input box. Under the modern UI the line leaves the close
+// button 16px of width, still 30px from its neighbor, and in a narrow view,
+// where the bar's other buttons give up width, it keeps its own, so it stays
+// on the line. In two rows the bar is 48px tall, over the top edge of that
+// prompt's bubble and clear of its text.
+// It starts at 2px to cover what the look keeps in that header, a row 28px
+// tall: the session's diff count starts 2px down, and the Bookmarks button
+// 1px. That button shows its box only under the pointer, so an unseen strip on
+// top of the bar takes the pointer up to the view's edge. The count grows with
+// the chat font, and from 18px on its border would show above the bar, so it
+// is hidden while the bar is open.
+function findBarPlaceCss(css: string, modern: boolean): string {
+  const right = modern ? 1 : 3;
+  const count = css.match(FINDBAR_DIFF_COUNT_RE)?.[0];
   return (
-    `.ccup-find-bar{top:4px;right:${right}px;box-sizing:border-box;max-width:calc(100vw - ${right + 4}px);padding:2px${modern ? "" : " 6px"}}` +
+    `.ccup-find-bar{top:2px;right:${right}px;box-sizing:border-box;max-width:calc(100vw - ${right + 2}px);padding:4px${modern ? "" : " 8px"};border-radius:8px}` +
+    '.ccup-find-bar::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:3px}' +
+    (count ? `${FIND_BAR_OPEN} ${count}{visibility:hidden}` : "") +
     `.ccup-find-bar button[aria-label=Close]{flex:none${modern ? ";width:16px;margin-left:7px" : ""}}` +
-    ".ccup-find-bar[data-open][data-two]{padding-bottom:0}"
+    ".ccup-find-bar[data-open][data-two]{left:2px;padding-bottom:0}"
   );
 }
 

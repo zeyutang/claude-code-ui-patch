@@ -33,12 +33,24 @@
 //             during that one
 //   stopped   a turn you stop leaves no mark, though you moved off before it
 //             had stopped and Claude Code marked it unread
-//   lost      a mark that goes for a reason of its own, as when another window
-//             writes its own over it, leaves the green, on screen and behind
+//   lost      a mark that someone else takes away leaves the green, on screen
+//             and behind, and is set again where that comes right after the
+//             strip set it
 //   elsewhere a green card outlasts its session's process, and once an editor
-//             tab has the session goes by its mark, which that tab sees to
+//             tab has the session goes by its mark, which that tab sees to, as
+//             it does once a terminal has it, whose mark then stays as it is
 //   stored    the mark is in what the host stored even where VS Code lost the
 //             first word of it
+//   undone    another window's write, of which nothing tells the page, undoes
+//             what the strip said, at once and once more later, and each time
+//             the strip puts it right: a session you opened is a ring still
+//             once a turn ends in another one, a turn that finished is green
+//             after a reload, and a reload during one you start finds no green
+//   left      a session at work that you open and leave again keeps the mark
+//             Claude Code gives it as you leave, though the strip took back the
+//             one it had
+//   cleared   a conversation you clear while it is green stays unmarked, though
+//             the next one in its session has finished its turn meanwhile
 //   loading   a click while the view still loads is no act in the session it
 //             comes up with
 //   notice    a session that comes on screen while the window is left, as a
@@ -50,7 +62,8 @@
 // The bundle served is the compiled patcher's own output (compile first) for
 // the live install, or for $CCUP_BUNDLE (the webview directory), with the time
 // a mark is set again for cut from 10 s to BACK_MS, so that a mark that goes
-// after it need not be waited for.
+// after it need not be waited for, and the times a mark is said again at from
+// two seconds to AGAIN_MS.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -67,6 +80,10 @@ import {
 } from "./session-cards.mjs";
 
 const BACK_MS = 700;
+const AGAIN_MS = [250, 500, 750, 1000];
+// When another window's write undoes a mark: ahead of the first of those, and
+// of the last.
+const UNDO_MS = [60, 875];
 
 // The host's side of the unread marks for a side bar chat, and the webview
 // state VS Code keeps, both held in localStorage across reloads. It works in a
@@ -75,16 +92,27 @@ const BACK_MS = 700;
 // named the session, or the host asked for it, and it is new on screen or was
 // not known by either before, and (2) in the new look, where it is new on
 // screen and its id came from the list. The view shown again takes back the
-// mark of a session known that way. window.__host holds:
+// mark of a session known that way. Asked for a mark, it reads the stored ones
+// again, writes only where that one differs, and tells the page only of a
+// change. window.__host holds:
 //   marks()      the marked sessions' letters, as the host holds them
 //   stored()     as it stored them
+//   trail        as they were stored after each write, "-" for none
 //   took         how often it took a mark back by itself
-//   mark(k, on)  a mark set or taken back by someone else
+//   mark(k, on)  a mark set or taken back by someone else in this window, as in
+//                Claude Code's list of sessions
+//   undo         how long after the page's next word that changes a mark, in ms,
+//                another window writes what was stored before that word, which
+//                neither this host nor the page hears of
+//   away         the sessions a terminal or another window holds, sent by tell()
 //   ask(k)       a session asked for, as by a pick in the list in another view
 //   show(on)     the view hidden or shown
 //   lossy        while true, the word right after one that took a mark back
 //                goes missing in what is stored, as VS Code can have it where
 //                the two come within a millisecond
+//   clearMs      how long the CLI takes over /clear, as with a hook of yours
+//                that runs as a session starts, before it names the session
+//                anew and ends the turn
 // The page's address asks for more of it:
 //   ask=B        it asks for B as soon as the page has said anything
 //   slow=300     it reads the session list in that many ms
@@ -104,15 +132,17 @@ const HOST = `<script>
   const later = (f) => { queue.push(f); turn.port2.postMessage(0); };
   let marked = new Set(read("stub-marks", [])), shown = {}, asked, visible = true, drops = false;
   const tell = () => window.__push({ type: "session_states_update", sessions: [], activeSessionId: shown.id,
-    openSessionIds: [], unreadSessionKeys: [...marked] });
+    openSessionIds: [], unreadSessionKeys: [...marked], liveElsewhereSessions: host.away });
+  const store = (ids) => { write("stub-marks", ids); host.trail.push(letters(ids) || "-"); };
   const set = (id, on) => {
     if (on && asked?.id === id) asked.clears = false;
+    const held = letters([...marked]);
     marked = new Set(read("stub-marks", []));
     if (marked.has(id) !== on) {
       if (on) marked.add(id); else marked.delete(id);
-      if (drops) host.lost++; else write("stub-marks", [...marked]);
+      if (drops) host.lost++; else store([...marked]);
       drops = host.lossy && !on && !drops;
-    }
+    } else if (letters([...marked]) === held) return;
     tell();
   };
   const take = (id) => { if (marked.has(id)) host.took++; set(id, false); };
@@ -126,8 +156,19 @@ const HOST = `<script>
     if (ask) asked = undefined;
     tell();
   };
+  const clear = (channelId, uuid) => {
+    const was = Object.keys(window.__chan).find((id) => window.__chan[id] === channelId), now = crypto.randomUUID();
+    const send = (type, session_id, o) => window.__io(channelId, { type, session_id, uuid: crypto.randomUUID(), ...o });
+    send("conversation_reset", was, { trigger: "clear", new_conversation_id: crypto.randomUUID(), user_message_uuid: uuid });
+    setTimeout(() => {
+      send("system", now, { subtype: "init", model: "claude-fable-5", permissionMode: "default", tools: [], mcp_servers: [],
+        slash_commands: [] });
+      send("result", now, { subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 0, num_turns: 0, result: "",
+        stop_reason: null, total_cost_usd: 0, usage: USAGE });
+    }, host.clearMs);
+  };
   const host = window.__host = {
-    took: 0, lost: 0, lossy: false,
+    took: 0, lost: 0, lossy: false, trail: [], undo: [], away: [], clearMs: 0, tell,
     marks: () => letters([...marked]),
     stored: () => letters(read("stub-marks", [])),
     mark: (k, on) => set(S[k], on),
@@ -152,7 +193,14 @@ const HOST = `<script>
       const r = msg?.type === "request" ? msg.request : undefined;
       const answer = () => post.call(api, msg);
       if (first) { const k = first; first = ""; later(() => host.ask(k)); }
-      if (r?.type === "set_session_unread") return later(() => { set(r.sessionKey, r.unread); answer(); });
+      if (r?.type === "set_session_unread") {
+        const ids = read("stub-marks", []);
+        if (ids.includes(r.sessionKey) !== r.unread)
+          for (const ms of host.undo.splice(0)) setTimeout(() => store(ids), ms);
+        return later(() => { set(r.sessionKey, r.unread); answer(); });
+      }
+      if (host.clearMs && msg?.type === "io_message" && JSON.stringify(msg.message?.message?.content)?.includes('"/clear"'))
+        return clear(msg.channelId, msg.message.uuid);
       if (r?.type === "update_session_state") return later(() => { state(r); answer(); });
       answer();
       if (r?.type === "init") later(tell);
@@ -175,6 +223,9 @@ export async function run(ctx) {
   // from that its window as left, as it does for the marks.
   const told = native.includes('case"window_state_changed"');
   const follows = native.includes("isWindowLeft=");
+  // Whether it marks a session that you leave at work, as it does in the new
+  // look from 2.1.339.
+  const leaves = native.includes("reportSessionUnread(");
   const chat = native.match(
     /messagesContainer:"(messagesContainer_[-\w]+)"/,
   )?.[1];
@@ -187,10 +238,17 @@ export async function run(ctx) {
     );
     if (!cond) ok = false;
   };
-  const baked = /"backMs":\d+/;
+  const baked = [
+    [/"backMs":\d+/, `"backMs":${BACK_MS}`],
+    [/"againMs":\[[\d,]+\]/, `"againMs":${JSON.stringify(AGAIN_MS)}`],
+  ];
+  const cut = (js) => baked.reduce((s, [re, to]) => s.replace(re, to), js);
   check(
     "the patcher builds the strip into this bundle for every look",
-    !!chat && Object.values(looks).every(([js]) => js && baked.test(js)),
+    !!chat &&
+      Object.values(looks).every(
+        ([js]) => js && baked.every(([re]) => re.test(js)),
+      ),
   );
   if (!ok) return false;
 
@@ -202,8 +260,7 @@ export async function run(ctx) {
       res
         .writeHead(200, { "content-type": type, "cache-control": "no-store" })
         .end(body);
-    if (rel === "/wv/index.js")
-      send(TYPES[".js"], looks[look][0].replace(baked, `"backMs":${BACK_MS}`));
+    if (rel === "/wv/index.js") send(TYPES[".js"], cut(looks[look][0]));
     else if (rel === "/wv/look.css")
       send(TYPES[".css"], readFileSync(join(dir, looks[look][1])));
     else if (rel.startsWith("/wv/")) {
@@ -273,11 +330,17 @@ export async function run(ctx) {
     );
   };
   const stored = () => ctx.evaluate(`window.__host.stored()`);
+  const trail = () => ctx.evaluate(`window.__host.trail.join(" ")`);
   const took = () => ctx.evaluate(`window.__host.took`);
   const host = (what) => ctx.evaluate(`window.__host.${what};true`);
   // Longer than the wait before what you do in the chat counts, and than a
   // word to the host and back.
   const rested = () => ctx.sleep(540);
+  // Until no mark is set or said again any more, which takes up to a second
+  // longer in a page out of sight. A check of what else puts a mark right waits
+  // for it first, since a word still to come would.
+  const allSaid = (hidden = false) =>
+    ctx.sleep(Math.max(BACK_MS, ...AGAIN_MS) + (hidden ? 1100 : 100));
   const shows = (k) => until(`${cardEl(k)}?.hasAttribute("data-active")`, 4000);
 
   // The view as VS Code brings it up after a reload: these sessions marked and
@@ -351,11 +414,11 @@ export async function run(ctx) {
     await until(`document.hidden&&!document.hasFocus()`, 2000);
     await focused(false);
   };
-  const back = async () => {
+  const back = async (ms = 150) => {
     await bounds("normal");
     await until(`!document.hidden&&document.hasFocus()`, 2000);
     await focused(true);
-    await ctx.sleep(150);
+    await ctx.sleep(ms);
   };
   const said = (o) => JSON.stringify(o);
 
@@ -417,7 +480,7 @@ export async function run(ctx) {
     await load({ query: "&ahead=1&slow=200" });
     const boot = [await at("C"), await at("A"), await stored()];
     boot.push(await took());
-    await ctx.sleep(BACK_MS + 100);
+    await allSaid();
     const quiet = await took();
     await name("C");
     await ctx.sleep(150);
@@ -446,8 +509,9 @@ export async function run(ctx) {
     // The host would take the mark back at the session's next change, here its
     // name's, as nothing has told it yet that this is the one on screen.
     await load({ marks: "AB" });
+    await allSaid();
     await host(`ask("A")`);
-    await ctx.sleep(BACK_MS + 100);
+    await allSaid();
     await push({ type: "session_renamed", sessionId: S.A, title: "Renamed" });
     await ctx.sleep(150);
     asked["on screen"] = [await at("A"), await stored()];
@@ -572,22 +636,25 @@ export async function run(ctx) {
       said(stopped),
     );
 
-    // Lost: another window's word, once Claude Code has no reason left to take
-    // the mark back, on the session on screen and on the same one behind.
+    // Lost: a mark taken away by someone else, on the session on screen and on
+    // the same one behind, once the strip has said it for the last time, and
+    // before that, right after it was set again as you moved off.
     const lost = [await finished("B")];
-    await ctx.sleep(BACK_MS + 100);
+    await allSaid();
     await host(`mark("B",false)`);
     await ctx.sleep(150);
     lost.push(await at("B"));
     await card("C");
-    await ctx.sleep(150);
+    lost.push(await at("B"));
+    await host(`mark("B",false)`);
+    await allSaid();
     lost.push(await at("B"));
     await host(`mark("B",false)`);
     await ctx.sleep(150);
     lost.push(await at("B"));
     check(
-      `${where}, lost: a mark another window takes away leaves the green, on screen and behind, and is set again as you move off`,
-      lost.join() === "green*+,green*,green+,green",
+      `${where}, lost: a mark someone else takes away leaves the green, on screen and behind, and is set again as you move off and right after that`,
+      lost.join() === "green*+,green*,green+,green+,green",
       said(lost),
     );
 
@@ -615,9 +682,21 @@ export async function run(ctx) {
     elsewhere.push(await at("B"));
     await tab([]);
     elsewhere.push(await at("B"));
+    // And one that a terminal takes as you leave it, its mark just set again.
+    elsewhere.push(await finished("C"));
+    await card("D");
+    await host(
+      `away=[{sessionId:${JSON.stringify(S.C)},activity:"idle",holder:"terminal",sameProject:true}]`,
+    );
+    await host("tell()");
+    await allSaid();
+    elsewhere.push(await at("C"), await stored());
+    await host("away=[]");
+    await host("tell()");
+    await card("C");
     check(
-      `${where}, elsewhere: a green card outlasts its session's process and a lost mark, and one opened in an editor tab goes by its mark from then on`,
-      elsewhere.join() === "true,green,ring,ring",
+      `${where}, elsewhere: a green card outlasts its session's process and a lost mark, and one opened in an editor tab or a terminal goes by its mark from then on`,
+      elsewhere.join() === "true,green,ring,ring,green*+,green+,C",
       said(elsewhere),
     );
 
@@ -626,29 +705,134 @@ export async function run(ctx) {
     const lostNow = () => ctx.evaluate(`window.__host.lost`);
     const kept = { front: await finished("C") };
     await name("C");
-    await ctx.sleep(150);
+    await allSaid();
     await ctx.evaluate(`window.__host.lossy=true`);
     let from = await lostNow();
     await host("show(false)");
     await ctx.sleep(100);
     await host("show(true)");
-    await ctx.sleep(200);
-    kept.sideBar = [(await lostNow()) - from, await at("C"), await stored()];
+    // Read ahead of the words that wait for a timer.
+    await ctx.sleep(AGAIN_MS[0] / 2);
+    kept.sideBar = [await stored(), (await lostNow()) - from, await at("C")];
     if (follows) {
       await start("C");
       await leave();
       await end("C");
       await done("C");
+      await allSaid(true);
       from = await lostNow();
-      await back();
-      kept.window = [(await lostNow()) - from, await at("C"), await stored()];
+      await back(AGAIN_MS[0] / 2);
+      kept.window = [await stored(), (await lostNow()) - from, await at("C")];
     }
     const { front: first, ...returns } = kept;
     check(
       `${where}, stored: the mark is in what the host stored, though a word right after another can go missing there`,
       first === "green*+" &&
-        Object.values(returns).every((r) => r.join() === "1,green*+,C"),
+        Object.values(returns).every((r) => r.join() === "C,1,green*+"),
       said(kept),
+    );
+
+    // Undone: what the strip said, undone by another window's write, for (1) B,
+    // whose turn only its mark told of, opened and left before a turn ends in
+    // C, (2) a turn that finishes in A, ahead of a reload, and (3) the next one
+    // you start there, ahead of another.
+    const clash = () => host(`trail=[];window.__host.undo=${said(UNDO_MS)}`);
+    await load({ marks: "B" });
+    await clash();
+    await card("B");
+    await card("C");
+    await allSaid();
+    const opened = [await trail(), await at("B")];
+    await finished("C");
+    opened.push(await at("B"), await stored());
+    check(
+      `${where}, undone: the mark of a session you opened goes again where another window's write put it back, its card a ring still once a turn ends in another`,
+      opened.join() === "- B - B -,ring,ring,C",
+      said(opened),
+    );
+    await load({ marks: "" });
+    await clash();
+    await finished();
+    await allSaid();
+    const dropped = [await trail()];
+    await load();
+    dropped.push(await at("A"));
+    check(
+      `${where}, undone: the mark of a turn that finished is set again where another window's write dropped it, its card green after a reload`,
+      dropped.join() === "A - A - A,green*+",
+      said(dropped),
+    );
+    await allSaid();
+    await clash();
+    await start();
+    await allSaid();
+    const started = [await trail()];
+    await load();
+    started.push(await at("A"));
+    check(
+      `${where}, undone: the mark of a session you start a turn in goes again where another window's write put it back, and a reload during it finds no green`,
+      started.join() === "- A - A -,ring*",
+      said(started),
+    );
+
+    // Left: at work in B, opened and left again before the strip has said for
+    // the last time that its mark is gone.
+    await load({ marks: "" });
+    await card("B");
+    await start("B");
+    await card("C");
+    const left = [await at("B")];
+    await card("B");
+    left.push(await at("B"));
+    await card("C");
+    left.push(await at("B"));
+    await allSaid();
+    left.push(await at("B"), await stored());
+    const given = look === "new" && leaves ? "working+" : "working";
+    check(
+      `${where}, left: a session at work, opened and left again, keeps the mark Claude Code gives it`,
+      left.join() ===
+        [
+          given,
+          "working*",
+          given,
+          given,
+          given.includes("+") ? "B" : "",
+        ].join(),
+      said(left),
+    );
+
+    // Cleared: sent right as the chat comes back in sight, where the mark is set
+    // again. The turn of /clear is over, and the next conversation with it,
+    // before the strip has said either word of the old one's mark for the last
+    // time, that it is set and that it is gone. The list has the old one again
+    // once it is read.
+    await load({ marks: "" });
+    const cleared = [await finished()];
+    await host(`clearMs=330`);
+    await ctx.evaluate(`${q(INPUT)}.focus()`);
+    await ctx.insertText("/clear");
+    // Out of the menu that opens, whose own Clear session would start another
+    // one and send nothing.
+    await ctx.sleep(100);
+    await key("Escape", "Escape", 27);
+    await host("show(false)");
+    await host("show(true)");
+    await enter();
+    await allSaid();
+    cleared.push(
+      await ctx.evaluate(
+        `window.__ccupSessionCards.rows.every(function(r){return r.id!==${JSON.stringify(S.A)}})`,
+      ),
+      await stored(),
+    );
+    await push({ type: "session_store_changed" });
+    await until(`!!${cardEl("A")}`, 3000);
+    cleared.push(await at("A"));
+    check(
+      `${where}, cleared: a conversation you clear stays unmarked, though the next one in its session has finished its turn`,
+      cleared.join() === "green*+,true,?,ring",
+      said(cleared),
     );
 
     // Loading: the click lands while the list is read, with nothing on screen.

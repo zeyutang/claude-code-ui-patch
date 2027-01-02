@@ -3,6 +3,7 @@
 ## Unreleased
 
 - In the new look, the find bar (`newLook.chatFindBar`) is a little roomier and fully covers Claude Code's count of changed lines, whose top edge used to show above it.
+- With `chatSessionCards` or `newLook.chatSessionCards` on, a card you have seen to no longer turns green again, and a green one no longer turns back into a ring at a window reload, when a session in another window finishes at about the same time.
 
 ## 1.9.7
 

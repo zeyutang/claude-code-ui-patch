@@ -16897,8 +16897,11 @@ export const stitchFrames = ccupStitchHost;
 // back as the chat comes back in sight, as it shows a session, and as the
 // session's CLI names it, so the strip sets the mark again after each of these.
 // A mark that goes for any other reason does not end a green the page knows of
-// itself, since two windows that write at the same moment can undo each
-// other's marks.
+// itself, since two windows that write at about the same time can undo each
+// other's marks, one that was set as well as one that was taken back. So the
+// strip says each of its marks again over the next two seconds, as the green
+// stands by then, which puts right what another window's write undid. These
+// words alone wait for a timer, since nothing tells the page of that write.
 //
 // The strip holds every such session and scrolls sideways like the editor's
 // tab row, the wheel included, spanning the sidebar's whole width as that
@@ -17090,6 +17093,14 @@ const SCARD_ACT_MS = 500;
 // screen or back into your sight, its host asking for it, or its CLI naming it,
 // which can come well after the session does.
 const SCARD_BACK_MS = 10000;
+// When a mark the strip set or took back is said again, in case another
+// window's write undid it (see share). Such a write comes within some 0.2
+// seconds, or 1.2 where that window is hidden and its timers run once a second,
+// so two seconds are past it. Only where this window is hidden too can it come
+// later, just after two seconds, which these steps can miss. The ones ahead of
+// the last keep a mark that was undone from standing for more than about half a
+// second, since a reload or a change of another session's mark would show it.
+const SCARD_AGAIN_MS = [500, 1000, 1500, 2000];
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",
@@ -17132,6 +17143,7 @@ interface ScardCfg {
   tasks: string[]; // the kinds of background task a session at rest shows
   actMs: number; // the pause before what you do counts as new
   backMs: number; // how long a mark Claude Code takes back is set again
+  againMs: number[]; // when a mark just set or taken back is said again
   hover: string; // a hover a cursor hidden by typing does not count for
 }
 
@@ -17379,17 +17391,43 @@ function ccupSessionCardsWeb(
   // told once more as it answers: VS Code keeps an extension's state as one
   // value and hands every write back to the extension, which can undo one made
   // a moment later, and a second word costs nothing where the first was kept.
-  // No timer does this, since those of a page out of sight run once a second.
+  // No timer says these two words, which have to be out at once, while the
+  // timers of a page out of sight run once a second.
+  //
+  // The ones after them (cfg.againMs) wait for a timer. That one value is every
+  // window's too: each writes it whole from a copy of its own, which takes in
+  // another window's write only a moment later, so of two that write at about
+  // the same time the later one undoes what the other changed. Nothing tells
+  // the page of it, and the host finds out only as a mark changes next, so the
+  // mark is said again once such a write has had time to come, where a second
+  // more does no harm. Where the stored mark is right, the host writes nothing.
+  //
+  // A later word is left out where it no longer holds. That is (1) where the
+  // green has changed since: the change was said as it came, unless another
+  // surface took the session over, whose mark it is then, and (2) where it
+  // would take the mark back from a session left at work since, which Claude
+  // Code marks itself as you leave it.
   const share = (s: any): void => {
     const id = idOf(s);
+    // Of this conversation, since /clear gives the session another one.
+    const green = (): boolean => done.has(s) && idOf(s) === id;
     const tell = (): unknown => {
       const c = mgr.comms.connection?.peek?.() ?? mgr.comms.connection?.value;
-      return id ? c?.setSessionUnread?.(id, done.has(s)) : undefined;
+      return id ? c?.setSessionUnread?.(id, green()) : undefined;
     };
     void Promise.resolve()
       .then(tell)
       .then(tell)
       .catch(() => {});
+    const said = green();
+    for (const ms of cfg.againMs)
+      g.setTimeout(() => {
+        const leftAtWork = s !== front && workAt.has(s);
+        if (green() === said && (said || !leftAtWork))
+          void Promise.resolve()
+            .then(tell)
+            .catch(() => {});
+      }, ms);
   };
   // A session that Claude Code brings on screen by itself is one you came to
   // and did nothing in yet, so its green stays. That is (1) the one the view
@@ -18826,6 +18864,7 @@ function sessionCardsBuild(native: string, look: ScardLook): string | null {
       tasks: site.tasks,
       actMs: SCARD_ACT_MS,
       backMs: SCARD_BACK_MS,
+      againMs: SCARD_AGAIN_MS,
       hover: HOVER,
     };
     const edit: Edit = {

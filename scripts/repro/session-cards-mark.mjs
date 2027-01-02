@@ -62,8 +62,8 @@
 // The bundle served is the compiled patcher's own output (compile first) for
 // the live install, or for $CCUP_BUNDLE (the webview directory), with the time
 // a mark is set again for cut from 10 s to BACK_MS, so that a mark that goes
-// after it need not be waited for, and the times a mark is said again at from
-// two seconds to AGAIN_MS.
+// after it need not be waited for, and the times a mark is said again at, the
+// last of them 3.5 s, to AGAIN_MS.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -80,10 +80,10 @@ import {
 } from "./session-cards.mjs";
 
 const BACK_MS = 700;
-const AGAIN_MS = [250, 500, 750, 1000];
+const AGAIN_MS = [200, 400, 600, 800, 1100];
 // When another window's write undoes a mark: ahead of the first of those, and
 // of the last.
-const UNDO_MS = [60, 875];
+const UNDO_MS = [60, 950];
 
 // The host's side of the unread marks for a side bar chat, and the webview
 // state VS Code keeps, both held in localStorage across reloads. It works in a

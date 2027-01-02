@@ -16899,7 +16899,7 @@ export const stitchFrames = ccupStitchHost;
 // A mark that goes for any other reason does not end a green the page knows of
 // itself, since two windows that write at about the same time can undo each
 // other's marks, one that was set as well as one that was taken back. So the
-// strip says each of its marks again over the next two seconds, as the green
+// strip says each of its marks again over the next few seconds, as the green
 // stands by then, which puts right what another window's write undid. These
 // words alone wait for a timer, since nothing tells the page of that write.
 //
@@ -17096,11 +17096,13 @@ const SCARD_BACK_MS = 10000;
 // When a mark the strip set or took back is said again, in case another
 // window's write undid it (see share). Such a write comes within some 0.2
 // seconds, or 1.2 where that window is hidden and its timers run once a second,
-// so two seconds are past it. Only where this window is hidden too can it come
-// later, just after two seconds, which these steps can miss. The ones ahead of
-// the last keep a mark that was undone from standing for more than about half a
-// second, since a reload or a change of another session's mark would show it.
-const SCARD_AGAIN_MS = [500, 1000, 1500, 2000];
+// which two seconds are past. The steps up to there keep a mark that was undone
+// from standing for more than about half a second, since a reload or a change of
+// another session's mark would show it. The last one is for both windows hidden,
+// where that write can come just past two seconds after the first word reached
+// the host, and that word can itself be a second or more late, so that three
+// seconds are too soon at times.
+const SCARD_AGAIN_MS = [500, 1000, 1500, 2000, 3500];
 // The members the strip reads off a session, the manager, and the feed.
 const SCARD_SESSION_FIELDS = [
   "claudeChannelIdSignal",

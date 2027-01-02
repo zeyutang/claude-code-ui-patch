@@ -16896,6 +16896,9 @@ export const stitchFrames = ccupStitchHost;
 // mark. Claude Code marks no turn that ends in front of you, and takes a mark
 // back as the chat comes back in sight, as it shows a session, and as the
 // session's CLI names it, so the strip sets the mark again after each of these.
+// A session that something else has open too is marked all the same, and its
+// card goes by that mark alone once you are off it, since the other one can take
+// it back.
 // A mark that goes for any other reason does not end a green the page knows of
 // itself, since two windows that write at about the same time can undo each
 // other's marks, one that was set as well as one that was taken back. So the
@@ -17383,6 +17386,9 @@ function ccupSessionCardsWeb(
     }, cfg.settleMs + 10);
   };
   const seen = new Map<string, string>();
+  // The last word on the mark of each conversation, by session id, and whether
+  // the host has answered it (see share).
+  const words = new Map<string, { heard: boolean }>();
   // A session's id, without the effect following it where that can be.
   const idOf = (s: any): string | undefined =>
     s?.sessionId.peek?.() ?? s?.sessionId.value;
@@ -17394,7 +17400,9 @@ function ccupSessionCardsWeb(
   // value and hands every write back to the extension, which can undo one made
   // a moment later, and a second word costs nothing where the first was kept.
   // No timer says these two words, which have to be out at once, while the
-  // timers of a page out of sight run once a second.
+  // timers of a page out of sight run once a second. Both say how the green
+  // stands as they go out, so a session that another surface has open too is
+  // left to that one only once the host has answered them (see compute).
   //
   // The ones after them (cfg.againMs) wait for a timer. That one value is every
   // window's too: each writes it whole from a copy of its own, which takes in
@@ -17404,26 +17412,35 @@ function ccupSessionCardsWeb(
   // mark is said again once such a write has had time to come, where a second
   // more does no harm. Where the stored mark is right, the host writes nothing.
   //
-  // A later word is left out where it no longer holds. That is (1) where the
-  // green has changed since: the change was said as it came, unless another
-  // surface took the session over, whose mark it is then, and (2) where it
-  // would take the mark back from a session left at work since, which Claude
-  // Code marks itself as you leave it.
+  // A later word is left out where it no longer holds. That is (1) where a
+  // newer one has been said of the mark, which is said again in its own time,
+  // (2) where the green has gone without one, since another surface has taken
+  // the session over, whose mark it is then, and (3) where it would take the
+  // mark back from a session left at work since, which Claude Code marks itself
+  // as you leave it.
   const share = (s: any): void => {
     const id = idOf(s);
+    if (!id) return;
     // Of this conversation, since /clear gives the session another one.
     const green = (): boolean => done.has(s) && idOf(s) === id;
     const tell = (): unknown => {
       const c = mgr.comms.connection?.peek?.() ?? mgr.comms.connection?.value;
-      return id ? c?.setSessionUnread?.(id, green()) : undefined;
+      return c?.setSessionUnread?.(id, green());
     };
+    const word = { heard: false };
+    words.set(id, word);
     void Promise.resolve()
       .then(tell)
       .then(tell)
+      .then(() => {
+        word.heard = true;
+        refresh();
+      })
       .catch(() => {});
     const said = green();
     for (const ms of cfg.againMs)
       g.setTimeout(() => {
+        if (words.get(id) !== word) return;
         const leftAtWork = s !== front && workAt.has(s);
         if (green() === said && (said || !leftAtWork))
           void Promise.resolve()
@@ -17706,7 +17723,10 @@ function ccupSessionCardsWeb(
           (!ongoing && s.sandboxAsk?.value !== undefined);
         // The turn it had is finished once it has rested for cfg.settleMs,
         // the card at work until then, unless you stopped it, which shows at
-        // once, or it was over too soon to be one, which changes nothing.
+        // once, or there was none, which changes nothing: it was over too soon
+        // to be one, or your prompt has yet to start it, since it waits for a
+        // terminal or another window to let go of the session, which stays busy
+        // meanwhile.
         const now = g.performance.now();
         const from = workAt.get(s);
         if (ongoing) {
@@ -17719,8 +17739,8 @@ function ccupSessionCardsWeb(
           const at = restAt.get(s) ?? now;
           restAt.set(s, at);
           const cut = stopped(s);
-          const brief = at - from < cfg.settleMs;
-          if (!cut && !brief && now - at < cfg.settleMs) {
+          const none = s.busy.value || at - from < cfg.settleMs;
+          if (!cut && !none && now - at < cfg.settleMs) {
             ongoing = true;
             recount();
           } else {
@@ -17729,7 +17749,7 @@ function ccupSessionCardsWeb(
               // Claude Code itself marks it unread where you had moved off.
               done.delete(s);
               share(s);
-            } else if (!brief) {
+            } else if (!none) {
               done.add(s);
               share(s);
               if (s === active) endAt = now;
@@ -17776,8 +17796,14 @@ function ccupSessionCardsWeb(
         )
           note(id, Date.now());
         if (phase) seen.set(id, phase);
-        // Another surface's to answer now, which its mark alone tells of.
-        if (s !== active && (tabs.has(id) || away.has(id))) done.delete(s);
+        // Another surface's to answer now, which its mark alone tells of, once
+        // the host has heard the last word on it.
+        if (
+          s !== active &&
+          (tabs.has(id) || away.has(id)) &&
+          words.get(id)?.heard !== false
+        )
+          done.delete(s);
       }
       // The circle, by the first of these that holds: a prompt or question
       // waiting on you (solid amber, the title breathing), work that asks
@@ -18268,7 +18294,15 @@ function ccupSessionCardsWeb(
         }
         return;
       }
-      if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) return;
+      if (mgr.focusTabShowing(r.s, { includeSidebarChat: true })) {
+        // Claude Code takes the mark back as the tab comes to the front, but
+        // not where it is there already.
+        if (r.pending === "done") {
+          done.delete(r.s);
+          share(r.s);
+        }
+        return;
+      }
       if (away) g.focus();
       carry(r.s);
       picked = r.s;

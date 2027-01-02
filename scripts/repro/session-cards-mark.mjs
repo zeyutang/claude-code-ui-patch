@@ -23,6 +23,13 @@
 //   opened    one you open by its card or in the Session history dropdown is a
 //             ring and unmarked, left again at once or not, also where nothing
 //             but the mark told of its turn
+//   held      a session that a terminal, another window or an editor tab has
+//             open too stays green and marked as you move off it, and turns
+//             green and marked as a turn of its ends behind another one, until
+//             you open it
+//   slow      its card shows no ring ahead of that green though the host takes
+//             its time over the mark, and is one for good, the mark gone, where
+//             you open it before the host has answered
 // and, in the new look alone where a build ships both, which share the
 // strip's script:
 //   ended     whatever ends the green takes the mark back: a press, a key or
@@ -51,6 +58,16 @@
 //             one it had
 //   cleared   a conversation you clear while it is green stays unmarked, though
 //             the next one in its session has finished its turn meanwhile
+//   shared    what you do in a session that something else has open too takes
+//             its mark back as well: a press, a turn you start and one you stop,
+//             and its card pressed where its editor tab is in front already
+//   quick     a turn that ends there behind another session marks it for good,
+//             though its start took the mark of the one before it back only a
+//             moment ago
+//   theirs    a mark that the other window takes back stays gone, though the
+//             strip set it again just before, as you left the session green
+//   waiting   a prompt that waits for a terminal to let go of its session is no
+//             finished turn: it leaves a ring and no mark until its turn has run
 //   loading   a click while the view still loads is no act in the session it
 //             comes up with
 //   notice    a session that comes on screen while the window is left, as a
@@ -104,7 +121,10 @@ const UNDO_MS = [60, 950];
 //   undo         how long after the page's next word that changes a mark, in ms,
 //                another window writes what was stored before that word, which
 //                neither this host nor the page hears of
-//   away         the sessions a terminal or another window holds, sent by tell()
+//   away         the sessions a terminal or another window holds, and
+//   tabs         those open in an editor tab that is in front already, for
+//                which it takes no mark back, both sent by tell()
+//   lag          how long it takes over each thing it is asked, in ms
 //   ask(k)       a session asked for, as by a pick in the list in another view
 //   show(on)     the view hidden or shown
 //   lossy        while true, the word right after one that took a mark back
@@ -127,12 +147,12 @@ const HOST = `<script>
   const read = (k, none) => { try { return JSON.parse(localStorage.getItem(k)) ?? none; } catch { return none; } };
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   const letters = (ids) => ids.map((id) => KEY[id] ?? "?").sort().join("");
-  const queue = [], turn = new MessageChannel();
-  turn.port1.onmessage = () => queue.shift()();
-  const later = (f) => { queue.push(f); turn.port2.postMessage(0); };
+  const queue = [], turn = new MessageChannel(), next = () => queue.shift()();
+  turn.port1.onmessage = next;
+  const later = (f) => { queue.push(f); if (host.lag) setTimeout(next, host.lag); else turn.port2.postMessage(0); };
   let marked = new Set(read("stub-marks", [])), shown = {}, asked, visible = true, drops = false;
   const tell = () => window.__push({ type: "session_states_update", sessions: [], activeSessionId: shown.id,
-    openSessionIds: [], unreadSessionKeys: [...marked], liveElsewhereSessions: host.away });
+    openSessionIds: host.tabs, unreadSessionKeys: [...marked], liveElsewhereSessions: host.away });
   const store = (ids) => { write("stub-marks", ids); host.trail.push(letters(ids) || "-"); };
   const set = (id, on) => {
     if (on && asked?.id === id) asked.clears = false;
@@ -168,7 +188,7 @@ const HOST = `<script>
     }, host.clearMs);
   };
   const host = window.__host = {
-    took: 0, lost: 0, lossy: false, trail: [], undo: [], away: [], clearMs: 0, tell,
+    took: 0, lost: 0, lossy: false, trail: [], undo: [], away: [], tabs: [], lag: 0, clearMs: 0, tell,
     marks: () => letters([...marked]),
     stored: () => letters(read("stub-marks", [])),
     mark: (k, on) => set(S[k], on),
@@ -333,6 +353,21 @@ export async function run(ctx) {
   const trail = () => ctx.evaluate(`window.__host.trail.join(" ")`);
   const took = () => ctx.evaluate(`window.__host.took`);
   const host = (what) => ctx.evaluate(`window.__host.${what};true`);
+  // What else has a session open, by its letter: a terminal, another window
+  // (vscode) or an editor tab (tab), idle there.
+  const held = async (by) => {
+    const of = (tab) =>
+      Object.keys(by).filter((k) => (by[k] === "tab") === tab);
+    const away = of(false).map((k) => ({
+      sessionId: S[k],
+      activity: "idle",
+      holder: by[k],
+      sameProject: true,
+    }));
+    await host(`tabs=${said(of(true).map((k) => S[k]))}`);
+    await host(`away=${said(away)}`);
+    await host("tell()");
+  };
   // Longer than the wait before what you do in the chat counts, and than a
   // word to the host and back.
   const rested = () => ctx.sleep(540);
@@ -555,6 +590,82 @@ export async function run(ctx) {
         opened.history.join() === "ring*,",
       said(opened),
     );
+
+    // Held: A, B and C left green with something else holding each, then a
+    // turn in each of D, E and F that ends behind A, opened meanwhile. A card
+    // whose session is in a tab brings that one to the front, so a tab takes C
+    // and F once they are on screen.
+    await load({ marks: "" });
+    const by = {};
+    const holders = ["terminal", "vscode", "tab"];
+    const left = {};
+    for (const [i, holder] of holders.entries()) {
+      const [k, next] = ["AB", "BC", "CD"][i];
+      const on = await finished(k);
+      by[k] = holder;
+      await held(by);
+      await card(next);
+      left[holder] = [on, await at(k)];
+    }
+    await allSaid();
+    left.later = [await at("A"), await at("B"), await at("C"), await stored()];
+    check(
+      `${where}, held: a session that a terminal, another window or an editor tab has open too stays green and marked as you move off it`,
+      holders.every((h) => left[h].join() === "green*+,green+") &&
+        left.later.join() === "green+,green+,green+,ABC",
+      said(left),
+    );
+    for (const [i, holder] of holders.entries()) {
+      const [k, next] = ["DE", "EF", "FA"][i];
+      await start(k);
+      by[k] = holder;
+      await held(by);
+      await card(next);
+    }
+    const ended = { A: [await at("A"), await stored()] };
+    for (const k of "DEF") await end(k);
+    for (const k of "DEF") await done(k);
+    for (const k of "DEF") ended[by[k]] = [await at(k)];
+    await allSaid();
+    for (const k of "DEF") ended[by[k]].push(await at(k));
+    ended.stored = await stored();
+    check(
+      `${where}, held: a turn that ends there behind another session turns its card green and marks it, and one you open is a ring and unmarked`,
+      ended.A[0] === "ring*" &&
+        !ended.A[1].includes("A") &&
+        holders.every((h) => ended[h].join() === "green+,green+") &&
+        ended.stored === "BCDEF",
+      said(ended),
+    );
+
+    // Slow: what the card is painted as from the end of a turn behind another
+    // session on, then the card pressed before the host has answered.
+    await load({ marks: "" });
+    await start();
+    await card("B");
+    await held({ A: "terminal" });
+    await host("lag=300");
+    await ctx.evaluate(
+      `(function(){var seen=window.__seen=[];(function f(){var b=${cardEl("A")},c=getComputedStyle(b.firstChild).backgroundColor,` +
+        `v=c===${said(GREEN)}?"green":b.hasAttribute("data-working")?"working":"ring";if(seen[seen.length-1]!==v)seen.push(v);` +
+        `if(seen!==window.__done)requestAnimationFrame(f)})()})();true`,
+    );
+    await end();
+    await done();
+    await ctx.sleep(60);
+    const slow = [
+      await ctx.evaluate(`(window.__done=window.__seen).join(">")`),
+    ];
+    await card("A");
+    await ctx.sleep(600);
+    await host("lag=0");
+    await allSaid();
+    slow.push(await at("A"), await stored());
+    check(
+      `${where}, slow: no ring comes ahead of that green though the host takes its time, and one you open before it has answered is unmarked`,
+      slow.join() === "working>green,ring*,",
+      said(slow),
+    );
   };
 
   const script = async () => {
@@ -685,14 +796,10 @@ export async function run(ctx) {
     // And one that a terminal takes as you leave it, its mark just set again.
     elsewhere.push(await finished("C"));
     await card("D");
-    await host(
-      `away=[{sessionId:${JSON.stringify(S.C)},activity:"idle",holder:"terminal",sameProject:true}]`,
-    );
-    await host("tell()");
+    await held({ C: "terminal" });
     await allSaid();
     elsewhere.push(await at("C"), await stored());
-    await host("away=[]");
-    await host("tell()");
+    await held({});
     await card("C");
     check(
       `${where}, elsewhere: a green card outlasts its session's process and a lost mark, and one opened in an editor tab or a terminal goes by its mark from then on`,
@@ -833,6 +940,97 @@ export async function run(ctx) {
       `${where}, cleared: a conversation you clear stays unmarked, though the next one in its session has finished its turn`,
       cleared.join() === "green*+,true,?,ring",
       said(cleared),
+    );
+
+    // Shared: what ends the green of a session that a terminal has open too, on
+    // screen, and stopped once you have moved off it.
+    await load({ marks: "" });
+    await held({ A: "terminal" });
+    const shared = [await finished()];
+    await rested();
+    await click(await inChat());
+    shared.push(await at("A"), await finished());
+    await start();
+    shared.push(await at("A"));
+    await key("Escape", "Escape", 27);
+    await card("B");
+    await ctx.evaluate(`window.__stop(${JSON.stringify(S.A)},true);true`);
+    await allSaid();
+    shared.push(await at("A"), await stored());
+    await finished("B");
+    await held({ A: "terminal", B: "tab" });
+    await card("C");
+    shared.push(await at("B"));
+    await click(await center(cardEl("B")));
+    await allSaid();
+    shared.push(await at("B"), await stored());
+    check(
+      `${where}, shared: a press, a turn you start and one you stop take the mark back where a terminal has the session open too, and so does its card where a tab has`,
+      shared.join() === "green*+,ring*,green*+,working*,ring,,green+,ring,",
+      said(shared),
+    );
+
+    // Quick: started over a green card and over behind another session before
+    // the strip has said for the last time that the mark is gone.
+    await held({ A: "terminal" });
+    await card("A");
+    const quick = [await finished()];
+    await start();
+    quick.push(await at("A"));
+    await card("B");
+    await end();
+    await done();
+    quick.push(await at("A"));
+    await allSaid();
+    quick.push(await at("A"), await stored());
+    check(
+      `${where}, quick: a turn that ends there soon after it took the mark of the one before it back marks the session for good`,
+      quick.join() === "green*+,working*,green+,green+,A",
+      said(quick),
+    );
+
+    // Theirs: what the other window stores as you see to the session there,
+    // right after you left it green here, of which nothing tells this one.
+    await held({ A: "vscode" });
+    await card("A");
+    const theirs = [await finished()];
+    await card("B");
+    theirs.push(await stored());
+    await ctx.evaluate(`localStorage.setItem("stub-marks","[]");true`);
+    await allSaid();
+    theirs.push(await stored());
+    check(
+      `${where}, theirs: a mark that the other window takes back stays gone, though it was set again as you left the session green`,
+      theirs.join() === "green*+,A,",
+      said(theirs),
+    );
+
+    // Waiting: sent where a terminal has the session open, which Claude Code
+    // finds out a while later, then the terminal lets go of it.
+    const status = (more) =>
+      ctx.evaluate(
+        `window.__io(window.__chan[${said(S.A)}],${said({ type: "system", subtype: "status", status: null, session_id: S.A, ...more })});true`,
+      );
+    await load({ marks: "" });
+    await held({ A: "terminal" });
+    await start();
+    await status({ sessionHeldElsewhere: true, sessionId: S.A });
+    await ctx.sleep(400);
+    const waiting = [await stored()];
+    await card("B");
+    await allSaid();
+    waiting.push(await at("A"), await stored());
+    await held({});
+    await status({ launchTiming: {} });
+    await ctx.sleep(400);
+    waiting.push((await at("A")).replace("+", ""));
+    await end();
+    await done();
+    waiting.push(await at("A"), await stored());
+    check(
+      `${where}, waiting: a prompt that waits for a terminal to let go of its session leaves a ring and no mark, and its turn marks it once it has ended`,
+      waiting.join() === ",ring,,working,green+,A",
+      said(waiting),
     );
 
     // Loading: the click lands while the list is read, with nothing on screen.
